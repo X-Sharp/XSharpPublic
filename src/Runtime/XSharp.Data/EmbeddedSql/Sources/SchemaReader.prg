@@ -11,6 +11,7 @@ USING XSharp.Data.Query
 USING XSharp.Internal
 USING XSharp.RDD
 USING XSharp.RDD.Support
+USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -29,10 +30,16 @@ INTERNAL STATIC CLASS SqlSchemaReader
             scope:Restore()
         END TRY
 
-    INTERNAL STATIC METHOD Read(rdd AS IRdd) AS SqlFieldDefinition[]
+    INTERNAL STATIC METHOD Read(rdd AS IRdd, snapshot := FALSE AS LOGIC) AS SqlFieldDefinition[]
         VAR fields := SqlFieldDefinition[]{rdd:FieldCount}
         FOR LOCAL position := 1 AS INT TO fields:Length
-            fields[position] := ReadField(rdd, position)
+            VAR field := ReadField(rdd, position)
+            IF snapshot .AND. field:Flags:HasFlag(DBFFieldFlags.AutoIncrement)
+                // Snapshots preserve generated values, including gaps and non-default steps.
+                field := SqlFieldDefinition{field:Name, field:Descriptor, field:Width, field:Decimals, ;
+                    field:Alias, ((LONG)field:Flags) & _NOT((LONG)DBFFieldFlags.AutoIncrement)}
+            ENDIF
+            fields[position] := field
         NEXT
         RETURN fields
 

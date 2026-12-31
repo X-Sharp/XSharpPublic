@@ -104,7 +104,9 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
             parameters:Append(argumentName)
             invocation:Append(argumentName)
         NEXT
-        VAR source := "{|" + parameters:ToString() + "| " + node:FunctionName + ;
+        VAR name := IIF(node:FunctionToken:Type == XTokenType.FN_RECNO .AND. !SqlCommandPolicy.IsCommon .AND. ;
+            RuntimeState.Dialect == XSharpDialect.FoxPro, "FoxRecNo", node:FunctionName)
+        VAR source := "{|" + parameters:ToString() + "| " + name + ;
             "(" + invocation:ToString() + ")}"
         TRY
             RETURN MCompile(source)

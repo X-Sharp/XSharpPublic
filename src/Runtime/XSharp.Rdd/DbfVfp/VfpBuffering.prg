@@ -181,6 +181,26 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             SELF:Found := found
         END TRY
 
+    // SQL readers own the submitted records. Overlay only the changed rows,
+    // keeping their original values and signed identities but no source locks.
+    PUBLIC METHOD CopyBufferSnapshot(target AS IRdd, copyRows AS Action) AS LOGIC
+        VAR reader := target ASTYPE DBFVFP
+        IF reader == NULL .OR. !reader:IsTemporaryCursor .OR. reader:_edits != NULL .OR. ;
+                reader:_RecordLength != SELF:_RecordLength .OR. !SELF:ReadBufferView(FALSE, copyRows)
+            RETURN FALSE
+        ENDIF
+        VAR edits := SELF:_edits
+        VAR snapshot := VfpEdits{}{Mode := edits:Mode, Appended := edits:Appended, ;
+            FirstAppend := edits:FirstAppend, NextId := edits:NextId}
+        FOREACH VAR item IN edits:Rows
+            VAR row := item:Value:Copy()
+            row:OwnsLock := FALSE
+            snapshot:Rows:Add(item:Key, row)
+        NEXT
+        reader:_edits := snapshot
+        reader:_BufferValid := FALSE
+        RETURN reader:GoTop()
+
     PRIVATE _probingIndex AS LOGIC
 
     PUBLIC METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC

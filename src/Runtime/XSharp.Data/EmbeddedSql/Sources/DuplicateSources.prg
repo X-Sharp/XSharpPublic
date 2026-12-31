@@ -123,7 +123,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
                 includeEdits := requested
             ENDIF
             IF !((IVfpBuffering)existingRdd):ReadBufferView(includeEdits, ;
-                    { => SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, TRUE, FALSE, FALSE) })
+                    { => SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, TRUE, FALSE, FALSE, includeEdits) })
                 SqlWorkarea.ThrowRddError("Read buffered SQL source", tableName)
             ENDIF
         ELSE
@@ -157,7 +157,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             VAR original := SqlWorkarea.GetRddRequired(field:Table, "SQL work area")
             VAR saved := SqlWorkAreaScope.Capture()
             TRY
-                VAR copy := SqlCursor.CreateTemporaryCursor(SqlSchemaReader.Read(original), TRUE, SqlTemporaryNames.NewAlias("WA"))
+                VAR copy := SqlCursor.CreateTemporaryCursor(SqlSchemaReader.Read(original, TRUE), TRUE, SqlTemporaryNames.NewAlias("WA"))
                 fixedArea := SqlOwnedCursor{copy}
                 SELF:_fixedAreas:Add(field:Table, fixedArea)
                 SqlCursorSchema.CopyFieldNames(original, copy)

@@ -41,6 +41,7 @@ BEGIN NAMESPACE XSharp.RDD
     END INTERFACE
 
     INTERFACE IVfpBufferAccess
+        METHOD CopyBufferSnapshot(target AS IRdd, copyRows AS Action) AS LOGIC
         METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
         PROPERTY HasValidationRules AS LOGIC GET
         METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT

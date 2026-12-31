@@ -110,6 +110,7 @@ INTERNAL STATIC CLASS SqlExpressionAnalysis
                 facts:ContainsPotentiallyVolatileOperation := TRUE
             ENDIF
             IF SqlFunctionMetadata.IsSqlScalar(functionCall) .OR. ;
+               (functionCall:FunctionToken:Type == XTokenType.FN_RECNO .AND. !SqlCommandPolicy.IsCommon) .OR. ;
                (functionCall:Exprs:Count > 0 .AND. SqlFunctionMetadata.IsKnownNullPropagatingFunction(functionCall:FunctionToken:Type))
                 facts:ContainsSqlOperation := TRUE
             ENDIF

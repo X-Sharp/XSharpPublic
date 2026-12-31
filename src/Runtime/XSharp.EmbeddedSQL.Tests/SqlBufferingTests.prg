@@ -133,5 +133,43 @@ CLASS SqlBufferingTests
             Check.Equal(IIF(deleting, 1, 9), (INT)FieldGet(1))
             Check.Equal(0, (INT)GetNextModified(0))
         }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingSnapshotValues(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I AUTOINC NEXTVALUE 10 STEP 3, qty I, note M)
+            INSERT INTO edits (qty, note) VALUES (11, 'old')
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(2, 22)
+            FieldPut(3, "new")
+            INSERT INTO edits (qty, note) VALUES (33, 'append')
+            SELECT id, qty FROM edits WITH (BUFFERING = .F.) INTO CURSOR got
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(10, (INT)FieldGet(1))
+            Check.Equal(11, (INT)FieldGet(2))
+            SELECT qty, RECNO() AS rn, RECNO()+1 AS plusone, RECNO("edits") AS saved, ;
+                GETFLDSTATE(2) AS state, note FROM edits WITH (BUFFERING = .T.) ORDER BY qty INTO CURSOR got
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(22, (INT)FieldGet(1))
+            Check.Equal(1, (INT)FieldGet(2))
+            Check.Equal(-1, (INT)FieldGet(4))
+            Check.Equal(2, (INT)FieldGet(5))
+            Check.Equal("new", (STRING)FieldGet(6))
+            SKIP
+            Check.Equal(-1, (INT)FieldGet(2))
+            Check.Equal(0, (INT)FieldGet(3))
+            Check.Equal(4, (INT)FieldGet(5))
+            SELECT OLDVAL("qty") AS prior, CURVAL("qty") AS stored FROM edits WITH (BUFFERING = .T.) ;
+                WHERE qty = 22 INTO CURSOR got
+            Check.Equal(11, (INT)FieldGet(1))
+            Check.Equal(11, (INT)FieldGet(2))
+            DbSelectArea("edits")
+            Check.Equal(-1, FoxRecNo())
+            Check.True(TableUpdate(1))
+            GO BOTTOM
+            Check.Equal(13, (INT)FieldGet(1))
+        }, disabled)
+
 END CLASS
 END NAMESPACE

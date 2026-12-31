@@ -68,9 +68,9 @@ END STRUCTURE
 
 INTERNAL STATIC CLASS SqlCursor
     INTERNAL STATIC METHOD CreateTemporaryCursor(fields AS IEnumerable<SqlFieldDefinition>, ;
-        openInNewArea AS LOGIC, aliasName AS STRING) AS IRdd
+        openInNewArea AS LOGIC, aliasName AS STRING, codePage := -1 AS INT) AS IRdd
         VAR tempPath := SqlTemporaryNames.NewTemporaryPath("", ".dbf")
-        IF !SqlTableFiles.CreateTableFile(tempPath, fields, openInNewArea, aliasName, TRUE, -1, TRUE)
+        IF !SqlTableFiles.CreateTableFile(tempPath, fields, openInNewArea, aliasName, TRUE, codePage, TRUE)
             THROW Error{"Could not create result cursor: " + aliasName}
         ENDIF
         VAR created := SqlDatabaseAdapter.MatchingArea(aliasName, tempPath)

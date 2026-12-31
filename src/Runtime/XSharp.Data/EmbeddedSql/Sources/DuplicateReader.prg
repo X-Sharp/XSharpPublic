@@ -13,7 +13,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlDuplicateReader
     INTERNAL STATIC METHOD Open(tableName AS STRING, baseRdd AS IRdd, cloneAlias AS STRING, ;
-        snapshot AS LOGIC, allowReaders AS LOGIC, sequential AS LOGIC) AS VOID
+        snapshot AS LOGIC, allowReaders AS LOGIC, sequential AS LOGIC, includeEdits := FALSE AS LOGIC) AS VOID
         VAR areaScope := SqlWorkAreaScope.Capture()
         TRY
             IF baseRdd != NULL
@@ -25,13 +25,18 @@ INTERNAL STATIC CLASS SqlDuplicateReader
                 VAR copyRows := cloneRdd == NULL
                 IF copyRows
                     SqlWorkarea.SelectAreaFast(baseRdd:Area)
-                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlSchemaReader.Read(baseRdd), TRUE, cloneAlias)
+                    VAR codePage := IIF(includeEdits, Convert.ToInt32(baseRdd:Info(DBI_CODEPAGE, NULL)), -1)
+                    cloneRdd := SqlCursor.CreateTemporaryCursor(SqlSchemaReader.Read(baseRdd, TRUE), TRUE, cloneAlias, codePage)
                 ENDIF
                 VAR clone := SqlOwnedCursor{cloneRdd}
                 TRY
                     SqlCursorSchema.CopyFieldNames(baseRdd, cloneRdd)
                     IF sequential
                         SqlSourceSnapshot.CopySequentialRows(baseRdd, cloneRdd)
+                    ELSEIF includeEdits .AND. baseRdd IS IVfpBufferAccess VAR buffer
+                        IF !buffer:CopyBufferSnapshot(cloneRdd, { => SqlSourceSnapshot.CopySnapshotRows(baseRdd, cloneRdd, TRUE) })
+                            SqlWorkarea.ThrowRddError("Copy buffered SQL source", tableName)
+                        ENDIF
                     ELSEIF copyRows
                         SqlSourceSnapshot.CopySnapshotRows(baseRdd, cloneRdd, snapshot)
                     ENDIF

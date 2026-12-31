@@ -14,6 +14,9 @@ USING XSharp.RDD.Enums
 USING Xunit
 USING Check := Xunit.Assert
 
+FUNCTION XBaseTagUdf(value AS STRING) AS STRING
+    RETURN value
+
 BEGIN NAMESPACE XSharp.TestSupport
 
 INTERNAL CLASS PredicateMacroCompiler IMPLEMENTS IMacroCompiler
@@ -505,6 +508,36 @@ PUBLIC CLASS XBasePredicateTests
         VerifyDbEvalChanges(predicate)
         RETURN
 
+    PRIVATE STATIC METHOD VerifyCharacterTags() AS VOID
+        VAR enabled := RuntimeState.SqlOptimizeExpressionIndexes
+        VAR trusted := RuntimeState.SqlTrustExpressionIndexes
+        TRY
+            RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+            RuntimeState.SqlTrustExpressionIndexes := FALSE
+            Check.True(DbCreateOrder("composed",, "UPPER(LEFT(label,2)) + DTOS(dayval)"))
+            Check.True(DbCreateOrder("suffix",, "RIGHT(PADR(label,3),2) + 'x'"))
+            Check.True(DbCreateOrder("udf",, "XBaseTagUdf(label)"))
+            OrdSetFocus(0)
+            Verify("UPPER(LEFT(label,2)) + DTOS(dayval) == 'AB20240228'", ;
+                {|| Upper(Left((STRING)FieldGet(3), 2)) + DToS((DATE)FieldGet(5)) == "AB20240228"})
+            Verify("RIGHT(PADR(label,3),2) + 'x' == 'B x'", {|| Right(PadR(FieldGet(3), 3), 2) + "x" == "B x"})
+            Check.Null(Candidates(Parse("RIGHT(PADR(label,3),2) + 'X' == 'B X'")))
+            VAR udf := Parse("XBaseTagUdf(label) == 'AB        '")
+            Check.Null(Candidates(udf))
+            Check.True(DbEval({|| !EvalActive()}, {|| XBaseTagUdf(items->label) == "AB        "}))
+            Check.Equal(256, RuntimeState.Tally)
+            RuntimeState.SqlTrustExpressionIndexes := TRUE
+            Verify("XBaseTagUdf(label) == 'AB        '", {|| XBaseTagUdf((STRING)FieldGet(3)) == "AB        "})
+            Check.True(DbEval({|| EvalActive()}, {|| XBaseTagUdf(items->label) == "AB        "}))
+            Check.Equal(256, RuntimeState.Tally)
+            RuntimeState.SqlOptimizeExpressionIndexes := FALSE
+            Check.Null(Candidates(udf))
+        FINALLY
+            RuntimeState.SqlTrustExpressionIndexes := trusted
+            RuntimeState.SqlOptimizeExpressionIndexes := enabled
+        END TRY
+        RETURN
+
     PRIVATE STATIC METHOD VerifyExpressionTags(path AS STRING) AS VOID
         VAR enabled := RuntimeState.SqlOptimizeExpressionIndexes
         VAR delta := RuntimeState.FloatDelta
@@ -758,6 +791,7 @@ PUBLIC CLASS XBasePredicateTests
             Check.Null(Candidates(Parse("UPPER(dayval) == '20240229'")))
             Check.True(DbEval({|| EvalActive()}, {|| Upper(items->label) == "AB        "}))
             Check.Equal(512, RuntimeState.Tally)
+            VerifyCharacterTags()
             SetCollation(collation)
             VerifyExpressionTags(path)
             VerifyFieldNames(path, driver, kind, width)

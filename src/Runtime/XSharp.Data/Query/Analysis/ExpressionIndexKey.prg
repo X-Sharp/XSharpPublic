@@ -33,7 +33,9 @@ INTERNAL STRUCTURE ExpressionIndexKey
         IF !hasField .OR. shape:Kind == NULL
             RETURN FALSE
         ENDIF
-        IF shape:Kind == "I"
+        IF shape:Kind == "X"
+            shape:Kind := NULL // explicitly trusted, use the actual tag metadata
+        ELSEIF shape:Kind == "I"
             shape:Kind := "N"
         ENDIF
         source := text:ToString()
@@ -70,10 +72,25 @@ INTERNAL STRUCTURE ExpressionIndexKey
             SWITCH field:FieldType
             CASE DbFieldType.Integer WHEN field:Length == 4
                 RETURN ExpressionIndexKey{}{Kind := "I", magnitude := 2147483648.0}
+            CASE DbFieldType.Character
+                RETURN ExpressionIndexKey{}{Kind := "C", Width := field:Length}
+            CASE DbFieldType.Date
+                RETURN ExpressionIndexKey{}{Kind := "D"}
             CASE DbFieldType.Number
                 RETURN ExpressionIndexKey{}{Kind := "N", magnitude := Math.Pow(10.0, field:Length)}
             END SWITCH
             RETURN invalid
+        ENDIF
+        IF expr IS SqlLiteralExpressionContext VAR literal .AND. literal:Token:Type == XTokenType.STRING_CONST
+            VAR value := literal:DecodeString()
+            IF value != NULL .AND. QueryOptimizer.IsPrintableAscii(value)
+                text:Append(literal:Token:Text)
+                RETURN ExpressionIndexKey{}{Kind := "C", Width := value:Length}
+            ENDIF
+            RETURN invalid
+        ENDIF
+        IF expr IS SqlFunctionCallExpressionContext VAR call
+            RETURN DescribeCall(call, rdd, aliases, text, REF hasField)
         ENDIF
         IF ExpressionAnalysis.TryExtractIntLiteral(expr, OUT VAR number)
             text:Append(expr:ToString())
@@ -95,6 +112,9 @@ INTERNAL STRUCTURE ExpressionIndexKey
             VAR lhs := Describe(binary:Left, rdd, aliases, text, REF hasField)
             text:Append(" "):Append(binary:Op:Text):Append(" ")
             VAR rhs := Describe(binary:Right, rdd, aliases, text, REF hasField)
+            IF op == XTokenType.PLUS .AND. lhs:Kind == "C" .AND. rhs:Kind == "C" .AND. lhs:Width <= 240 - rhs:Width
+                RETURN ExpressionIndexKey{}{Kind := "C", Width := lhs:Width + rhs:Width}
+            ENDIF
             IF lhs:IsNumber .AND. rhs:IsNumber
                 VAR integral := lhs:Kind == "I" .AND. rhs:Kind == "I"
                 VAR limit := IIF(op == XTokenType.MULT, lhs:magnitude * rhs:magnitude, lhs:magnitude + rhs:magnitude)
@@ -102,6 +122,49 @@ INTERNAL STRUCTURE ExpressionIndexKey
                     RETURN ExpressionIndexKey{}{Kind := IIF(integral, "I", "N"), magnitude := limit}
                 ENDIF
             ENDIF
+        ENDIF
+        RETURN invalid
+
+    PRIVATE STATIC METHOD DescribeCall(call AS SqlFunctionCallExpressionContext, rdd AS IRdd, ;
+        aliases AS IDictionary<STRING, STRING>, text AS StringBuilder, hasField REF LOGIC) AS ExpressionIndexKey
+        VAR invalid := ExpressionIndexKey{}
+        VAR count := call:Exprs:Count
+        VAR kind := call:FunctionToken:Type
+        IF kind == XTokenType.ID
+            kind := SQLParser.LookupFunction(call:FunctionToken:Text)
+        ENDIF
+        VAR trusted := kind == XTokenType.UNRECOGNIZED .AND. SqlIndexExpression.Trusted
+        IF count == 0 .OR. (!trusted .AND. !SqlFunctionClassification.IsPureFunction(kind, count))
+            RETURN invalid
+        ENDIF
+        text:Append(call:FunctionToken:Text):Append("(")
+        VAR arg := Describe(call:Exprs[0], rdd, aliases, text, REF hasField)
+        IF arg:Kind == NULL
+            RETURN invalid
+        ENDIF
+        FOR VAR i := 1 TO count - 1
+            text:Append(",")
+            IF Describe(call:Exprs[i], rdd, aliases, text, REF hasField):Kind == NULL
+                RETURN invalid
+            ENDIF
+        NEXT
+        text:Append(")")
+        IF trusted
+            RETURN ExpressionIndexKey{}{Kind := "X"}
+        ENDIF
+        IF kind == XTokenType.FN_DTOS .AND. count == 1 .AND. arg:Kind == "D"
+            RETURN ExpressionIndexKey{}{Kind := "C", Width := 8}
+        ENDIF
+        IF arg:Kind != "C"
+            RETURN invalid
+        ENDIF
+        IF count == 1 .AND. (kind == XTokenType.FN_LOWER .OR. kind == XTokenType.FN_UPPER)
+            RETURN arg
+        ENDIF
+        IF count == 2 .AND. (kind == XTokenType.FN_LEFT .OR. kind == XTokenType.FN_RIGHT .OR. kind == XTokenType.FN_PADR) .AND. ;
+           ExpressionAnalysis.TryExtractIntLiteral(call:Exprs[1], OUT VAR width) .AND. width > 0 .AND. width <= 240
+            arg:Width := IIF(kind == XTokenType.FN_PADR, width, Math.Min(arg:Width, width))
+            RETURN arg
         ENDIF
         RETURN invalid
 

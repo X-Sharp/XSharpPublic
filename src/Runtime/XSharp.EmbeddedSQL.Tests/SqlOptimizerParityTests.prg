@@ -1332,11 +1332,11 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyExpression("Qty*Price = 9", seek)
                     VerifyExpression("Price * Qty = 10", FALSE, 1, 3)
                     VerifyExpression("Qty * (Price + 1) = 12", FALSE, 1)
-                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VerifyExpression("upper(left(e.Code, 2))+dtos(e.Stamp) = 'AB20250101'", seek, 1, 2)
                     VerifyExpression("UPPER(LEFT(Code,2)) + DTOS(Stamp) LIKE 'AB%'", seek, 1, 2)
                     VerifyExpression("Code + 'x' = 'ab02x'", seek, 2)
                     VerifyExpression("Code + 'X' = 'ab02X'", FALSE, 2)
+                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VerifyExpression("(Qty > 3) = .T.", seek, 3, 4)
                     VerifyExpression("Stamp + 1 = {^2025-01-02}", seek, 1, 2)
                     OrdDescend("amount",, TRUE)
@@ -1418,9 +1418,9 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     OrdSetFocus(0)
                     VAR query := FoxEmbeddedSQL.ParseSqlSelect("SELECT Id FROM op_expr WHERE @@UPPER(Code) = 'CD02' INTO CURSOR op_out")
                     Check.IsType<SqlSimpleExpressionContext>(((SqlCompareExpressionContext)query:WhereClause):Left)
+                    RuntimeState.SqlOptimizeExpressionIndexes := TRUE
                     FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE, FALSE}
-                        RuntimeState.SqlOptimizeExpressionIndexes := enabled
-                        RuntimeState.SqlTrustExpressionIndexes := TRUE
+                        RuntimeState.SqlTrustExpressionIndexes := enabled
                         VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
                         FoxEmbeddedSQL.ExecuteSelect(query)
                         VerifyTable(1, "Opaque key", TRUE, {{2}})

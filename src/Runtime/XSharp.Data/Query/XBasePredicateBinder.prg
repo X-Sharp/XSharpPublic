@@ -191,6 +191,10 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         // SET EXACT OFF compares the length of the right operand. Keep the
         // original direction when refining a padded or prefix CDX key.
         VAR pad := strict .OR. RuntimeState.Exact
+        // Linguistic ordering can interleave "AB" and "ab" within a prefix.
+        IF !pad .AND. text:Length < field:Length .AND. RuntimeState.CollationMode != CollationMode.Ordinal
+            RETURN FALSE
+        ENDIF
         IF QueryOptimizer.PrepareCharacterEquality(text, field:Length, pad, OUT VAR key) != SqlSeekValueStatus.Valid
             RETURN FALSE
         ENDIF

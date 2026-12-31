@@ -185,7 +185,7 @@ Use [`XSharp.Parsers.ExpressionParser.TryParse(source, OUT VAR expression)`](../
 
 When `items` is current, the standalone planner treats `id`, `items.id`, `items->id`, `FIELD->id` and `_FIELD->id` as the same field, even when a memory variable named `id` exists. Explicit memory variables such as `m.id` can supply comparison values. References to other work areas decline optimization. The standalone parser does not accept three-part names such as `FIELD->items->id`.
 
-The planner can use Integer, Numeric and Date comparisons, logical fields and fixed-width Character equality on eligible CDX tags. An indexed part of an AND can narrow the records to recheck. The caller still applies deletion visibility and the original predicate. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
+The planner can use Integer, Numeric and Date comparisons, logical fields and fixed-width Character equality on eligible CDX tags. Short Character prefixes require ordinal ordering. An indexed part of an AND can narrow the records to recheck. The caller still applies deletion visibility and the original predicate. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
 
 ## Record position after UPDATE and DELETE
 

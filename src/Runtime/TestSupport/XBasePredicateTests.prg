@@ -312,6 +312,7 @@ PUBLIC CLASS XBasePredicateTests
     PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID
         VAR previous := RuntimeState.Optimize
         VAR previousDelta := RuntimeState.FloatDelta
+        VAR collation := SetCollation()
         VAR deletedSetting := SetDeleted(FALSE)
         TRY
             RuntimeState.Optimize := TRUE
@@ -324,7 +325,7 @@ PUBLIC CLASS XBasePredicateTests
                 DbAppend()
                 FieldPut(1, (i % 101) - 50)
                 FieldPut(2, i % 4)
-                FieldPut(3, IIF(i % 3 == 0, "A", IIF(i % 3 == 1, "AB", "B")))
+                FieldPut(3, IIF(i % 4 == 0, "A", IIF(i % 4 == 1, "AB", IIF(i % 4 == 2, "ab", "B"))))
                 FieldPut(6, i % 4 == 1)
                 FieldPut(4, IIF(i % 2 == 0, 1.14, -1.36))
                 FieldPut(5, DATE{2024, 2, 27} + i % 4)
@@ -445,8 +446,20 @@ PUBLIC CLASS XBasePredicateTests
             Check.True(OrdCreate(path + ".cdx", "byqty", "qty", {|| FieldGet(4)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "byday", "dayval", {|| FieldGet(5)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "byactive", "active", {|| FieldGet(6)}, FALSE))
+            SetCollation("UNICODE")
             Check.True(OrdCreate(path + ".cdx", "bylabel", "label", {|| FieldGet(3)}, FALSE))
-            Check.True(DbSeek("AB"))
+            VAR priorExact := SetExact(FALSE)
+            TRY
+                Check.Null(Candidates(Parse("label = 'A'")))
+                Check.Null(Candidates(Parse("label <> 'a'")))
+                Verify("label == 'AB        '", {|| FIELD->label == "AB        "})
+            FINALLY
+                SetExact(priorExact)
+            END TRY
+            Check.True(OrdDestroy("bylabel"))
+            SetCollation("ORDINAL")
+            Check.True(OrdCreate(path + ".cdx", "bylabel", "label", {|| FieldGet(3)}, FALSE))
+            Check.True(DbSeek("AB        "))
             Check.NotNull(Candidates(Parse("active")))
             Check.NotNull(Candidates(Parse("dayval = {^2024-02-29}")))
             Check.NotNull(Candidates(Parse("items.id >= 5 AND items.id < 8")))
@@ -465,11 +478,11 @@ PUBLIC CLASS XBasePredicateTests
             Check.Null(Candidates(Parse("active = 1")))
             Check.Null(Candidates(Parse("active > .F.")))
             Check.Null(Candidates(Parse("label = 'é'")))
-            VAR priorExact := SetExact(FALSE)
             TRY
                 FOREACH VAR setting IN <LOGIC>{FALSE, TRUE}
                     SetExact(setting)
                     Verify("label = 'A'", {|| FIELD->label = "A"})
+                    Verify("label = 'a'", {|| FIELD->label = "a"})
                     Verify("'A' = label", {|| "A" = FIELD->label})
                     Verify("label == 'A'", {|| FIELD->label == "A"})
                     Verify("label <> 'A'", {|| FIELD->label <> "A"})
@@ -480,6 +493,7 @@ PUBLIC CLASS XBasePredicateTests
             FINALLY
                 SetExact(priorExact)
             END TRY
+            SetCollation(collation)
             Check.Null(Candidates(Parse("qty = -0.00")))
             Check.Null(Candidates(Parse("qty = 9007199254740992.0")))
             Check.Null(Candidates(Parse("qty = {^2024-02-29}")))
@@ -542,6 +556,7 @@ PUBLIC CLASS XBasePredicateTests
             NEXT
         FINALLY
             SetDeleted(deletedSetting)
+            SetCollation(collation)
             RuntimeState.FloatDelta := previousDelta
             RuntimeState.Optimize := previous
         END TRY

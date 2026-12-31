@@ -1339,6 +1339,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VerifyExpression("(Qty > 3) = .T.", seek, 3, 4)
                     VerifyExpression("Stamp + 1 = {^2025-01-02}", seek, 1, 2)
+                    RuntimeState.SqlTrustExpressionIndexes := FALSE
+                    VerifyExpression("Qty*Price >= 9007199254740992.0", FALSE)
                     OrdDescend("amount",, TRUE)
                     VerifyExpression("Qty*Price = 10", seek, 1, 3)
                     VerifyExpression("Qty*Price > 10 AND Qty*Price <= 20", seek, 2, 4)

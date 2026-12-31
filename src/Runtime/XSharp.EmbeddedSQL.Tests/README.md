@@ -218,7 +218,7 @@ Embedded SQL enables temporary sorted indexes and disk spilling by default in al
 
 SQL can build a private sorted index directly over a stable source table or cursor, a filtered list of records or materialized join rows. It can reuse the index within the statement. The optimizer can decline a build for small or unstable inputs, when an existing index is preferable or when the cost or storage budget rules it out. No tags are attached to the source.
 
-Set `RuntimeState.SqlOptimizeTemporaryIndexes := FALSE` to disable temporary sorted indexes. If you already enable `SqlOptimizeExpressionIndexes`, temporary indexes can now evaluate opaque key expressions earlier or more often. Only enable both when those keys are deterministic, have no side effects and depend only on the identified source. A predicate recheck cannot recover a row excluded by an unstable key.
+Set `RuntimeState.SqlOptimizeTemporaryIndexes := FALSE` to disable temporary sorted indexes. Opaque join keys also require both [expression index settings](#complex-expression-indexes). These keys can be evaluated earlier or more often and must depend only on the identified source.
 
 ### Disk-backed temporary indexes
 
@@ -235,24 +235,23 @@ Limits are nonnegative 64-bit byte counts. The memory setting is an estimate for
 
 When spilling, SQL stores keys, row positions and row data in private delete-on-close files in the system temporary directory. They can contain source data. Use a temporary directory appropriate for that data. If scratch storage fails before use, SQL can discard the build and continue with the ordinary plan. Source failures and errors reading an active index propagate without replaying writes. If a spill fails after the in-memory state has been released and SQL cannot safely continue, the statement reports the error.
 
-## Opting into complex expression indexes
+## Complex expression indexes
 
-`RuntimeState.SqlOptimizeExpressionIndexes` defaults to `FALSE` on each new thread. Enable it on the thread executing SQL to let SELECT, UPDATE and DELETE use a matching whole index expression when ordinary index matching fails. Existing optimizations such as `UPPER(Name)` still work with the flag off. Both `SET OPTIMIZE OFF` and the optimization-disable switch take precedence.
+`RuntimeState.SqlOptimizeExpressionIndexes` defaults to `TRUE` on each new thread. SQL can use a matching expression tag for SELECT, UPDATE and DELETE. The same applies to standalone predicates such as the FOR block in `DbEval`. Set it to `FALSE` to disable these probes. Existing specialized probes such as `UPPER(Name)` still work. `SET OPTIMIZE OFF` takes precedence.
 
 ```xsharp
 INDEX ON Qty * Price TAG Amount
-VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
-TRY
-    RuntimeState.SqlOptimizeExpressionIndexes := TRUE
-    SELECT Id FROM Orders WHERE Qty * Price BETWEEN 100 AND 120 INTO CURSOR Matches
-FINALLY
-    RuntimeState.SqlOptimizeExpressionIndexes := saved
-END TRY
+DbEval({|| ProcessOrder()}, {|| Qty * Price > 100})
+SELECT Id FROM Orders WHERE Qty * Price BETWEEN 100 AND 120 INTO CURSOR Matches
 ```
 
-The setting survives data-session changes. Restore it when borrowing a worker thread. SQL matches the entire key, including literal case and operand order. It ignores spacing, identifier case, redundant outer parentheses and qualifiers resolved to the same source. `Price * Qty` does not match the example tag.
+The whole key must match, including operand order and literal case. Spacing, identifier case, redundant outer parentheses and qualifiers resolving to the same source can differ. `Price * Qty` does not match the example tag.
 
-**Enable this only for stable, side-effect-free keys that agree with SQL evaluation.** This includes application functions and expressions handled by the macro compiler. Character results should have a fixed width that fits the tag. A seek can skip function calls. SQL checks the original predicate on every candidate, but stale keys or different evaluation rules can omit rows, including rows targeted by UPDATE or DELETE.
+- Verified keys include addition, subtraction and multiplication of four-byte Integer and Numeric fields, including Numeric fields with decimals. A nonzero FloatDelta, a zero bound or a bound with magnitude at least 2^53 rules out a numeric expression probe. Currency, division and potentially overflowing integer products fall back to evaluation.
+- Fixed-width character keys can combine concatenation, `UPPER`, `LOWER`, `LEFT`, `RIGHT`, `PADR` and `DTOS`. Standalone equality needs a full-width printable ASCII literal, ordinal comparison and MACHINE collation.
+- Expression probes supply candidates. Keep the tag current and use the same evaluation settings when creating and querying it. The original predicate rechecks candidates and cannot recover rows missing from the index.
+
+**Applications that previously enabled expression indexes for user functions must also set `RuntimeState.SqlTrustExpressionIndexes := TRUE`.** Trust defaults to `FALSE` and requires expression indexes to be enabled. It applies to both SQL and standalone predicates and also allows eligible opaque SQL keys. Enable it only for deterministic, side-effect-free functions that depend solely on their arguments and agree with the stored key. Calls can be skipped, reordered or repeated. Incorrect assumptions can omit rows from updates, deletes and actions. Both settings survive data-session changes. Restore them when borrowing a worker thread.
 
 ## Optimizer reporting
 

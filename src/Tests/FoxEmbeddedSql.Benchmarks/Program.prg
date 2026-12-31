@@ -504,18 +504,12 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         MeasureDbEval({|| items->id = 5}, 64, warmups, iterations, TRUE)
 
         // Keep the original record width and tag count for the integer workloads.
-        VAR expressions := RuntimeState.SqlOptimizeExpressionIndexes
-        TRY
-            IF !OrdCreate(path + ".cdx", "product", "id * grp", {|| FieldGet(1) * FieldGet(2)}, FALSE)
-                THROW Exception{"Cannot create product tag"}
-            ENDIF
-            RuntimeState.SqlOptimizeExpressionIndexes := TRUE
-            MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
-            OrdSetFocus(0)
-            MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
-        FINALLY
-            RuntimeState.SqlOptimizeExpressionIndexes := expressions
-        END TRY
+        IF !OrdCreate(path + ".cdx", "product", "id * grp", {|| FieldGet(1) * FieldGet(2)}, FALSE)
+            THROW Exception{"Cannot create product tag"}
+        ENDIF
+        MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
+        OrdSetFocus(0)
+        MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
         DbCloseArea("items")
         path := System.IO.Path.Combine(SetDefault(), driver + "_typed.dbf")
         IF !DbCreate(path, {{"qty", "N", 12, 2}, {"dayval", "D", 8, 0}, ;

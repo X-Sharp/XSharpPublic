@@ -4270,7 +4270,7 @@
     </RuntimeState.OnCollationChanged>
     <RuntimeState.SqlOptimizeTemporaryIndexes>
         <summary>Allow embedded SQL to build statement-local sorted indexes on this thread. Defaults to TRUE.</summary>
-        <remarks>SET OPTIMIZE must be enabled. With SqlOptimizeExpressionIndexes, opaque keys may be evaluated early or more often.</remarks>
+        <remarks>SET OPTIMIZE must be enabled. Opaque keys also require SqlOptimizeExpressionIndexes and SqlTrustExpressionIndexes.</remarks>
     </RuntimeState.SqlOptimizeTemporaryIndexes>
     <RuntimeState.SqlOptimizeTemporaryDiskIndexes>
         <summary>Allow embedded SQL to spill hashes, associated rows and temporary sorted indexes to disk on this thread. Defaults to TRUE.</summary>
@@ -4283,9 +4283,13 @@
         <summary>Scratch file budget per statement in bytes. Defaults to 1 GiB. Zero disables disk indexes.</summary>
     </RuntimeState.SqlTemporaryIndexDiskLimit>
     <RuntimeState.SqlOptimizeExpressionIndexes>
-        <summary>Allow embedded SQL to use matching complex index expressions on the current thread. Defaults to false.</summary>
-        <remarks>Enable only when index expressions are stable, have no side effects and agree with SQL evaluation.</remarks>
+        <summary>Allow SQL and DbEval to use matching complex expression indexes on the current thread. Defaults to true.</summary>
+        <remarks>Only verified expressions qualify unless SqlTrustExpressionIndexes is also enabled.</remarks>
     </RuntimeState.SqlOptimizeExpressionIndexes>
+    <RuntimeState.SqlTrustExpressionIndexes>
+        <summary>Allow SQL and DbEval to trust application functions in index keys on the current thread. Defaults to false.</summary>
+        <remarks>Requires SqlOptimizeExpressionIndexes. Only enable for deterministic, side-effect-free keys that agree with the predicate. Calls may be skipped, reordered or repeated.</remarks>
+    </RuntimeState.SqlTrustExpressionIndexes>
     <RuntimeState.Optimize>
       <summary>RDD Optimize Flag  </summary>
       <include file="CoreComments.xml" path="Comments/PerThread/*"/>

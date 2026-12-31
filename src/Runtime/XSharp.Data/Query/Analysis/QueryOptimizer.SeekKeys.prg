@@ -69,7 +69,8 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                 RETURN SqlSeekValueStatus.Unsupported
             ENDIF
         ENDIF
-        IF Convert.ToDouble(rawValue) == 0
+        VAR number := Convert.ToDouble(rawValue)
+        IF number == 0 .OR. (meta:FieldPosition == 0 .AND. !IsExactNumber(number))
             RETURN SqlSeekValueStatus.Unsupported
         ENDIF
         normalizedKey := rawValue

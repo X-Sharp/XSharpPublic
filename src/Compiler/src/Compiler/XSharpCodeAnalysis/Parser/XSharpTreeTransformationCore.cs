@@ -2872,7 +2872,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             string filename = PathUtilities.GetFileName(_fileName);
             filename = PathUtilities.RemoveExtension(filename);
             filename = RemoveUnwantedCharacters(filename);
-            filename = "$" + filename + "_" + _fileName.GetHashCode().ToString("X8") + "$";
+            // String.GetHashCode() differs between runtimes and, on .NET, between two runs of the compiler
+            var path = _fileName;
+            var pathMap = _options.CommandLineArguments?.PathMap ?? default;
+            if (!pathMap.IsDefaultOrEmpty)
+            {
+                path = PathUtilities.NormalizePathPrefix(path, pathMap);
+            }
+            filename = "$" + filename + "_" + Hash.GetFNVHashCode(path).ToString("X8") + "$";
             return filename;
         }
 

@@ -14,6 +14,44 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Query
 
+// Exactness describes the predicate over physical records. The caller owns visibility.
+INTERNAL STRUCTURE SqlPredicateResult
+    INTERNAL Bitmap AS RecordBitmap
+    INTERNAL Exact AS LOGIC
+    INTERNAL Coverage AS SqlPredicateCoverage
+
+    INTERNAL CONSTRUCTOR(bitmap AS RecordBitmap, exact AS LOGIC)
+        SELF:Bitmap := bitmap
+        SELF:Exact := bitmap != NULL .AND. exact
+        SELF:Coverage := SqlPredicateCoverage{}
+
+    // Only callers with two-valued operands may request a complement or XOR.
+    INTERNAL METHOD Complement() AS SqlPredicateResult
+        IF !SELF:Exact
+            RETURN SqlPredicateResult{}
+        ENDIF
+        SELF:Bitmap:Not()
+        RETURN SELF
+
+    INTERNAL METHOD Combine(op AS XTokenType, other AS SqlPredicateResult) AS SqlPredicateResult
+        IF SELF:Bitmap == NULL .OR. other:Bitmap == NULL
+            RETURN SqlPredicateResult{}
+        ENDIF
+        VAR exact := SELF:Exact .AND. other:Exact
+        SWITCH op
+        CASE XTokenType.AND
+            SELF:Bitmap:And(other:Bitmap)
+        CASE XTokenType.OR
+            SELF:Bitmap:Or(other:Bitmap)
+        CASE XTokenType.LOGIC_XOR WHEN exact
+            SELF:Bitmap:Xor(other:Bitmap)
+        OTHERWISE
+            RETURN SqlPredicateResult{}
+        END SWITCH
+        RETURN SqlPredicateResult{SELF:Bitmap, exact}
+END STRUCTURE
+
+
 INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
     INTERNAL STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, table := NULL AS STRING) AS RecordBitmap
@@ -29,8 +67,51 @@ INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
         IF !CanProbe(rdd, records)
             RETURN NULL
         ENDIF
-        VAR terms := SqlSelectIndexTerms.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
-        RETURN ProbeCandidates(rdd, records, terms, rangeCount)
+        RETURN PlanTerms(query, predicate, aliases, rdd, records, sourceTerms):Bitmap
+
+    INTERNAL STATIC METHOD PlanTerms(query AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
+        sourceTerms := NULL AS IList<SqlExpressionContext>, allowPrepared := FALSE AS LOGIC) AS SqlPredicateResult
+        VAR remaining := SmallCandidateLimit
+        RETURN PlanTerms(query, predicate, aliases, rdd, records, sourceTerms, allowPrepared, REF remaining)
+
+    PRIVATE STATIC METHOD PlanTerms(query AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
+        aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
+        sourceTerms AS IList<SqlExpressionContext>, allowPrepared AS LOGIC, remaining REF INT) AS SqlPredicateResult
+        VAR terms := SqlSelectIndexTerms.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms, allowPrepared)
+        IF terms != NULL
+            IF allowPrepared
+                VAR bitmap := CompoundBitmap(rdd, records, terms, rangeCount, OUT VAR complete, OUT VAR coverage)
+                RETURN SqlPredicateResult{bitmap, complete}{Coverage := coverage}
+            ENDIF
+            IF predicate:IsStandalone
+                FOREACH VAR slot IN terms
+                    IF slot:Probe:Keys != NULL .AND. slot:Probe:Keys:Count > SmallCandidateLimit
+                        RETURN SqlPredicateResult{}
+                    ENDIF
+                NEXT
+            ENDIF
+            RETURN SqlPredicateResult{ProbeCandidates(rdd, records, terms, rangeCount), TRUE}
+        ENDIF
+
+        // Only a fully validated two-valued expression may use independent probes.
+        // Never split a failed physical probe or an oversized set.
+        IF !predicate:IsStandalone
+            RETURN SqlPredicateResult{}
+        ENDIF
+        IF query IS SqlPrefixExpressionContext VAR prefix
+            RETURN PlanTerms(prefix:Expr, predicate, aliases, rdd, records, NULL, FALSE, REF remaining):Complement()
+        ENDIF
+        IF !(query IS SqlLogicExpressionContext VAR pair) .OR. remaining <= 1
+            RETURN SqlPredicateResult{}
+        ENDIF
+        remaining--
+        VAR lhs := PlanTerms(pair:Left, predicate, aliases, rdd, records, NULL, FALSE, REF remaining)
+        IF lhs:Bitmap == NULL
+            RETURN SqlPredicateResult{}
+        ENDIF
+        VAR rhs := PlanTerms(pair:Right, predicate, aliases, rdd, records, NULL, FALSE, REF remaining)
+        RETURN lhs:Combine(pair:Op:Type, rhs)
 
     INTERNAL STATIC METHOD CanProbe(rdd AS IRdd, records AS LONG) AS LOGIC
         RETURN rdd != NULL .AND. SupportsCdxProbes(rdd, records) .AND. !SetDeleted() .AND. ;
@@ -38,7 +119,7 @@ INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
 
     // Both SQL and xBase supply validated terms for one open work area.
     // NULL declines the probe. An empty bitmap is a successful lookup.
-    INTERNAL STATIC METHOD ProbeCandidates(rdd AS IRdd, records AS LONG, terms AS List<SqlSelectIndexSlot>, ;
+    PRIVATE STATIC METHOD ProbeCandidates(rdd AS IRdd, records AS LONG, terms AS List<SqlSelectIndexSlot>, ;
         rangeCount AS INT) AS RecordBitmap
         IF !BindCandidateTerms(terms)
             RETURN NULL

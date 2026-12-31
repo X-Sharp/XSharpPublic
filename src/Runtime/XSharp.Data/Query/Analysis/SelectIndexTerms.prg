@@ -115,7 +115,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         rangeCount := 0
         VAR terms := List<SqlSelectIndexSlot>{}
         VAR ranges := Dictionary<INT,SqlSelectIndexTerm>{}
-        IF predicate:IsBound .AND. !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
+        IF (predicate:IsBound .OR. predicate:IsStandalone) .AND. !AddSelectTerms(expression, predicate, aliases, rdd, terms, ranges, sourceTerms, allowPrepared)
             RETURN NULL
         ENDIF
         // WHERE leaves precede ON leaves. Multi-way joins collect candidates before WHERE is compiled.
@@ -163,7 +163,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
                 terms:Add(SqlSelectIndexSlot{expression, point})
                 RETURN TRUE
             ENDIF
-            IF !disjunction .OR. sourceTerms != NULL
+            IF !disjunction .OR. sourceTerms != NULL .OR. predicate:IsStandalone
                 RETURN FALSE
             ENDIF
             VAR intervals := SelectIntervals(expression, predicate, aliases, rdd, OUT VAR merged)

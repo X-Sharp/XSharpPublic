@@ -80,12 +80,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
                         RETURN NULL
                     ENDIF
                     VAR rightOr := TryEvaluateExpression(logicExpr:Right, recordCount, tableAliases, indexOnly, targetTable, OUT VAR rightExact, OUT VAR _)
-                    IF rightOr == NULL
-                        RETURN NULL
-                    ENDIF
-                    leftOr:Or(rightOr)
-                    isExact := leftExact .AND. rightExact
-                    RETURN leftOr
+                    VAR combined := SqlPredicateResult{leftOr, leftExact}:Combine(XTokenType.OR, SqlPredicateResult{rightOr, rightExact})
+                    isExact := combined:Exact
+                    RETURN combined:Bitmap
                 ENDIF
                 RETURN NULL
             ENDIF

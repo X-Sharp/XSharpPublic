@@ -18,7 +18,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 INTERNAL STRUCTURE SqlIndexBinding
     // Standalone predicates can only supply signed integer literals.
     INTERNAL STATIC INITONLY Standalone := SqlIndexBinding{TRUE} AS SqlIndexBinding
-    PRIVATE INITONLY IsStandalone AS LOGIC
+    INTERNAL INITONLY IsStandalone AS LOGIC
     PRIVATE INITONLY _node AS SqlExpressionPlan
 
     PRIVATE CONSTRUCTOR(standalone AS LOGIC)
@@ -47,7 +47,7 @@ INTERNAL STRUCTURE SqlIndexBinding
         lhs := SELF:Unbound
         rhs := lhs
         IF node == NULL
-            RETURN pair:Op:Type == XTokenType.OR
+            RETURN pair:Op:Type == XTokenType.OR .OR. (SELF:IsStandalone .AND. pair:Op:Type == XTokenType.AND)
         ENDIF
         IF !SELF:Matches(pair) .OR. node:Left == NULL .OR. node:Right == NULL .OR. ;
            !(pair:Op:Type == XTokenType.AND .AND. node:Kind == SqlExpressionPlanKind.AndOp .OR. ;

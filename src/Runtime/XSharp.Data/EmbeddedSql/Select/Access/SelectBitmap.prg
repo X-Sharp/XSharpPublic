@@ -127,10 +127,10 @@ INTERNAL STATIC CLASS SqlSelectBitmap
             ENDIF
         ELSEIF (predicate:Kind == SqlExpressionPlanKind.AndOp .OR. predicate:Kind == SqlExpressionPlanKind.OrOp) .AND. ;
                SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) > 0
-            VAR probes := SqlSelectIndexTerms.SelectTerms(whereClause, binding, aliases, rdd, OUT VAR rangeCount, NULL, TRUE)
-            IF probes != NULL
-                bitmap := SqlBitmapAccess.CompoundBitmap(rdd, records, probes, rangeCount, OUT complete, OUT coverage)
-            ENDIF
+            VAR planned := SqlBitmapAccess.PlanTerms(whereClause, binding, aliases, rdd, records, NULL, TRUE)
+            bitmap := planned:Bitmap
+            complete := planned:Exact
+            coverage := planned:Coverage
         ENDIF
         IF aggregateAccess:RangeCount >= 0
             // The aggregate owns the count and range. A rejected count still needs the original filter.

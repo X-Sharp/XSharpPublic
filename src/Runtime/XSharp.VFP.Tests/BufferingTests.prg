@@ -634,5 +634,66 @@ CLASS BufferingTests
             Check.Equal(-1, FoxRecNo())
         }, FALSE)
 
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingRelatedChild(reverting AS LOGIC) AS VOID
+        FIELD id
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR kid (cid I, qty I)
+            INSERT INTO kid VALUES (1, 100)
+            INSERT INTO kid VALUES (2, 200)
+            INDEX ON cid TAG kidx
+            GO TOP
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(2, 111)
+            CREATE CURSOR parentrows (id I)
+            INSERT INTO parentrows VALUES (1)
+            INSERT INTO parentrows VALUES (2)
+            GO TOP
+            SET RELATION TO id INTO kid
+            Check.Equal(1, (INT)RecNo("kid"))
+            GO 2
+            IF reverting
+                Check.Equal(0, TableRevert(FALSE, "kid"))
+            ELSE
+                Check.True(TableUpdate(0, TRUE, "kid"))
+            ENDIF
+            Check.Equal(2, FoxRecNo("kid"))
+            Check.Equal(1, (INT)GetNextModified(0, "kid"))
+            Check.Equal(200, (INT)CurVal("qty", "kid"))
+            SET RELATION TO
+            DbSelectArea("kid")
+            GO TOP
+            Check.Equal(111, (INT)FieldGet(2))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingEmptyOrder() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            INSERT INTO edits VALUES (2)
+            INDEX ON id TAG idx
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO TOP
+            FieldPut(1, 3)
+            Check.True(DbSeek(3))
+            Check.False(IndexSeek(9, FALSE, "edits", "idx"))
+            Check.False(Found())
+            Check.Equal(1, FoxRecNo())
+            DbSetFilter({ => (INT)FieldGet(1) > 30 }, "id > 30")
+            GO BOTTOM
+            Check.True(Eof() .AND. Bof())
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(0, (INT)FieldGet(1))
+            Check.Equal(0, TableRevert())
+            Check.True(TableUpdate())
+            DbClearFilter()
+            Check.Equal(1, (INT)GetNextModified(0))
+            Check.Equal(5u, Check.ThrowsAny<Error>((Action){ => DbGoTo(-3) }):SubCode)
+        }, FALSE)
+
 END CLASS
 END NAMESPACE

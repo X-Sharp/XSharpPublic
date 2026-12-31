@@ -129,7 +129,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
                         RETURN SELF:GoTo(item:Key)
                     ENDIF
                 NEXT
-                RETURN SELF:GoTo(0)
+                SELF:_dbfError(5u, Gencode.EG_ARG, "GO", FALSE)
+                RETURN FALSE
             ENDIF
         ENDIF
         RETURN SUPER:GoToId(identity)
@@ -160,6 +161,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
     // A SQL source can request the submitted version even when positioned
     // on a provisional append. Restore the caller's exact position afterwards.
     PUBLIC METHOD ReadBufferView(includeEdits AS LOGIC, readRows AS Action) AS LOGIC
+        SELF:ResolveBufferRelation()
         IF includeEdits
             IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
                 RETURN FALSE
@@ -204,17 +206,31 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         reader:_BufferValid := FALSE
         RETURN reader:GoTop()
 
+    // Resolve a deferred child seek before choosing a row. The seek itself can
+    // submit the previous row, so internal submission must bypass this step.
+    PRIVATE METHOD ResolveBufferRelation() AS VOID
+        IF SELF:MustForceRel .AND. !SELF:ForceRel()
+            THROW RuntimeState.LastRddError ?? Error{"Cannot position related buffer"}
+        ENDIF
+        RETURN
+
     PRIVATE _probingIndex AS LOGIC
 
     PUBLIC METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
+        SELF:ResolveBufferRelation()
         VAR saved := SELF:_CaptureReplaySnapshot()
         VAR probing := SELF:_probingIndex
+        VAR evaluating := SELF:EvalProbe
         VAR found := SELF:Found
         VAR valid := SELF:_isValid
         TRY
             SELF:_probingIndex := TRUE
-            RETURN seek()
+            SELF:EvalProbe := TRUE
+            VAR hit := seek()
+            found := hit .AND. !saved:EoF
+            RETURN hit
         FINALLY
+            SELF:EvalProbe := evaluating
             SELF:_probingIndex := probing
             SELF:_RestoreRecordBufferAfterReplay(saved)
             SELF:_isValid := valid
@@ -226,7 +242,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             RETURN TRUE
         ENDIF
         IF SELF:_edits:Mode < 4
-            RETURN SELF:SubmitRows(0, FALSE, NULL)
+            RETURN SELF:SubmitBufferRows(0, FALSE, NULL)
         ENDIF
         RETURN SELF:TryValidatePendingRow()
 
@@ -270,6 +286,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         RETURN
 
     PRIVATE METHOD BufferAppend(supplied AS Predicate<INT>) AS LOGIC
+        SELF:ResolveBufferRelation()
         IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
@@ -375,6 +392,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
     PUBLIC PROPERTY BufferMode AS INT GET IIF(SELF:_edits == NULL, 1, SELF:_edits:Mode)
     PUBLIC PROPERTY BufferRecord AS INT
         GET
+            SELF:ResolveBufferRelation()
             IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
                 RETURN row:Identity
             ENDIF
@@ -383,6 +401,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
     END PROPERTY
 
     PUBLIC METHOD SetBufferMode(mode AS INT) AS LOGIC
+        SELF:ResolveBufferRelation()
         IF mode == 1 .AND. SELF:_edits == NULL
             RETURN TRUE
         ENDIF
@@ -449,6 +468,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
                 index := tag:BufferedSeek(keys, seek, SELF:VisibleKey, OUT found)
             ELSE
                 index := IIF(move > 0, 0, keys:Count - 1)
+                DO WHILE index >= 0 .AND. index < keys:Count .AND. !SELF:VisibleKey(keys[index]:Recno)
+                    index += move
+                ENDDO
             ENDIF
         ELSE
             IF index < 0 .OR. index >= keys:Count .OR. keys[index]:Recno != start
@@ -457,7 +479,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             index += move
         ENDIF
         edits:Cursor := Math.Max(index, 0)
-        IF !SUPER:GoTo(IIF(edits:Cursor >= keys:Count, 0u, keys[edits:Cursor]:Recno))
+        IF !SUPER:GoTo(IIF((edge .AND. index < 0) .OR. edits:Cursor >= keys:Count, 0u, keys[edits:Cursor]:Recno))
             RETURN FALSE
         ENDIF
         IF index < 0 .OR. keys:Count == 0
@@ -466,7 +488,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         SELF:Found := found
         SELF:_Top := edge .AND. move > 0
         SELF:_Bottom := edge .AND. move < 0
-        RETURN !edge .OR. move == 0 .OR. SELF:EoF .OR. SELF:SkipFilter(IIF(move < 0, -1, 1))
+        RETURN TRUE
 
     PRIVATE METHOD LoadRecordImage(image AS BYTE[]) AS VOID
         Array.Copy(image, SELF:_RecordBuffer, SELF:_RecordLength)
@@ -499,6 +521,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         RETURN row
 
     PRIVATE METHOD BufferAssignments(assignments AS Action) AS LOGIC
+        SELF:ResolveBufferRelation()
         VAR record := SELF:_RecNo
         SELF:_edits:Rows:TryGetValue(record, OUT VAR prior)
         TRY
@@ -520,6 +543,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         END TRY
 
     PRIVATE METHOD BufferChange(position AS INT, value AS OBJECT, state := 0 AS INT) AS LOGIC
+        SELF:ResolveBufferRelation()
         IF !SELF:_CheckReadOnlyWrite() .OR. !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -592,6 +616,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
     PUBLIC PROPERTY HasValidationRules AS LOGIC GET SELF:HasWriteRules .AND. SELF:_hasWriteRules:Value
 
     PUBLIC METHOD EvaluateBuffer(expression AS STRING, original AS LOGIC) AS OBJECT
+        SELF:ResolveBufferRelation()
         IF SELF:EoF
             RETURN DBNull.Value
         ENDIF
@@ -632,6 +657,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         END TRY
 
     PUBLIC METHOD BufferValue(position AS INT, original AS LOGIC) AS OBJECT
+        SELF:ResolveBufferRelation()
         IF SELF:EoF
             RETURN DBNull.Value
         ENDIF
@@ -661,6 +687,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         END TRY
 
     PUBLIC METHOD FieldState(position AS INT, state AS INT) AS INT
+        SELF:ResolveBufferRelation()
         VAR exists := SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
         IF state == 0 .OR. (!exists .AND. state == 1)
             RETURN IIF(exists, (INT)row:States[position], 1)
@@ -671,6 +698,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         RETURN SELF:NextModified(record, FALSE)
 
     PUBLIC METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT
+        SELF:ResolveBufferRelation()
         IF !noFire
             SELF:ValidatePendingRow()
         ENDIF
@@ -686,6 +714,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         RETURN 0
 
     PUBLIC METHOD RevertRows(allRows AS LOGIC) AS INT
+        SELF:ResolveBufferRelation()
+        IF !allRows .AND. SELF:EoF
+            RETURN 0
+        ENDIF
         VAR count := SELF:_edits:Rows:Count
         FOREACH VAR item IN SELF:_edits:Rows
             IF !allRows .AND. item:Key != SELF:_RecNo
@@ -734,6 +766,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         RETURN TRUE
 
     PUBLIC METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
+        SELF:ResolveBufferRelation()
+        RETURN (rows == 0 .AND. SELF:EoF) .OR. SELF:SubmitBufferRows(rows, force, failures)
+
+    PRIVATE METHOD SubmitBufferRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
         VAR edits := SELF:_edits
         IF SELF:_appendUncertain
             SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "TABLEUPDATE", "Verify the failed append before reopening the table.", FALSE)
@@ -760,7 +796,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             TRY
                 SELF:_edits := NULL
                 VAR append := row:Original == NULL
-                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:GoTo(record) .AND. SELF:SubmitEdit(row, force))
+                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force))
                 IF ok .OR. (append .AND. SELF:_appendAccepted)
                     edits:Rows:Remove(record)
                     IF append
@@ -812,13 +848,19 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         SELF:_dbfError(130u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
         RETURN FALSE
 
-    PRIVATE METHOD SubmitEdit(row AS VfpEdit, force AS LOGIC) AS LOGIC
+    PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC) AS LOGIC
+        IF !SELF:GoTo(record)
+            RETURN FALSE
+        ENDIF
+        IF SELF:EoF .OR. SELF:RecNo != record
+            SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
+            RETURN FALSE
+        ENDIF
         VAR acquire := SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(SELF:_RecNo)
         IF acquire .AND. !SELF:LockBufferRecord()
             RETURN FALSE
         ENDIF
         LOCAL accepted := FALSE AS LOGIC
-        VAR record := SELF:_RecNo
         TRY
             SELF:_BufferValid := FALSE
             SELF:_InvalidateInputBuffer()

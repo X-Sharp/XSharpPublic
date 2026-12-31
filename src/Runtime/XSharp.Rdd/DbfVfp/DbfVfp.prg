@@ -844,6 +844,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             RETURN NULL
         ENDIF
         USING VAR lease := operation
+        IF SELF:_edits != NULL .AND. SELF:MustForceRel
+            SELF:ResolveBufferRelation()
+        ENDIF
         IF SELF:_imageMemos != NULL .AND. SELF:_imageMemos:TryGetValue(nFldPos, OUT VAR savedMemo)
             RETURN savedMemo
         ENDIF

@@ -224,7 +224,8 @@ INTERNAL STATIC CLASS SqlUpdateExecution
                 ENDIF
                 VAR value := assignment:ValuePlan:Value()
                 SqlWriteTarget.Check(targetRdd, record)
-                VAR converted := SqlAssignmentConversion.SingleValue(assignment:Field, value)
+                VAR converted := IIF(SqlAssignmentConversion.Generated(targetRdd, assignment:Field), NULL, ;
+                    SqlAssignmentConversion.SingleValue(assignment:Field, value))
                 SqlAssignmentConversion.CheckMemo(targetRdd, assignment:Field, converted)
                 __FieldSet(assignment:ColumnName, SqlValue.FromField(converted))
                 SqlWriteTarget.Check(targetRdd, record)

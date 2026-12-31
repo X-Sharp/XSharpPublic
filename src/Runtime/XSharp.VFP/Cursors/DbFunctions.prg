@@ -469,6 +469,17 @@ INTERNAL STATIC CLASS _CursorPropDefaults
         NEXT
         RETURN result:ToString()
 
+    INTERNAL STATIC METHOD AutoIncError(setting AS USUAL, session AS LOGIC) AS LOGIC
+        IF IsNumeric(setting)
+            // VFP stores a single flag bit per work area and a Boolean at session level.
+            VAR number := (INT)Math.Truncate((REAL8)setting)
+            RETURN IIF(session, number != 0, (number & 1) != 0)
+        ELSEIF IsString(setting)
+            RETURN IIF(session, !String.Equals((STRING)setting, "OFF", StringComparison.OrdinalIgnoreCase), ;
+                String.Equals((STRING)setting, "ON", StringComparison.OrdinalIgnoreCase))
+        ENDIF
+        RETURN IsLogic(setting) .AND. (LOGIC)setting
+
     INTERNAL STATIC METHOD GetDefault(prop AS CursorProperty) AS OBJECT
         IF RuntimeState.DataSession != NULL .AND. ;
            RuntimeState.DataSession:TryGetCursorPropertyDefault(prop, OUT VAR sessionVal)
@@ -530,6 +541,9 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
         eExpression := initial
     ENDIF
     IF lSessionDefault
+        IF prop == CursorProperty.AutoIncError
+            RuntimeState.SetValue<LOGIC>(Set.AutoIncError, _CursorPropDefaults.AutoIncError(eExpression, TRUE))
+        ENDIF
         _CursorPropDefaults.SetDefault(prop, eExpression)
         RETURN TRUE
     ENDIF
@@ -563,6 +577,10 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
             ENDIF
             RETURN FALSE
         CASE CursorProperty.AutoIncError
+            IF RuntimeState.Workareas:GetRDD(nArea) IS IVfpAutoIncrement VAR generated
+                generated:AutoIncError := _CursorPropDefaults.AutoIncError(eExpression, FALSE)
+                RETURN TRUE
+            ENDIF
             eExpression := (IsLogic(eExpression) .AND. (LOGIC)eExpression) .OR. (IsNumeric(eExpression) .AND. eExpression == 1)
         CASE CursorProperty.Refresh
             IF !IsNumeric(eExpression) .OR. eExpression < -2 .OR. eExpression > 3600 .OR. ;
@@ -590,6 +608,9 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
     VAR lSessionDefault := IsNumeric(uArea) .AND. (INT)uArea == 0
     VAR prop := _CursorPropDefaults.Resolve((STRING)cProperty, lSessionDefault)
     IF lSessionDefault
+        IF prop == CursorProperty.AutoIncError
+            RETURN RuntimeState.GetValue<LOGIC>(Set.AutoIncError)
+        ENDIF
         RETURN _CursorPropDefaults.GetDefault(prop)
     ENDIF
     VAR nArea := IIF(prop == CursorProperty.Buffering, _BufferArea(uArea, TRUE), _AreaFromParam(uArea))
@@ -611,6 +632,11 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
                 RETURN buffer:BufferMode
             ENDIF
             RETURN 1
+        CASE CursorProperty.AutoIncError
+            IF RuntimeState.Workareas:GetRDD(nArea) IS IVfpAutoIncrement VAR generated
+                RETURN generated:AutoIncError
+            ENDIF
+            RETURN _GetCursorProp(nArea, prop)
         CASE CursorProperty.SourceType
             RETURN 3
         CASE CursorProperty.SourceName

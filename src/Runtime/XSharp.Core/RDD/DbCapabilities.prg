@@ -40,6 +40,11 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS System.Collections.Generic.List<INT>) AS LOGIC
     END INTERFACE
 
+    INTERNAL INTERFACE IVfpAutoIncrement
+        PROPERTY AutoIncError AS LOGIC GET SET
+        METHOD CheckAutoIncrement(supplied AS Predicate<INT>) AS LOGIC
+    END INTERFACE
+
     INTERNAL INTERFACE IVfpBufferedDml INHERIT IVfpBuffering
         METHOD HasSiblingLock(record AS DWORD, fileLock AS LOGIC) AS LOGIC
         METHOD PrepareBufferedWrite() AS LOGIC

@@ -19,7 +19,8 @@ INTERNAL STATIC CLASS SqlInsertWriter
         LOCAL supplied := { pos => values:ContainsKey(pos) } AS Predicate<INT>
         IF rdd IS IVfpValidatedAppend VAR staged
             RuntimeState.LastRddError := NULL
-            VAR ok := staged:AppendValidatedValues(supplied, { pos => SqlAssignmentConversion.SingleValue(rdd:GetField(pos), values[pos]) })
+            VAR ok := (!(rdd IS IVfpAutoIncrement VAR generated) .OR. generated:CheckAutoIncrement(supplied)) .AND. ;
+                staged:AppendValidatedValues(supplied, { pos => SqlAssignmentConversion.SingleValue(rdd:GetField(pos), values[pos]) })
             FinishInsert(rdd, ok, TRUE)
             RETURN
         ENDIF
@@ -55,7 +56,7 @@ INTERNAL STATIC CLASS SqlInsertWriter
         RETURN
 
     PRIVATE STATIC METHOD IsInsertValueError(code AS SqlErrorCode) AS LOGIC
-        RETURN code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.FieldDoesNotAcceptNull
+        RETURN code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.FieldDoesNotAcceptNull .OR. code == SqlErrorCode.FieldReadOnly
 
     PRIVATE STATIC METHOD IsConstraintError(code AS SqlErrorCode) AS LOGIC
         RETURN code == SqlErrorCode.IndexUniquenessViolation .OR. code == SqlErrorCode.FieldRuleViolation .OR. ;
@@ -155,6 +156,10 @@ INTERNAL STATIC CLASS SqlInsertWriter
             SqlWorkarea.GoToChecked(targetRdd, lastRecord)
             targetRdd:Found := wasFound
         ENDIF
+        IF targetRdd IS IVfpAutoIncrement VAR generated .AND. !generated:CheckAutoIncrement(suppliedPredicate)
+            tally := rowCount
+            SqlWorkarea.ThrowRddError("INSERT SELECT", targetRdd:Alias)
+        ENDIF
         tally := 0
         IF rowCount > 0
             VAR values := OBJECT[]{resultColumnCount}
@@ -168,6 +173,9 @@ INTERNAL STATIC CLASS SqlInsertWriter
                 FOR LOCAL columnIndex := 1 AS LONG TO resultColumnCount
                     // INSERT SELECT rejects NULL before the append reserves AUTOINC values.
                     VAR fieldInfo := columns[columnIndex]:Field
+                    IF SqlAssignmentConversion.Generated(targetRdd, fieldInfo)
+                        LOOP
+                    ENDIF
                     VAR value := SqlAssignmentConversion.BatchValue(fieldInfo, SqlValue.FromField(resultRdd:GetValue(columnIndex)), sourceFields[columnIndex])
                     values[columnIndex] := SqlAssignmentConversion.CheckNull(fieldInfo, value)
                     SqlAssignmentConversion.CheckMemo(targetRdd, fieldInfo, value)

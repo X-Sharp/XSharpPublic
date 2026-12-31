@@ -484,6 +484,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECTED VIRTUAL METHOD _HasRetainedHeaderLock() AS LOGIC
         RETURN FALSE
 
+    INTERNAL METHOD _SuppliedAutoIncrement(supplied AS Predicate<INT>) AS DbfAutoIncrementColumn
+        IF SELF:_autoIncrementColumns != NULL
+            FOREACH VAR column IN SELF:_autoIncrementColumns
+                IF supplied(column:Ordinal)
+                    RETURN column
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN NULL
+
     PRIVATE METHOD _PrepareAutoIncrementRecord(exhaustedField OUT DbfAutoIncrementColumn) AS BYTE[]
         exhaustedField := NULL
         IF SELF:_autoIncrementColumns == NULL

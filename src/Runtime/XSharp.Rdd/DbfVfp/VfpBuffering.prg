@@ -431,6 +431,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                         RETURN FALSE
                     ENDIF
                     reserved := TRUE
+                    IF SELF:_appendValueAt != NULL .AND. supplied(i) .AND. !SELF:AllowGeneratedField(column)
+                        RETURN FALSE
+                    ENDIF
                     row:States[i] := 4
                     LOOP
                 ELSEIF SELF:AppendValue(column, i, supplied, OUT VAR value) .AND. !SELF:ChangeImage(row, i, value)
@@ -866,10 +869,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             row:Image[0] := (BYTE)IIF((LOGIC)value, c'*', c' ')
         ELSE
             VAR column := (DbfColumn)SELF:_GetColumn(position)
-            IF !SELF:ValidAssignment(column, value)
+            IF column IS DbfAutoIncrementColumn
+                IF !SELF:AllowGeneratedField(column)
+                    RETURN FALSE
+                ENDIF
+            ELSEIF !SELF:ValidAssignment(column, value)
                 RETURN FALSE
-            ENDIF
-            IF column:IsMemo
+            ELSEIF column:IsMemo
                 row:Memos[position] := value ?? DBNull.Value
             ELSE
                 SELF:_NullColumn?:GetValue(row:Image)

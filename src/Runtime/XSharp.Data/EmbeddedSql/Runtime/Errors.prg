@@ -57,6 +57,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER StringTooLong := 1903
     MEMBER InvalidStrFormat := 1908
     MEMBER CurrencyOutOfRange := 1988
+    MEMBER FieldReadOnly := 2088
     MEMBER InsertSelectColumnCountMismatch := 2119
     MEMBER CastDoesNotAcceptNull := 2159
 END ENUM

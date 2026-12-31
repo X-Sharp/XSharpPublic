@@ -16,7 +16,7 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IVfpValidatedAppend, IDbCatalogLinkEdit, IDbWriteRules, IDbTransactableRdd
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IVfpValidatedAppend, IVfpAutoIncrement, IDbCatalogLinkEdit, IDbWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
@@ -40,6 +40,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
     END PROPERTY
 
     PRIVATE _hasDefaults AS Nullable<LOGIC>
+    PRIVATE _autoIncError AS LOGIC
+    PROPERTY IVfpAutoIncrement.AutoIncError AS LOGIC GET SELF:_autoIncError SET SELF:_autoIncError := VALUE
 
     PROTECT _NullColumn     AS DbfNullColumn            // Column definition for _NullFlags, used in DBFVFP driver
     PROTECT _NullCount      AS LONG   // to count the NULL and Length bits for DBFVFP
@@ -90,6 +92,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF !isOk .OR. !SELF:_readFieldsHeader()
             RETURN FALSE
         ENDIF
+        SELF:_autoIncError := RuntimeState.GetValue<LOGIC>(Set.AutoIncError)
         SELF:_ReadDbcInfo()
         IF openInfo:CreateTemporary
             SELF:DeleteOnClose := TRUE
@@ -264,18 +267,22 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         USING VAR transactionAccess := operationGuard
         TRY
             VAR opened := SELF:OpenVfp(info)
-            IF opened .AND. info:ApplyBufferingDefault .AND. SELF:GetType() == TYPEOF(DBFVFP) .AND. ;
-                    RuntimeState.DataSession:TryGetCursorPropertyDefault(CursorProperty.Buffering, OUT VAR mode) .AND. ;
+            IF !opened
+                RETURN FALSE
+            ENDIF
+            // A transaction can reopen a parked owner in place of this instance.
+            VAR applyDefaults := info:ApplyBufferingDefault .AND. SELF:GetType() == TYPEOF(DBFVFP)
+            VAR owner := IIF(applyDefaults, (DBFVFP)RuntimeState.DataSession:GetRDD(info:Workarea), SELF)
+            owner:_autoIncError := RuntimeState.GetValue<LOGIC>(Set.AutoIncError)
+            IF applyDefaults .AND. RuntimeState.DataSession:TryGetCursorPropertyDefault(CursorProperty.Buffering, OUT VAR mode) .AND. ;
                     Convert.ToInt32(mode) > 1
-                // A transaction can reopen a parked owner in place of this instance.
-                VAR owner := (DBFVFP)RuntimeState.DataSession:GetRDD(info:Workarea)
                 IF !RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
                     owner:_dbfError(1589u, Gencode.EG_UNSUPPORTED, "USE", "Table or row buffering requires SET MULTILOCKS ON.", FALSE)
                     RETURN FALSE
                 ENDIF
                 owner:_edits := VfpEdits{}{Mode := Convert.ToInt32(mode)}
             ENDIF
-            RETURN opened
+            RETURN TRUE
         FINALLY
             SELF:_opening:Dispose()
             SELF:_opening := DbPublicationAccess{}
@@ -645,6 +652,23 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, NULL)
 
+    // VALUES, MEMVAR, NAME and SELECT reject supplied keys before reserving counters.
+    METHOD IVfpAutoIncrement.CheckAutoIncrement(supplied AS Predicate<INT>) AS LOGIC
+        IF SELF:_autoIncError .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            VAR field := SELF:_SuppliedAutoIncrement(supplied)
+            RETURN field == NULL .OR. SELF:AllowGeneratedField(field)
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD AllowGeneratedField(field AS DbfColumn) AS LOGIC
+        IF SELF:_autoIncError
+            VAR name := field:ColumnName:ToUpperInvariant()
+            SELF:_dbfError(2088u, Gencode.EG_READONLY, "FIELDPUT", "Field " + name + " is read-only", FALSE)
+            RuntimeState.LastRddError:Data["DBFVFP.ReadOnlyField"] := name
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
     PUBLIC METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
         SELF:CheckAppendRecursion()
         SELF:_appendValueAt := valueAt
@@ -704,6 +728,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                     ENDIF
                     // Buffered fields were checked on assignment or when leaving the row.
                     LOOP
+                ELSEIF column IS DbfAutoIncrementColumn .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                    IF SELF:_appendValueAt != NULL .AND. supplied(index) .AND. !SELF:AllowGeneratedField(column)
+                        THROW RuntimeState.LastRddError
+                    ENDIF
                 ELSEIF SELF:AppendValue(column, index, supplied, OUT VAR value)
                     IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. !SELF:ValidAssignment(column, value)
                         THROW RuntimeState.LastRddError
@@ -907,9 +935,13 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:_edits != NULL .AND. SELF:_appendValues == NULL .AND. SELF:_ruleBuffer == NULL
             RETURN SELF:BufferChange(nFldPos, value)
         ENDIF
-        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:_GetColumn(nFldPos) IS DbfColumn VAR field .AND. ;
-                !SELF:ValidAssignment(field, value)
-            RETURN FALSE
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:_GetColumn(nFldPos) IS DbfColumn VAR field
+            IF field IS DbfAutoIncrementColumn
+                RETURN SELF:AllowGeneratedField(field)
+            ENDIF
+            IF !SELF:ValidAssignment(field, value)
+                RETURN FALSE
+            ENDIF
         ENDIF
         // EditCore takes its own publication lease. Release it before an implicit
         // cascade transaction reserves this table for publication.

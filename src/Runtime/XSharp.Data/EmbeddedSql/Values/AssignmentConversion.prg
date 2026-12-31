@@ -15,6 +15,10 @@ USING System.Globalization
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlAssignmentConversion
+    // DBFVFP decides whether supplied keys are ignored or rejected, irrespective of the input type.
+    INTERNAL STATIC METHOD Generated(rdd AS IRdd, field AS RddFieldInfo) AS LOGIC
+        RETURN field:IsAutoIncrement .AND. rdd IS IVfpAutoIncrement .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+
     INTERNAL STATIC METHOD SingleValue(fieldInfo AS RddFieldInfo, value AS USUAL) AS OBJECT
         IF value:IsNull .OR. IsNil(value)
             RETURN CheckNull(fieldInfo, NULL)

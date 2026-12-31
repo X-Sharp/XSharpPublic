@@ -96,7 +96,10 @@ INTERNAL STATIC CLASS SqlInsertExecution
                 insertedCount++
                 FOR LOCAL col := 1 AS INT TO count
                     VAR value := IIF(rectangular, readCell(row, col), values[(DWORD)col])
-                    converted[col] := SqlAssignmentConversion.BatchValue(targetRdd:GetField(col), value)
+                    VAR field := targetRdd:GetField(col)
+                    IF !SqlAssignmentConversion.Generated(targetRdd, field)
+                        converted[col] := SqlAssignmentConversion.BatchValue(field, value)
+                    ENDIF
                 NEXT
                 SqlInsertWriter.AppendArrayRow(targetRdd, converted, count)
                 // FROM ARRAY leaves its final row pending, like INSERT VALUES.
@@ -105,12 +108,12 @@ INTERNAL STATIC CLASS SqlInsertExecution
                 ENDIF
             NEXT
         CATCH ex AS Exception
-            // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
+            // NULL and AUTOINC rejections count completed rows. Key and CHECK failures count the attempt.
             IF insertedCount > 0
                 SqlInsertWriter.PositionRejectedInsert(targetRdd, ex)
-                VAR rejectedNull := ex IS Error VAR err .AND. ;
-                    (SqlErrorCode)err:SubCode == SqlErrorCode.FieldDoesNotAcceptNull
-                tally := IIF(rejectedNull, insertedCount - 1, insertedCount)
+                VAR rejected := ex IS Error VAR err .AND. ((SqlErrorCode)err:SubCode == SqlErrorCode.FieldDoesNotAcceptNull .OR. ;
+                    (SqlErrorCode)err:SubCode == SqlErrorCode.FieldReadOnly)
+                tally := IIF(rejected, insertedCount - 1, insertedCount)
                 SqlEngine.SetSqlTally(tally)
             ENDIF
             THROW

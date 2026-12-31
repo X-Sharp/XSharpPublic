@@ -165,7 +165,10 @@ FUNCTION AError(arrayName) AS USUAL CLIPPER
     FOR VAR i := 3 TO 7
         target[i] := DBNull.Value
     NEXT
-    IF failure:Data["TABLEUPDATE.Area"] IS DWORD VAR area
+    IF failure:Data["DBFVFP.ReadOnlyField"] IS STRING VAR field
+        target[2] := failure:Description
+        target[3] := field
+    ELSEIF failure:Data["TABLEUPDATE.Area"] IS DWORD VAR area
         target[4] := area
         IF failure:SubCode == 1585u
             VAR name := (STRING)failure:Data["TABLEUPDATE.Alias"]

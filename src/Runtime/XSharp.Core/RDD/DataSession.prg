@@ -160,6 +160,9 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
     /// <summary>Per-DataSession transaction state.</summary>
     PUBLIC PROPERTY TransactionSession AS DbTransactionSession AUTO
 
+    // Successful reads clear LastRddError. AERROR still needs the last buffered failure.
+    INTERNAL PROPERTY LastBufferError AS Error AUTO
+
     PUBLIC METHOD TryGetCursorPropertyDefault(prop AS CursorProperty, val OUT OBJECT) AS LOGIC
         BEGIN LOCK SELF:_cursorPropLock
             IF SELF:_cursorPropDefaults != NULL

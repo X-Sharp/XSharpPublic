@@ -7,6 +7,7 @@
 USING System
 USING System.Collections.Generic
 USING XSharp
+USING XSharp.Data.Sql
 USING XSharp.RDD
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
@@ -294,6 +295,23 @@ INTERNAL STATIC CLASS SqlWorkarea
         ENDIF
         RETURN
 
+    INTERNAL STATIC PROPERTY LastBufferError AS Error GET RuntimeState.DataSession:LastBufferError
+
+    // Moving off a buffered row can run a rule or submit an edit. Only use
+    // errors posted by this movement, preserving the common RDD fallback.
+    PRIVATE STATIC METHOD BeginMove(rdd AS IRdd) AS LOGIC
+        IF !SqlCommandPolicy.IsCommon .AND. rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+            RuntimeState.LastRddError := NULL
+            RETURN TRUE
+        ENDIF
+        RETURN FALSE
+
+    PRIVATE STATIC METHOD MoveError(buffered AS LOGIC, operation AS STRING, rdd AS IRdd) AS Exception
+        IF buffered .AND. RuntimeState.LastRddError IS Exception VAR failure
+            RETURN failure
+        ENDIF
+        RETURN RddError{operation + " failed on work area: " + rdd:Alias}
+
     INTERNAL STATIC METHOD GoTopChecked(rdd AS IRdd) AS VOID
         USING VAR filter := SqlFilterScope{rdd}
         GoTopFiltered(rdd)
@@ -301,8 +319,9 @@ INTERNAL STATIC CLASS SqlWorkarea
 
     INTERNAL STATIC METHOD GoBottomChecked(rdd AS IRdd) AS VOID
         USING VAR filter := SqlFilterScope{rdd}
+        VAR buffered := BeginMove(rdd)
         IF !rdd:GoBottom()
-            THROW RddError{"GoBottom failed on work area: " + rdd:Alias}
+            THROW MoveError(buffered, "GoBottom", rdd)
         ENDIF
         RETURN
 
@@ -313,20 +332,23 @@ INTERNAL STATIC CLASS SqlWorkarea
 
     // Position restoration and optimizer-created filters need normal RDD visibility.
     INTERNAL STATIC METHOD GoTopFiltered(rdd AS IRdd) AS VOID
+        VAR buffered := BeginMove(rdd)
         IF !rdd:GoTop()
-            THROW RddError{"GoTop failed on work area: " + rdd:Alias}
+            THROW MoveError(buffered, "GoTop", rdd)
         ENDIF
         RETURN
 
     INTERNAL STATIC METHOD SkipFiltered(rdd AS IRdd, count AS INT) AS VOID
+        VAR buffered := BeginMove(rdd)
         IF !rdd:Skip(count)
-            THROW RddError{"Skip failed on work area: " + rdd:Alias}
+            THROW MoveError(buffered, "Skip", rdd)
         ENDIF
         RETURN
 
     INTERNAL STATIC METHOD GoToChecked(rdd AS IRdd, number AS DWORD) AS VOID
+        VAR buffered := BeginMove(rdd)
         IF !rdd:GoTo(number)
-            THROW RddError{"GoTo failed on work area: " + rdd:Alias}
+            THROW MoveError(buffered, "GoTo", rdd)
         ENDIF
         RETURN
 

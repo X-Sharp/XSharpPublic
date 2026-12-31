@@ -267,12 +267,21 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
         ENDIF
         RETURN SELF:TryValidatePendingRow()
 
+    PRIVATE METHOD RememberBufferError(ex AS Exception) AS VOID
+        IF ex IS Error VAR failure
+            failure:Data["TABLEUPDATE.Area"] := SELF:Area
+            failure:Data["TABLEUPDATE.Alias"] := SELF:Alias:ToUpperInvariant()
+            RuntimeState.DataSession:LastBufferError := failure
+        ENDIF
+        RETURN
+
     PRIVATE METHOD TryValidatePendingRow() AS LOGIC
         TRY
             SELF:ValidatePendingRow()
             RETURN TRUE
         CATCH ex AS Exception
             SELF:_ReportVfpWriteError(ex, "DBFVFP.Validate")
+            SELF:RememberBufferError(RuntimeState.LastRddError)
             RETURN FALSE
         END TRY
 
@@ -378,6 +387,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             ENDIF
         CATCH ex AS Exception
             SELF:_ReportVfpWriteError(ex, "DBFVFP.Append")
+            SELF:RememberBufferError(RuntimeState.LastRddError)
             RETURN FALSE
         END TRY
         edits:NextId--
@@ -656,7 +666,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
                     TRY
                         SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
                         row:PendingChecks?:Remove(position)
-                    CATCH
+                    CATCH ex AS Exception
+                        SELF:RememberBufferError(ex)
                         row:PendingChecks ??= HashSet<INT>{}
                         row:PendingChecks:Add(position)
                         THROW
@@ -781,8 +792,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
 
     PUBLIC METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT
         SELF:ResolveBufferRelation()
-        IF !noFire
-            SELF:ValidatePendingRow()
+        IF !noFire .AND. !SELF:TryValidatePendingRow()
+            THROW RuntimeState.LastRddError
         ENDIF
         FOREACH VAR row IN SELF:_edits:Rows:Values
             IF !row:Listed
@@ -857,9 +868,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
         VAR edits := SELF:_edits
         IF SELF:_appendUncertain
             SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "TABLEUPDATE", "Verify the failed append before reopening the table.", FALSE)
+            SELF:RememberBufferError(RuntimeState.LastRddError)
             RETURN FALSE
         ENDIF
         IF !SELF:FinishAppendUnlock()
+            SELF:RememberBufferError(RuntimeState.LastRddError)
             RETURN FALSE
         ENDIF
         IF edits:Rows:Count == 0
@@ -917,6 +930,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             RETURN FALSE
         ENDIF
         IF failed
+            SELF:RememberBufferError(failure)
             RuntimeState.LastRddError := failure
             RETURN FALSE
         ENDIF

@@ -948,5 +948,34 @@ CLASS BufferingTests
             Check.True(TableUpdate())
             Check.Equal("text", (STRING)FieldGet(2))
         }, FALSE)
+
+    [Fact];
+    METHOD BufferingRetainedError() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I CHECK id > 0 ERROR "too low")
+            INSERT INTO edits VALUES (1)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            LOCAL ARRAY errors[1]
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => FieldPut(1, 0) }):SubCode)
+            Check.Equal(0, (INT)FieldGet(1))
+            Check.Equal(1, TableRevert())
+            Check.Equal(1, (INT)AError(errors))
+            Check.Equal(1582, (INT)errors[1])
+            Check.Equal("too low", (STRING)errors[2])
+            Check.Equal("too low", (STRING)errors[3])
+            Check.Equal((INT)Select("edits"), (INT)errors[4])
+            VAR session := RuntimeState.DataSession
+            VAR secondSession := DataSession{"buffer diagnostics"}
+            TRY
+                RuntimeState.SetDataSession(secondSession)
+                Check.Equal(0, (INT)AError(errors))
+            FINALLY
+                RuntimeState.SetDataSession(session)
+                DataSession.Close(secondSession)
+            END TRY
+            Check.Equal(1, (INT)AError(errors))
+            Check.Equal(1582, (INT)errors[1])
+        }, FALSE)
 END CLASS
 END NAMESPACE

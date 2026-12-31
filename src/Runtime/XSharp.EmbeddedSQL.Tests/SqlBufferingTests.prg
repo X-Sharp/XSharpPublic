@@ -220,5 +220,27 @@ CLASS SqlBufferingTests
             Check.Equal(0, TableRevert(FALSE, "edits"))
         }, FALSE)
 
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingUpdateRuleError(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I, CHECK qty <> 77 ERROR "bad")
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            VAR failure := Check.ThrowsAny<Error>((System.Action){ =>
+                UPDATE edits SET qty = 77 WHERE id = 1
+            })
+            Check.Equal(1583u, failure:SubCode)
+            Check.Equal(1, TableRevert(TRUE))
+            GO TOP
+            Check.Equal(11, (INT)FieldGet(2))
+            LOCAL ARRAY errors[1]
+            Check.Equal(1, (INT)AError(errors))
+            Check.Equal(1583, (INT)errors[1])
+            Check.Equal("bad", (STRING)errors[2])
+            Check.Equal((INT)Select("edits"), (INT)errors[4])
+        }, disabled)
 END CLASS
 END NAMESPACE

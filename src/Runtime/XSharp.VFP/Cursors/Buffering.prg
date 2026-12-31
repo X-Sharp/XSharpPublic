@@ -75,10 +75,6 @@ FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
         RuntimeState.CurrentWorkarea := number
         RuntimeState.LastRddError := NULL
         VAR ok := buffer:SubmitRows(rows, !IsNil(lForce) .AND. (LOGIC)lForce, failures)
-        IF !ok .AND. RuntimeState.LastRddError IS Error VAR failure
-            failure:Data["TABLEUPDATE.Area"] := number
-            failure:Data["TABLEUPDATE.Alias"] := RuntimeState.Workareas:GetRDD(number):Alias:ToUpperInvariant()
-        ENDIF
         IF failures != NULL
             IF rows != 2 .OR. failures:Count == 0
                 failures:Clear()
@@ -106,7 +102,11 @@ FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
 [FoxArrayInputParameter(1)];
 [FoxProFunction("AERROR", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION AError(arrayName) AS USUAL CLIPPER
-    IF !(arrayName IS __FoxArray VAR target) .OR. !(RuntimeState.LastRddError IS Error VAR failure)
+    VAR failure := RuntimeState.LastRddError ASTYPE Error
+    IF failure == NULL .OR. failure:Data:Contains("TABLEUPDATE.Area")
+        failure := XSharp.Data.Query.SqlWorkarea.LastBufferError
+    ENDIF
+    IF !(arrayName IS __FoxArray VAR target) .OR. failure == NULL
         RETURN 0
     ENDIF
     target:ReDim(7)

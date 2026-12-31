@@ -465,6 +465,7 @@ BEGIN NAMESPACE XSharp.RDD
                         FOREACH VAR participant IN SELF:_participants:Values
                             participant:OnCommitNestedLevel(SELF:_level)
                         NEXT
+                        SELF:FinishBuffers(FALSE)
                         SELF:_level -= 1
                     CATCH original AS Exception
                         // A partially merged level cannot be rolled back in isolation.
@@ -565,6 +566,7 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:ClearJournal(errors)
             SELF:FinishParticipants(participants, participants:Length, TRUE, errors)
             SELF:_participants:Clear()
+            SELF:FinishBuffers(FALSE)
             SELF:_level := 0
             SELF:RefreshAfterChange(errors)
             ReportErrors(errors, NULL)
@@ -676,6 +678,7 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN
             ENDIF
             SELF:_pendingUndo := NULL
+            SELF:FinishBuffers(TRUE)
             SELF:_level -= 1
             IF SELF:_level == 0
                 SELF:_outcome := DbTransactionOutcome.RolledBack
@@ -688,6 +691,15 @@ BEGIN NAMESPACE XSharp.RDD
                 SELF:_participants:Clear()
             ENDIF
             SELF:RefreshAfterChange(errors)
+            RETURN
+
+        // Work-area edits can exist without a physical transaction participant.
+        PRIVATE METHOD FinishBuffers(rollback AS LOGIC) AS VOID
+            FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                IF rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+                    buffer:FinishBufferLevel(SELF:_level, rollback)
+                ENDIF
+            NEXT
             RETURN
 
         PRIVATE METHOD RefreshAfterChange(errors AS List<Exception>) AS VOID

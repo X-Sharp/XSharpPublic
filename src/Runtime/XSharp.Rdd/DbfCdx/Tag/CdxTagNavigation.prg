@@ -150,6 +150,53 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN SELF:__Compare(bLhs, _Scopes[nScope]:Buffer, nLen , 0, 0)
 
+        // Local edits cannot be written into a transaction's shared CDX pages.
+        // Reuse the tag encoder, scope comparison and record-number tie breaker.
+        INTERNAL METHOD BufferedKeys() AS List<RddKeyData>
+            VAR keys := List<RddKeyData>{}
+            VAR count := SELF:_oRdd:RecCount
+            FOR LOCAL record := 1 AS DWORD TO count
+                VAR item := RddKeyData{SELF:_keySize}
+                IF !SELF:_oRdd:__Goto(record) .OR. !SELF:EvaluateKey(record, item)
+                    RETURN NULL
+                ENDIF
+                IF item:ForCond .AND. (!SELF:_Scopes[TOPSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, TOPSCOPE) >= 0) .AND. ;
+                        (!SELF:_Scopes[BOTTOMSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, BOTTOMSCOPE) <= 0)
+                    keys:Add(item)
+                ENDIF
+            NEXT
+            keys:Sort({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, a:Recno, b:Recno)})
+            IF SELF:Descending
+                keys:Reverse()
+            ENDIF
+            RETURN keys
+
+        INTERNAL METHOD BufferedSeek(keys AS List<RddKeyData>, info AS DbSeekInfo, found OUT LOGIC) AS INT
+            VAR bytes := BYTE[]{SELF:_keySize}
+            LOCAL length := 0 AS INT
+            found := FALSE
+            IF !SELF:_ToString(info:Value, SELF:_keySize, bytes, REF length)
+                SELF:ThrowException(Subcodes.ERDD_VAR_TYPE, Gencode.EG_DATATYPE, SELF:FileName)
+                RETURN keys:Count
+            ENDIF
+            VAR match := keys:Count
+            FOR VAR index := 0 TO keys:Count - 1
+                VAR comparison := SELF:__Compare(keys[index]:Key, bytes, length, 0, 0)
+                IF comparison == 0
+                    found := TRUE
+                    match := index
+                    IF !info:Last
+                        EXIT
+                    ENDIF
+                ELSEIF IIF(SELF:Descending, comparison < 0, comparison > 0)
+                    IF !found .AND. info:SoftSeek
+                        match := index
+                    ENDIF
+                    EXIT
+                ENDIF
+            NEXT
+            RETURN match
+
         INTERNAL METHOD Seek(seekInfo AS DbSeekInfo ) AS LOGIC
             LOCAL uiRealLen AS LONG
             LOCAL byteArray AS BYTE[]
@@ -1295,5 +1342,3 @@ BEGIN NAMESPACE XSharp.RDD.CDX
     END CLASS
 
 END NAMESPACE
-
-

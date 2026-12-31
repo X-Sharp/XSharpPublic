@@ -17,6 +17,15 @@ FUNCTION Eof() AS LOGIC
 FUNCTION RecNo() AS DWORD
     RETURN XSharp.RT.Functions.RecNo()
 
+/// <summary>Signed FoxPro record number, including unsubmitted table appends.</summary>
+FUNCTION FoxRecNo(uArea := NIL AS USUAL) AS INT
+    VAR number := _ResolveTransactionArea(uArea, __FUNCTION__)
+    VAR rdd := RuntimeState.Workareas:GetRDD(number)
+    IF rdd IS IVfpBuffering VAR buffer
+        RETURN buffer:BufferRecord
+    ENDIF
+    RETURN IIF(rdd == NULL, 0, (INT)rdd:RecNo)
+
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/reccount/*" />
 [FoxProFunction("RECCOUNT", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION RecCount() AS DWORD

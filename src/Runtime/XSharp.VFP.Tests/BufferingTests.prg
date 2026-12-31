@@ -74,5 +74,90 @@ CLASS BufferingTests
             Check.Equal(1, (INT)FieldGet(1))
             Check.Equal(33, (INT)FieldGet(2))
         }, FALSE)
+
+    [Fact];
+    METHOD BufferingNestedRollback() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            SET MULTILOCKS ON
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(2, 31)
+            DbAppend()
+            FieldPut(1, 2)
+            FieldPut(2, 33)
+            Check.Equal(-1, FoxRecNo())
+            Check.Equal("344", (STRING)GetFldState(-1))
+            Check.Equal(2, (INT)RecCount())
+            GO TOP
+            BEGIN TRANSACTION
+                FieldPut(2, 41)
+                Check.True(TableUpdate(1))
+                GO TOP
+                FieldPut(2, 51)
+                BEGIN TRANSACTION
+                    FieldPut(2, 61)
+                    Check.True(TableUpdate(1))
+                    FieldPut(2, 71)
+                ROLLBACK
+                Check.Equal(51, (INT)FieldGet(2))
+                Check.Equal(41, (INT)OldVal("qty"))
+            ROLLBACK
+            Check.Equal(31, (INT)FieldGet(2))
+            Check.Equal(11, (INT)OldVal("qty"))
+            Check.Equal(-1, (INT)GetNextModified(1))
+            DbGoTo(-1)
+            Check.Equal(33, (INT)FieldGet(2))
+            Check.Equal(2, TableRevert(TRUE))
+            Check.Equal(1, (INT)RecCount())
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingAppend() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I AUTOINC NEXTVALUE 10 STEP 2, qty I)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            DbAppend()
+            Check.Equal(10, (INT)FieldGet(1))
+            Check.Equal(1, TableRevert())
+            INSERT INTO edits (qty) VALUES (42)
+            Check.Equal(12, (INT)FieldGet(1))
+            Check.Equal(-1, FoxRecNo())
+            Check.True(TableUpdate())
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(12, (INT)FieldGet(1))
+            Check.Equal(42, (INT)FieldGet(2))
+            DbAppend()
+            Check.Equal(14, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingOrder() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            INDEX ON qty TAG xqty
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO TOP
+            FieldPut(2, 77)
+            Check.False(DbSeek(11))
+            Check.True(DbSeek(77))
+            INSERT INTO edits VALUES (3, 44)
+            Check.True(DbSeek(44))
+            Check.Equal(-1, FoxRecNo())
+            GO TOP
+            Check.Equal(22, (INT)FieldGet(2))
+            SKIP
+            Check.Equal(44, (INT)FieldGet(2))
+            SKIP
+            Check.Equal(77, (INT)FieldGet(2))
+            Check.Equal(2, TableRevert(TRUE))
+            Check.True(DbSeek(11))
+            Check.False(DbSeek(44))
+        }, FALSE)
 END CLASS
 END NAMESPACE

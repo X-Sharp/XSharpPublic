@@ -481,7 +481,7 @@ FUNCTION __VfpInsertBlank(lBefore AS LOGIC) AS LOGIC
         err:SubCode := 110
         THROW err
     ENDIF
-    IF DbOrderInfo(DBOI_ORDERCOUNT) > 0
+    IF DbOrderInfo(DBOI_ORDERCOUNT) > 0 .OR. (oRdd IS XSharp.RDD.IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1)
         VAR err := Error{Gencode.EG_UNSUPPORTED, "INSERT", ;
             "INSERT cannot be issued when row or table buffering is enabled or when integrity constraints are in effect."}
         THROW err

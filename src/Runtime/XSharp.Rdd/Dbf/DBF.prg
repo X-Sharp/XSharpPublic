@@ -348,6 +348,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN SELF:_AppendRecord(lReleaseLock, NULL)
 
     PROTECTED METHOD _AppendRecord(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        RETURN SELF:_AppendRecord(lReleaseLock, supplied, NULL)
+
+    INTERNAL METHOD _AppendRecord(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>, reserved AS BYTE[]) AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
         IF SELF:IsOpen
             IF !SELF:_CheckReadOnlyWrite()
@@ -380,7 +383,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                             LOCAL prepared := FALSE AS LOGIC
                             TRY
                                 indexWrite := SELF:_BeginAppendIndexWrite()
-                                stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
+                                stagedBuffer := reserved ?? SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
                                 IF exhaustedField == NULL
                                     stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
                                     prepared := TRUE

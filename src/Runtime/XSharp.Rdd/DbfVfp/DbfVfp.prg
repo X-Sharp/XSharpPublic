@@ -600,7 +600,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, supplied)
 
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
-        IF SELF:_appendValueAt != NULL .OR. SELF:_appendValues != NULL .OR. SELF:HasWriteRules
+        IF SELF:_submittingAppend != NULL .OR. SELF:_appendValueAt != NULL .OR. SELF:_appendValues != NULL .OR. SELF:HasWriteRules
             RETURN SELF:PrepareCheckedAppend(buffer, supplied)
         ENDIF
         IF SELF:_defaultColumns == NULL
@@ -729,7 +729,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         TRY
             FOR LOCAL index := 1 AS INT TO SELF:FieldCount
                 VAR column := (DbfColumn)SELF:_Fields[index - 1]
-                IF SELF:_appendValueAt != NULL .AND. supplied:Invoke(index)
+                IF SELF:_submittingAppend != NULL
+                    IF column:IsMemo
+                        SELF:StageRuleValue(column, SELF:_submittingAppend:Memos[index])
+                    ENDIF
+                ELSEIF SELF:_appendValueAt != NULL .AND. supplied:Invoke(index)
                     SELF:StageRuleValue(column, SELF:_appendValueAt:Invoke(index))
                 ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT VAR value)
                     SELF:StageRuleValue(column, value)

@@ -524,10 +524,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         USING VAR lease := operation
         VAR txn := SELF:GetActiveTxnTable(FALSE)
-        IF txn != NULL .AND. txn:HasStagedRecCount
-            RETURN txn:StagedRecCount
+        VAR count := IIF(txn != NULL .AND. txn:HasStagedRecCount, txn:StagedRecCount, SUPER:_calculateRecCount())
+        IF SELF:_edits != NULL .AND. SELF:_edits:Appended > 0
+            RETURN SELF:AdjustAppends(count)
         ENDIF
-        RETURN SUPER:_calculateRecCount()
+        RETURN count
 
     OVERRIDE PROTECTED METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
         VAR txn := SELF:GetActiveTxnTable(TRUE)
@@ -672,6 +673,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)
 
     PRIVATE METHOD AppendWithTransactionCheckpoint(releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        IF SELF:_edits != NULL
+            RETURN SELF:BufferAppend(supplied)
+        ENDIF
         IF SELF:_restrictInsert != NULL .AND. SELF:_riInsertTrigger != VfpRiTrigger.Missing
             TRY
                 FOREACH VAR relation IN SELF:_restrictInsert
@@ -683,7 +687,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             END TRY
         ENDIF
         IF !SELF:IsParticipatingInTransaction
-            RETURN SELF:_AppendRecord(releaseLock, supplied)
+            RETURN SELF:_AppendRecord(releaseLock, supplied, SELF:_submittingAppend?:Image)
         ENDIF
         IF !SELF:GoCold()
             RETURN FALSE
@@ -693,7 +697,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         VAR saved := SELF:_CaptureReplaySnapshot()
         LOCAL accepted := FALSE AS LOGIC
         TRY
-            accepted := SELF:_AppendRecord(releaseLock, supplied) .AND. SELF:GoCold()
+            accepted := SELF:_AppendRecord(releaseLock, supplied, SELF:_submittingAppend?:Image) .AND. SELF:GoCold()
             RETURN accepted
         FINALLY
             IF ownsScope
@@ -805,6 +809,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
+        IF SELF:BufferedOrder
+            RETURN SELF:MoveBuffered(0, TRUE, seekInfo)
+        ENDIF
         RETURN SUPER:Seek(seekInfo)
 
     OVERRIDE METHOD GoTop() AS LOGIC
@@ -812,6 +819,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
+        IF SELF:BufferedOrder
+            RETURN SELF:MoveBuffered(1, TRUE, DbSeekInfo{})
+        ENDIF
         RETURN SUPER:GoTop()
 
     OVERRIDE METHOD GoBottom() AS LOGIC
@@ -819,6 +829,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
+        IF SELF:BufferedOrder
+            RETURN SELF:MoveBuffered(-1, TRUE, DbSeekInfo{})
+        ENDIF
         RETURN SUPER:GoBottom()
 
     OVERRIDE METHOD GoTo(recordNumber AS DWORD) AS LOGIC
@@ -833,6 +846,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
+        IF SELF:BufferedOrder .AND. count != 0
+            RETURN SELF:MoveBuffered(count, FALSE, DbSeekInfo{})
+        ENDIF
         RETURN SUPER:SkipRaw(count)
 
     OVERRIDE METHOD OrderInfo(ordinal AS DWORD, info AS DbOrderInfo) AS OBJECT

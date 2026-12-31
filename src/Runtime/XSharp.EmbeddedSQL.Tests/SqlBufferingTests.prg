@@ -379,6 +379,76 @@ CLASS SqlBufferingTests
         })
 
     [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE)];
+    METHOD BufferingJoinRestrictions(mode AS INT, disabled AS LOGIC) AS VOID
+        WithBufferedTarget(mode, disabled, { =>
+            CREATE CURSOR feed (id I, qty I)
+            INSERT INTO feed VALUES (1, 91)
+            INSERT INTO feed VALUES (2, 92)
+            INDEX ON id TAG byid
+            DbSelectArea("edits")
+            GO 2
+            UPDATE a SET qty = b.qty FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id = 9
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            UPDATE a SET qty = b.qty FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id = 1
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(91, (INT)FieldGet(2))
+            Check.Equal("112", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert(TRUE))
+            Check.Equal(11, (INT)FieldGet(2))
+            UPDATE a SET qty = 77 FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id = 1 WHERE a.id <= 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, TableRevert(TRUE))
+
+            // Without a target index restriction the scan submits the changed row.
+            UPDATE a SET qty = 77 FROM edits a INNER JOIN feed b ON a.id = b.id AND a.qty = 11
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+            UPDATE a SET qty = 78 FROM edits a INNER JOIN feed b ON a.id = b.id AND b.id = 1
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+            UPDATE a SET qty = 79 FROM edits a INNER JOIN feed b ON a.id = b.id AND (a.id = 1 OR a.id = 2)
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(1, TableRevert(TRUE))
+            UPDATE a SET qty = 80 FROM edits a INNER JOIN feed b ON a.id = b.id AND (a.id = 1 OR b.id = 2)
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+            UPDATE a SET qty = 81 FROM edits a LEFT JOIN feed b ON a.id = b.id AND a.id = 1
+            Check.Equal(3, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(1, TableRevert(TRUE))
+        })
+
+    [Theory, InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingJoinPendingKeys(mode AS INT, disabled AS LOGIC) AS VOID
+        WithBufferedTarget(mode, disabled, { =>
+            CREATE CURSOR feed (id I, qty I)
+            INSERT INTO feed VALUES (2, 82)
+            INSERT INTO feed VALUES (4, 84)
+            INSERT INTO feed VALUES (5, 85)
+            DbSelectArea("edits")
+            GO 2
+            FieldPut(1, 4)
+            INSERT INTO edits VALUES (5, 55)
+            UPDATE a SET qty = b.qty FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id = 2
+            Check.Equal(0, (INT)_TALLY)
+            UPDATE a SET qty = b.qty FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id >= 4
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(-1, FoxRecNo())
+            Check.Equal(85, (INT)FieldGet(2))
+            GO 2
+            Check.Equal(84, (INT)FieldGet(2))
+            Check.Equal(2, TableRevert(TRUE))
+            Check.Equal(2, (INT)FieldGet(1))
+        })
+
+    [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE)];
     METHOD BufferingSubqueryTargets(mode AS INT, disabled AS LOGIC) AS VOID
         WithBufferedTarget(mode, disabled, { =>
             CREATE CURSOR feed (id I, qty I)

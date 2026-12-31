@@ -17,18 +17,37 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlDmlCandidates
+    // A target-only index restriction in an INNER JOIN also controls the last visited row.
+    // Probe the target alone. The prepared source rows still enforce the complete ON clause.
+    PRIVATE STATIC METHOD ProbeSubmittedKeys(target AS IRdd, candidate AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>, query AS FoxSelectContext) AS RecordBitmap
+        VAR count := (LONG)target:RecCount
+        VAR bitmap := QueryOptimizer.TryEvaluateExpression(candidate, count, aliases, TRUE, target:Alias, OUT VAR _, OUT VAR _)
+        IF query != NULL
+            FOREACH VAR joinContext IN query:Joins
+                IF joinContext:Kind == FoxSelectJoinKind.Inner
+                    VAR restriction := QueryOptimizer.TryEvaluateExpression(joinContext:OnClause, count, aliases, TRUE, target:Alias, OUT VAR _, OUT VAR _)
+                    IF bitmap == NULL
+                        bitmap := restriction
+                    ELSEIF restriction != NULL
+                        bitmap:And(restriction)
+                    ENDIF
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN bitmap
+
     // Probe submitted keys without moving the live buffer. A changed key can enter or
     // leave the range, so visit every pending slot and let the matcher check its visible value.
     PRIVATE STATIC METHOD BufferedCandidates(target AS IRdd, candidate AS SqlExpressionContext, ;
-        aliases AS Dictionary<STRING,STRING>) AS RecordBitmap
+        aliases AS Dictionary<STRING,STRING>, query AS FoxSelectContext) AS RecordBitmap
         VAR buffer := SqlDmlPredicate.BufferedTarget(target)
         IF buffer == NULL .OR. SqlWorkarea.GetOrderIntDirect(target, DBOI_ORDERCOUNT) == 0
             RETURN NULL
         ENDIF
         LOCAL bitmap := NULL AS RecordBitmap
         RuntimeState.LastRddError := NULL
-        IF !buffer:ReadBufferView(FALSE, { => ;
-                bitmap := QueryOptimizer.TryEvaluateExpression(candidate, (LONG)target:RecCount, aliases, TRUE, target:Alias, OUT VAR _, OUT VAR _) })
+        IF !buffer:ReadBufferView(FALSE, { => bitmap := ProbeSubmittedKeys(target, candidate, aliases, query) })
             SqlWorkarea.ThrowRddError("Read buffered SQL target", target:Alias)
         ENDIF
         IF bitmap != NULL
@@ -40,8 +59,14 @@ INTERNAL STATIC CLASS SqlDmlCandidates
         recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
         joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
         VAR candidate := plan:CandidateClause
-        IF candidate != NULL .AND. !SqlSourceStability.IsMemoryVariableAlias(targetRdd)
-            VAR predicate := IIF(whereClause == candidate, plan:Filter:Predicate, NULL)
+        LOCAL query := NULL AS FoxSelectContext
+        IF plan:BufferedTarget .AND. sources != NULL .AND. sources:TargetIndex >= 0 .AND. sources:OuterState == NULL .AND. ;
+           !plan:OuterScope:HasVolatileExpressions .AND. !sources:Context:HasNestedJoinGroups .AND. ;
+           sources:Context:Joins:Exists({ item => item:Kind == FoxSelectJoinKind.Inner .AND. item:OnClause != NULL }) .AND. ;
+           SqlJoinEligibility.HasSafeJoinPredicates(sources:Context, plan:OuterScope:AliasScope, sources:Context:TableList:Count > 2, SqlPredicateUse.Candidate)
+            query := sources:Context
+        ENDIF
+        IF (candidate != NULL .OR. query != NULL) .AND. !SqlSourceStability.IsMemoryVariableAlias(targetRdd)
             VAR wasBof := targetRdd:BoF
             VAR wasEof := targetRdd:EoF
             VAR savedRecord := (LONG)targetRdd:RecNo
@@ -51,8 +76,9 @@ INTERNAL STATIC CLASS SqlDmlCandidates
                 // Collect physical candidates. The target matcher applies SET DELETED after positioning.
                 SetDeleted(FALSE)
                 IF plan:BufferedTarget
-                    RETURN BufferedCandidates(targetRdd, candidate, aliases)
+                    RETURN BufferedCandidates(targetRdd, candidate, aliases, query)
                 ENDIF
+                VAR predicate := IIF(whereClause == candidate, plan:Filter:Predicate, NULL)
                 IF joinedTarget == NULL
                     bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, SqlIndexBinding{predicate}, aliases, targetRdd, recordCount)
                 ELSE

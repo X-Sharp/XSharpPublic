@@ -79,7 +79,7 @@ INTERNAL STRUCTURE SqlDmlTargetMatcher
             respectDeleted := SetDeleted()
         ENDIF
         // Buffered joins already have their source rows. Only the target index controls traversal.
-        VAR candidates := IIF(sources == NULL .OR. plan:BufferedTarget, SqlDmlCandidates.DmlCandidates(target, clause, count, aliases, plan), ;
+        VAR candidates := IIF(sources == NULL .OR. plan:BufferedTarget, SqlDmlCandidates.DmlCandidates(target, clause, count, aliases, plan, NULL, sources), ;
             SqlDmlCandidates.JoinedDmlCandidates(sources, info, clause, aliases, plan, count))
         IF deleting .AND. sources != NULL
             IF sources:Count == 0 .AND. candidates == NULL

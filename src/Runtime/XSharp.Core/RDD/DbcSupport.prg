@@ -472,13 +472,7 @@ BEGIN NAMESPACE XSharp.RDD
                         nextId++
                     ENDIF
                     IF candidateTag != NULL
-                        VAR indexProps := DatabasePropertyCollection{}
-                        indexProps:Add(DatabasePropertyType.IsUnique, TRUE)
-                        _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_INDEX, candidateTag}, TRUE)
-                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, indexProps:SaveToMemo())
-                            THROW Error{"Could not register candidate tag"}
-                        ENDIF
-                        CatalogFault?:Invoke("catalog.index", database:FileName)
+                        WriteIndexRegistration(table, nextId, candidateTag)
                         nextId++
                     ENDIF
                     IF relation != NULL
@@ -519,6 +513,46 @@ BEGIN NAMESPACE XSharp.RDD
                 END TRY
             })
             RETURN
+
+        PRIVATE STATIC METHOD WriteIndexRegistration(table AS DbcTable, nextId AS INT, tag AS STRING) AS VOID
+            VAR properties := DatabasePropertyCollection{}
+            properties:Add(DatabasePropertyType.IsUnique, TRUE)
+            _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_INDEX, tag}, TRUE)
+            IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
+                THROW Error{"Could not register index " + tag}
+            ENDIF
+            CatalogFault?:Invoke("catalog.index", table:Database:FileName)
+            RETURN
+
+        INTERNAL STATIC METHOD ChangeIndexRegistration(database AS DbcDatabase, path AS STRING, tag AS STRING, ;
+            apply AS System.Action, restore AS System.Action) AS DbcTable
+            VAR callerSession := RuntimeState.Workareas
+            LOCAL updated := NULL AS DbcTable
+            RunCatalogChange(database, { catalog, retired =>
+                IF (LOGIC)catalog:Info(DBI_READONLY, NULL)
+                    THROW DbTransactionManager.CreateError(111u, "Cannot update a read-only database.")
+                ENDIF
+                IF catalog:Shared
+                    database:Reload()
+                ENDIF
+                VAR table := DbTableFileSwap.FindRegistrationByPath(database, path)
+                IF table == NULL
+                    THROW Error{"Could not find database table " + path}
+                ENDIF
+                table:GetData()
+                RuntimeState.SetDataSession(callerSession)
+                apply()
+                RuntimeState.SetDataSession(DbcDataSession)
+                CoreDb.Select(database:Area, OUT NULL)
+                WriteIndexRegistration(table, NextObjectId(catalog), tag)
+                IF !catalog:Flush()
+                    THROW Error{"Could not flush the changed database catalog"}
+                ENDIF
+                database:Reload()
+                updated := database:FindTable(table:ObjectName)
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
+            }, restore)
+            RETURN updated
 
         PRIVATE STATIC METHOD ChangeCatalogProperties(catalog AS IRdd, objectId AS INT, newName AS STRING, ;
             update AS System.Action<DatabasePropertyCollection>, undo AS Stack<System.Action>, path AS STRING) AS VOID

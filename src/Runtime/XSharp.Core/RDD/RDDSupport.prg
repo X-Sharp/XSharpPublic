@@ -247,6 +247,8 @@ END CLASS
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo/*" />
 CLASS DbOrderCreateInfo
+    // SQL DDL owns catalog registration, including tags built after opening the new table.
+    INTERNAL CatalogManaged AS LOGIC
     PUBLIC Candidate AS LOGIC
     PUBLIC Collation AS STRING
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo.BagName/*" />

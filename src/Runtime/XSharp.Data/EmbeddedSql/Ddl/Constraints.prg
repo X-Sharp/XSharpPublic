@@ -77,6 +77,7 @@ INTERNAL STATIC CLASS SqlConstraints
         ENDIF
         FOREACH VAR key IN keys
             VAR info := DbOrderCreateInfo{}
+            info:CatalogManaged := TRUE
             info:BagName := Path.ChangeExtension(path, ".cdx")
             info:Order := key:Tag
             info:Expression := key:Expression

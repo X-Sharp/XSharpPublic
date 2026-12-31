@@ -95,6 +95,28 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 RETURN ".dcx"
             END SWITCH
             RETURN CDX_EXTENSION
+
+        INTERNAL STATIC METHOD DefaultTagName(path AS STRING) AS STRING
+            VAR name := Path.GetFileNameWithoutExtension(path)
+            RETURN IIF(name:Length > MAX_TAGNAME_LEN, name:Substring(0, MAX_TAGNAME_LEN), name)
+
+        INTERNAL METHOD CreateDatabaseTag(info AS DbOrderCreateInfo, journal AS DbCommitJournal) AS CdxTag
+            SELF:_commitJournal := journal
+            TRY
+                info:BagName := SELF:FullPath
+                VAR name := (STRING)info:Order
+                IF !SELF:OrderCreate(info) .OR. !SELF:Flush()
+                    THROW RuntimeState.LastRddError ?? IOException{"Could not create index " + name}
+                ENDIF
+                VAR created := SELF:_FindTagByName(name)
+                IF created == NULL .OR. !created:IsOpen
+                    THROW RuntimeState.LastRddError ?? IOException{"Could not open index " + name}
+                ENDIF
+                RETURN created
+            FINALLY
+                SELF:_commitJournal := NULL
+            END TRY
+
             /// <inheritdoc />
         OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
             LOCAL cTag AS STRING
@@ -115,10 +137,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             ELSE
                 // When we create the tag ourselves, then we'll always truncate it to 10 chars
-                cTag := Path.GetFileNameWithoutExtension(info:BagName)
-                if cTag:Length > MAX_TAGNAME_LEN
-                    cTag := cTag:Substring(0, MAX_TAGNAME_LEN)
-                endif
+                cTag := DefaultTagName(info:BagName)
                 info:Order := cTag
             ENDIF
             IF String.IsNullOrEmpty(cTag)

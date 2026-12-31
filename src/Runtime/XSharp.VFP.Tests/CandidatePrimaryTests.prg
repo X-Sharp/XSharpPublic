@@ -6,6 +6,7 @@
 
 USING System
 USING System.IO
+USING XSharp.RDD
 USING XSharp.TestSupport
 USING XUnit
 #include "FoxProSql.xh"
@@ -78,6 +79,69 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(0, (INT)_TALLY)
                 Assert.Equal(2, (INT)RecCount())
                 Assert.Equal(0, TableRevert(TRUE))
+            }, FALSE)
+        END METHOD
+
+        [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Category", "CandidatePrimary")];
+        METHOD DatabaseCandidateSurvivesReopen(autoOpen AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE edits (id I, qty I)
+                INSERT INTO edits VALUES (1, 11)
+                INDEX ON id TAG byid CANDIDATE
+                Assert.True(Candidate())
+                CLOSE DATABASES ALL
+
+                OPEN DATABASE TagData SHARED
+                Assert.Single(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
+                RuntimeState.AutoOpen := autoOpen
+                USE edits EXCLUSIVE
+                // With AUTOOPEN OFF, the first write must still load the candidate tag.
+                Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ =>
+                    INSERT INTO edits VALUES (1, 22)
+                }):SubCode)
+                Assert.True(Candidate(1))
+                Assert.Equal(1, (INT)RecCount())
+                INSERT INTO edits VALUES (2, 22)
+                Assert.Equal(2, (INT)RecCount())
+                SET ORDER TO TAG byid
+                Assert.True(DbSeek(2))
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD DatabaseCandidateRequiresWritableOwner() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE edits (id I)
+                VAR tablePath := DBF()
+                CLOSE DATABASES ALL
+                OPEN DATABASE TagData SHARED NOUPDATE
+                USE edits EXCLUSIVE
+                Assert.Equal(111u, Assert.ThrowsAny<Error>((Action){ =>
+                    INDEX ON id TAG byid CANDIDATE
+                }):SubCode)
+                Assert.Equal(0, (INT)OrdCount())
+                Assert.False(System.IO.File.Exists(Path.ChangeExtension(tablePath, ".cdx")))
+                Assert.Empty(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
+                CLOSE DATABASES ALL
+
+                // Retry with an implicitly opened owner, a different alias and another active DBC.
+                CREATE DATABASE OtherData
+                VAR active := DbcManager.ActiveDatabase
+                Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "retryrows", TRUE, FALSE))
+                Assert.Equal(110u, Assert.ThrowsAny<Error>((Action){ =>
+                    INDEX ON id TAG byid CANDIDATE
+                }):SubCode)
+                DbCloseArea()
+                Assert.True(DbUseArea(TRUE, "DBFVFP", tablePath, "retryrows", FALSE, FALSE))
+                INDEX ON id TAG byid CANDIDATE
+                Assert.Same(active, DbcManager.ActiveDatabase)
+                CLOSE DATABASES ALL
+                OPEN DATABASE TagData
+                Assert.Single(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
+                USE edits EXCLUSIVE
+                Assert.True(Candidate(1))
             }, FALSE)
         END METHOD
 

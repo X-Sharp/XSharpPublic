@@ -574,6 +574,73 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("catalog.index", FALSE), InlineData("catalog.index", TRUE)];
+        [InlineData("catalog.changed", FALSE), InlineData("catalog.changed", TRUE)];
+        PUBLIC METHOD StandaloneCandidateRollback(stepName AS STRING, existing AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE ddltest
+                CREATE TABLE ddlrows (id I, qty I)
+                INSERT INTO ddlrows VALUES (1, 21)
+                INSERT INTO ddlrows VALUES (2, 11)
+                IF existing
+                    ExecuteChange("candidate")
+                    OrdSetFocus("idcopy")
+                ENDIF
+                VAR files := Directory.GetFiles(SetDefault()):Length
+                LOCAL injected := FALSE AS LOGIC
+                TRY
+                    Install({op, name =>
+                        IF op == stepName
+                            injected := TRUE
+                            THROW IOException{"Failed " + op}
+                        ENDIF
+                    })
+                    XunitAssert.ThrowsAny<Exception>((Action){ =>
+                        INDEX ON qty TAG byqty CANDIDATE
+                    })
+                FINALLY
+                    Install(NULL)
+                END TRY
+                XunitAssert.True(injected)
+                IF existing
+                    XunitAssert.Equal("IDCOPY", ((STRING)OrdName()):ToUpperInvariant())
+                ENDIF
+                CheckCandidateTags(existing, FALSE)
+                ReopenCandidateTable()
+                CheckCandidateTags(existing, FALSE)
+                XunitAssert.Equal(files, Directory.GetFiles(SetDefault()):Length)
+
+                INDEX ON qty TAG byqty CANDIDATE
+                CheckCandidateTags(existing, TRUE)
+                ReopenCandidateTable()
+                CheckCandidateTags(existing, TRUE)
+                XunitAssert.Equal(files + IIF(existing, 0, 1), Directory.GetFiles(SetDefault()):Length)
+            }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD ReopenCandidateTable() AS VOID
+            CLOSE DATABASES ALL
+            OPEN DATABASE ddltest EXCLUSIVE
+            USE ddlrows EXCLUSIVE
+            RETURN
+
+        PRIVATE STATIC METHOD CheckCandidateTags(existing AS LOGIC, added AS LOGIC) AS VOID
+            VAR expected := IIF(existing, 1, 0) + IIF(added, 1, 0)
+            XunitAssert.Equal(expected, DbcManager.ActiveDatabase:FindTable("ddlrows"):Indexes:Count)
+            XunitAssert.Equal(expected, (INT)OrdCount())
+            XunitAssert.Equal(expected > 0, File.Exists(Path.Combine(SetDefault(), "ddlrows.cdx")))
+            IF existing
+                XunitAssert.True((LOGIC)DbOrderInfo(DbOrder_Info.DBOI_CANDIDATE, NIL, "idcopy"))
+                XunitAssert.True(Seek(1, "ddlrows", "idcopy"))
+                XunitAssert.Equal(21, (INT)FieldGet(2))
+            ENDIF
+            IF added
+                XunitAssert.True((LOGIC)DbOrderInfo(DbOrder_Info.DBOI_CANDIDATE, NIL, "byqty"))
+                XunitAssert.True(Seek(11, "ddlrows", "byqty"))
+                XunitAssert.Equal(2, (INT)FieldGet(1))
+            ENDIF
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD CombinedAlterRollback(durable AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

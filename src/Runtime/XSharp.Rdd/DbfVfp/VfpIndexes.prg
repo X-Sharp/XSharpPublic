@@ -1,0 +1,108 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System.IO
+USING System.Linq
+USING XSharp.RDD.CDX
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.RDD
+
+PARTIAL CLASS DBFVFP
+    PRIVATE METHOD IsDatabaseIndex(bagName AS STRING) AS LOGIC
+        RETURN RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:IsDbcTable .AND. !SELF:DeleteOnClose .AND. ;
+            (String.IsNullOrEmpty(bagName) .OR. SELF:IsStructuralIndex(SELF:ResolveBagPath(bagName)))
+
+    PRIVATE METHOD ChangeDatabaseIndex(tag AS STRING, info AS DbOrderCreateInfo) AS LOGIC
+        VAR operation := "DBFVFP.OrderCreate"
+        IF SELF:RejectStorageChange(operation)
+            RETURN FALSE
+        ENDIF
+        IF SELF:_ReadOnly
+            SELF:_dbfError(111u, Gencode.EG_READONLY, operation, FALSE)
+            RETURN FALSE
+        ENDIF
+        IF SELF:Shared
+            SELF:_dbfError(110u, Gencode.EG_SHARED, operation, FALSE)
+            RETURN FALSE
+        ENDIF
+        VAR database := Dbc.FindDatabase(SELF:DbcName)
+        IF database == NULL
+            SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, operation, FALSE)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:Flush()
+            RETURN FALSE
+        ENDIF
+        VAR path := Path.ChangeExtension(SELF:FullPath, CdxOrderBag.CDX_EXTENSION)
+        VAR previous := SELF:CurrentOrder
+        VAR state := SELF:_GetState()
+        TRY
+            VAR bag := SELF:_indexList:FindByPath(path)
+            IF bag == NULL .AND. File.Exists(path)
+                SELF:OpenStructuralIndex()
+                bag := SELF:_indexList:FindByPath(path)
+            ENDIF
+            VAR fresh := bag == NULL
+            IF fresh
+                bag := CdxOrderBag{SELF}{Structural := TRUE}
+            ELSEIF bag:_FindTagByName(tag) != NULL
+                SELF:_dbfError(Subcodes.EDB_CREATEINDEX, Gencode.EG_CREATE, operation, FALSE)
+                RETURN FALSE
+            ENDIF
+            VAR tags := bag:Tags?:ToArray()
+            USING VAR journal := DbCommitJournal{}{Context := DbCommitContext{}}
+            LOCAL started := FALSE AS LOGIC
+            SELF:oDbcTable := DbcManager.ChangeIndexRegistration(database, SELF:FullPath, tag, { =>
+                started := TRUE
+                IF fresh
+                    IF !bag:CreateBag(path)
+                        THROW IOException{"Could not create " + path}
+                    ENDIF
+                    SELF:_indexList:_AddBag(bag)
+                ENDIF
+                SELF:_indexList:CurrentOrder := bag:CreateDatabaseTag(info, journal)
+                IF !SELF:Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+                    journal:Capture(SELF:Stream:FileStream, 0, DbfHeader.SIZE)
+                    SELF:Header:TableFlags |= DBFTableFlags.HasStructuralCDX
+                    IF !SELF:Header:Write()
+                        THROW IOException{"Could not mark structural index " + path}
+                    ENDIF
+                ENDIF
+            }, { =>
+                IF started
+                    journal:Restore()
+                    IF fresh
+                        SELF:_indexList:Bags:Remove(bag)
+                        IF !bag:CloseStream()
+                            THROW IOException{"Could not close " + path}
+                        ENDIF
+                        IF bag:Created
+                            File.Delete(path)
+                        ENDIF
+                        IF !SELF:Header:Read()
+                            THROW IOException{"Could not restore the table header"}
+                        ENDIF
+                    ELSE
+                        bag:Tags:Clear()
+                        FOREACH VAR original IN tags
+                            bag:Tags:Add(original)
+                        NEXT
+                        bag:RefreshFromCurrentStorage(TRUE)
+                    ENDIF
+                    SELF:_indexList:CurrentOrder := previous
+                    SELF:_SetState(state)
+                ENDIF
+            })
+            RETURN TRUE
+        CATCH failure AS Exception
+            SELF:_ReportVfpWriteError(failure, operation)
+            RETURN FALSE
+        END TRY
+END CLASS
+
+END NAMESPACE

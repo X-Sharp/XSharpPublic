@@ -180,7 +180,7 @@ BEGIN NAMESPACE XSharp.RDD
             OVERRIDE METHOD OrderCondition(info AS DbOrderCondInfo) AS LOGIC
                 RETURN SUPER:OrderCondition(info)
 
-            PRIVATE METHOD ResolveBagPath(fileName AS STRING) AS STRING
+            INTERNAL METHOD ResolveBagPath(fileName AS STRING) AS STRING
                 IF File(fileName)
                     RETURN FPathName()
                 ENDIF

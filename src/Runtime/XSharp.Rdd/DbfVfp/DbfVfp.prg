@@ -484,7 +484,17 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         // (the structural .DCX is opened with FileShare.None and can't be reopened).
         VAR oDb := Dbc.FindDatabase(cDbcFile)
         IF oDb == NULL
-            Dbc.Open(cDbcFile, TRUE, TRUE, FALSE)
+            // An implicit FoxPro open must allow structural tag changes without selecting the DBC.
+            VAR active := DbcManager.ActiveDatabase
+            TRY
+                IF RuntimeState.Dialect != XSharpDialect.FoxPro .OR. !Dbc.Open(cDbcFile, TRUE, FALSE, FALSE)
+                    Dbc.Open(cDbcFile, TRUE, TRUE, FALSE)
+                ENDIF
+            FINALLY
+                IF RuntimeState.Dialect == XSharpDialect.FoxPro
+                    DbcManager.Activate(active)
+                ENDIF
+            END TRY
             oDb := Dbc.FindDatabase(cDbcFile)
         ENDIF
         IF oDb != NULL
@@ -1162,6 +1172,12 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate") .OR. !SELF:PrepareMaintenance("DBFVFP.OrderCreate")
             RETURN FALSE
+        ENDIF
+        IF info:Candidate .AND. !info:CatalogManaged .AND. SELF:IsDatabaseIndex(info:BagName)
+            IF !(info:Order IS STRING VAR tag) .OR. String.IsNullOrWhiteSpace(tag)
+                info:Order := CdxOrderBag.DefaultTagName(SELF:FullPath)
+            ENDIF
+            RETURN SELF:ChangeDatabaseIndex((STRING)info:Order, info)
         ENDIF
         VAR created := SUPER:OrderCreate(info)
         IF created .AND. !SELF:_Header:Version:IsVfp()

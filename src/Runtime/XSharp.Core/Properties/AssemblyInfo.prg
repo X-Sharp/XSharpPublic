@@ -25,4 +25,5 @@ using XSharp
 [assembly: InternalsVisibleTo("XSharp.Core.Tests,"+Constants.PUBLICKEY)]
 [assembly: InternalsVisibleTo("XSharp.RT,"+Constants.PUBLICKEY)]
 [assembly: InternalsVisibleTo("XSharp.Rdd,"+Constants.PUBLICKEY)]
+[assembly: InternalsVisibleTo("XSharp.VFP,"+Constants.PUBLICKEY)]
 [assembly: InternalsVisibleTo("XSharp.Data,"+Constants.PUBLICKEY)]

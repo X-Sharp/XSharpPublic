@@ -1163,5 +1163,118 @@ CLASS BufferingTests
             Check.False(IndexSeek(19, FALSE))
             Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
         }, FALSE)
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingDependentDefaults(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I DEFAULT 5, qty I DEFAULT id + 2, price I DEFAULT qty + 1)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            DbAppend()
+            Check.Equal(7, (INT)FieldGet(2))
+            Check.Equal(8, (INT)FieldGet(3))
+            REPLACE id WITH 20, qty WITH 50
+            DbAppend()
+            Check.Equal(5, (INT)FieldGet(1))
+            Check.Equal(7, (INT)FieldGet(2))
+            Check.Equal(8, (INT)FieldGet(3))
+            INSERT INTO edits (id) VALUES (19)
+            Check.Equal(21, (INT)FieldGet(2))
+            IF mode > 1
+                Check.True(TableUpdate(TRUE))
+            ENDIF
+            GO 3
+            Check.Equal(22, (INT)FieldGet(3))
+            CREATE CURSOR future (id I DEFAULT qty + 2, qty I DEFAULT 5, price I DEFAULT id + qty)
+            Check.True(CursorSetProp("Buffering", mode))
+            INSERT INTO future (qty) VALUES (19)
+            Check.Equal(2, (INT)FieldGet(1))
+            Check.Equal(21, (INT)FieldGet(3))
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingRejectedAssignments(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I NOT NULL, qty I NOT NULL, title C(5) NOT NULL, notes M NOT NULL)
+            INSERT INTO edits VALUES (1, 10, "start", "abc")
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FOR VAR pos := 1 TO 4
+                Check.Equal(1581u, Check.ThrowsAny<Error>((Action){ => FieldPut(pos, DBNull.Value) }):SubCode)
+            NEXT
+            Check.Equal(10, (INT)FieldGet(2))
+            IF mode > 1
+                Check.Equal("11111", (STRING)GetFldState(-1))
+            ENDIF
+            Check.Equal(9u, Check.ThrowsAny<Error>((Action){ =>
+                REPLACE qty WITH 17, title WITH 123
+            }):SubCode)
+            Check.Equal(17, (INT)FieldGet(2))
+            Check.Equal("start", (STRING)FieldGet(3))
+            Check.Equal(9u, Check.ThrowsAny<Error>((Action){ =>
+                REPLACE qty WITH 25, notes WITH 123
+            }):SubCode)
+            Check.Equal(25, (INT)FieldGet(2))
+            Check.Equal("abc", (STRING)FieldGet(4))
+            IF mode > 1
+                Check.Equal("11211", (STRING)GetFldState(-1))
+                Check.Equal(1, TableRevert(TRUE))
+                Check.Equal(10, (INT)FieldGet(2))
+            ENDIF
+        }, FALSE)
+
+    [Theory, InlineData(3), InlineData(5)];
+    METHOD BufferingDeletedRules(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I UNIQUE, qty I CHECK qty > 0 ERROR "low", CHECK id > 0 ERROR "bad")
+            INSERT INTO edits VALUES (1, 10)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(1, -1)
+            DbDelete()
+            Check.True(TableUpdate())
+            Check.True(Deleted())
+            DbRecall()
+            Check.False(TableUpdate())
+            Check.Equal(1, TableRevert())
+            DbAppend()
+            DbDelete()
+            Check.True(TableUpdate())
+            FieldPut(2, -1)
+            Check.True(TableUpdate())
+            DbRecall()
+            FieldPut(1, 2)
+            Check.False(TableUpdate())
+            Check.Equal(1582u, ((Error)RuntimeState.LastRddError):SubCode)
+            FieldPut(2, 1)
+            Check.True(TableUpdate())
+            DbAppend()
+            FieldPut(1, 2)
+            DbDelete()
+            Check.False(TableUpdate())
+            Check.Equal(1884u, ((Error)RuntimeState.LastRddError):SubCode)
+            Check.Equal(1, TableRevert())
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD BufferingDefaultImages(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (notes M DEFAULT "read", qty I DEFAULT Len(notes), id I NULL DEFAULT .NULL., opt I DEFAULT Nvl(id, 6))
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.True(DbAppend())
+            Check.Equal(4, (INT)FieldGet(2))
+            Check.True(IsNull(FieldGet(3)))
+            Check.Equal(6, (INT)FieldGet(4))
+            IF mode > 1
+                Check.True(TableUpdate())
+            ENDIF
+            CREATE CURSOR invalidrow (id I NOT NULL DEFAULT .NULL., qty I DEFAULT id + 2)
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.False(DbAppend())
+            Check.Equal(1581u, ((Error)RuntimeState.LastRddError):SubCode)
+            Check.Equal(0, (INT)RecCount())
+            INSERT INTO invalidrow (id) VALUES (10)
+            Check.Equal(12, (INT)FieldGet(2))
+        }, FALSE)
 END CLASS
 END NAMESPACE

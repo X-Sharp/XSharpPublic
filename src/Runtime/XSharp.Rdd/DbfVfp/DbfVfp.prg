@@ -39,8 +39,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         END SET
     END PROPERTY
 
-    PRIVATE _defaultColumns AS DbfColumn[]
-    PRIVATE _defaultBlocks AS ICodeblock[]
+    PRIVATE _hasDefaults AS Nullable<LOGIC>
 
     PROTECT _NullColumn     AS DbfNullColumn            // Column definition for _NullFlags, used in DBFVFP driver
     PROTECT _NullCount      AS LONG   // to count the NULL and Length bits for DBFVFP
@@ -293,7 +292,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         XSharp.RuntimeState.AutoOpen := FALSE
         SELF:DbcName := ""
         SELF:_NullCount := 0
-        SELF:_defaultColumns := NULL
+        SELF:_hasDefaults := NULL
         SELF:RecordRuleProperties := NULL
         SELF:_ruleBlocks := NULL
         SELF:_predicates := NULL
@@ -307,7 +306,6 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         SELF:_riInsertTrigger := VfpRiTrigger.Missing
         SELF:_riUpdateTrigger := VfpRiTrigger.Missing
         SELF:_riDeleteTrigger := VfpRiTrigger.Missing
-        SELF:_defaultBlocks := NULL
         IF info:CursorSource IS DBFVFP VAR source
             // Resolve candidate and primary tags against the same catalog before loading the CDX.
             SELF:DbcName := source:DbcName
@@ -615,70 +613,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:_submittingAppend != NULL .OR. SELF:_appendValueAt != NULL .OR. SELF:_appendValues != NULL .OR. SELF:HasWriteRules
             RETURN SELF:PrepareCheckedAppend(buffer, supplied)
         ENDIF
-        IF SELF:_defaultColumns == NULL
-            SELF:_defaultColumns := SELF:_Fields:OfType<DbfColumn>():Where({ column => ;
-                !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrEmpty(column:DefaultValue) }):ToArray()
-            IF SELF:_defaultColumns:Length != 0
-                SELF:_defaultBlocks := ICodeblock[]{SELF:_defaultColumns:Length}
-            ENDIF
+        IF !SELF:_hasDefaults:HasValue
+            SELF:_hasDefaults := SELF:_Fields:Any({ field => field != NULL .AND. !String.IsNullOrEmpty(field:DefaultValue) })
         ENDIF
-        IF SELF:_defaultColumns:Length == 0
-            RETURN buffer
-        ENDIF
-        LOCAL result := buffer AS BYTE[]
-        LOCAL memoBlocks := NULL AS List<INT>
-        VAR workareas := RuntimeState.DataSession
-        VAR previousArea := workareas:CurrentWorkareaNO
-        TRY
-            FOR LOCAL index := 0 AS INT TO SELF:_defaultColumns:Length - 1
-                VAR column := SELF:_defaultColumns[index]
-                IF supplied != NULL .AND. supplied:Invoke(column:Ordinal)
-                    LOOP
-                ENDIF
-                VAR block := SELF:_defaultBlocks[index]
-                IF block == NULL
-                    block := SELF:Compile(column:DefaultValue)
-                    IF block == NULL
-                        THROW Error{"Invalid default expression for " + column:Name}
-                    ENDIF
-                    SELF:_defaultBlocks[index] := block
-                ENDIF
-                VAR value := SELF:EvalBlock(block)
-                IF Object.ReferenceEquals(result, buffer)
-                    result := (BYTE[])buffer:Clone()
-                ENDIF
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:GetValue(result)
-                ENDIF
-                IF column:IsMemo .AND. value != NULL .AND. value != DBNull.Value
-                    value := SELF:AllocateStagedMemo(column, value, REF memoBlocks)
-                ENDIF
-                IF !column:PutValue(value, result)
-                    THROW Error{"Could not apply default to " + column:Name}
-                ENDIF
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:PutValue(0, result)
-                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-                ENDIF
-            NEXT
-            IF SELF:_NullColumn != NULL .AND. !Object.ReferenceEquals(result, buffer)
-                SELF:_NullColumn:GetValue(result)
-            ENDIF
-            SELF:TrackMemoChanges(memoBlocks)
-            RETURN result
-        CATCH
-            IF SELF:_NullColumn != NULL
-                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-            ENDIF
-            IF memoBlocks != NULL .AND. SELF:_Memo IS FPTMemo VAR memo
-                FOREACH VAR blockNumber IN memoBlocks
-                    memo:DeleteBlock(blockNumber)
-                NEXT
-            ENDIF
-            THROW
-        FINALLY
-            workareas:CurrentWorkareaNO := previousArea
-        END TRY
+        RETURN IIF(SELF:_hasDefaults:Value, SELF:PrepareCheckedAppend(buffer, supplied), buffer)
 
     PUBLIC PROPERTY HasWriteRules AS LOGIC
         GET
@@ -736,6 +674,23 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             SELF:_appendValues := NULL
         END TRY
 
+    // Evaluate in declaration order against the new image, including earlier supplied values.
+    PRIVATE METHOD AppendValue(column AS DbfColumn, index AS INT, supplied AS Predicate<INT>, value OUT OBJECT) AS LOGIC
+        value := NULL
+        IF supplied != NULL .AND. supplied:Invoke(index)
+            IF SELF:_appendValueAt == NULL
+                RETURN FALSE
+            ENDIF
+            value := SELF:_appendValueAt:Invoke(index)
+        ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT value)
+            RETURN TRUE
+        ELSEIF !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
+            value := SELF:EvalRuleExpression(column:DefaultValue)
+        ELSE
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
     PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[], supplied AS Predicate<INT>) AS BYTE[]
         SELF:_ruleBuffer := (BYTE[])buffer:Clone()
         // Earlier field rules can read a memo before its block has been allocated.
@@ -749,12 +704,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                     ENDIF
                     // Buffered fields were checked on assignment or when leaving the row.
                     LOOP
-                ELSEIF SELF:_appendValueAt != NULL .AND. supplied:Invoke(index)
-                    SELF:StageRuleValue(column, SELF:_appendValueAt:Invoke(index))
-                ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT VAR value)
+                ELSEIF SELF:AppendValue(column, index, supplied, OUT VAR value)
+                    IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. !SELF:ValidAssignment(column, value)
+                        THROW RuntimeState.LastRddError
+                    ENDIF
                     SELF:StageRuleValue(column, value)
-                ELSEIF !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
-                    SELF:StageRuleValue(column, SELF:EvalRuleExpression(column:DefaultValue))
                 ENDIF
                 SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
             NEXT
@@ -843,7 +797,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
 
     PRIVATE METHOD CheckRecordRule() AS VOID
         VAR properties := SELF:RecordRuleProperties
-        IF properties != NULL
+        IF properties != NULL .AND. !(SELF:_ruleBuffer != NULL .AND. SELF:_ruleBuffer[0] == (BYTE)c'*')
             SELF:CheckRule(properties:GetValue<STRING>(DatabasePropertyType.RuleExpression), ;
                 properties:GetValue<STRING>(DatabasePropertyType.RuleText), SELF:Alias, 1583u)
         ENDIF
@@ -936,6 +890,19 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN
 
+    PRIVATE METHOD ValidAssignment(column AS DbfColumn, value AS OBJECT) AS LOGIC
+        IF value == NULL .OR. value == DBNull.Value
+            IF !column:IsNullable
+                SELF:_dbfError(1581u, Gencode.EG_DATATYPE, "FIELDPUT", "Field does not accept null values.", FALSE)
+                RETURN FALSE
+            ENDIF
+        ELSEIF !(value IS STRING) .AND. ((column:FieldType == DbFieldType.Memo .AND. !(value IS BYTE[])) .OR. ;
+                (column:FieldType == DbFieldType.Character .AND. !(value IS CHAR)))
+            SELF:_dbfError(9u, Gencode.EG_DATATYPE, "FIELDPUT", "Data type mismatch.", FALSE)
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
         IF SELF:_edits != NULL .AND. SELF:_appendValues == NULL .AND. SELF:_ruleBuffer == NULL
             RETURN SELF:BufferChange(nFldPos, value)
@@ -956,6 +923,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:_validatingRule
             THROW Error{"A CHECK rule cannot write its own record"}
         ENDIF
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:_GetColumn(nFldPos) IS DbfColumn VAR field .AND. ;
+                !SELF:ValidAssignment(field, value)
+            RETURN FALSE
+        ENDIF
         IF SELF:_ruleBuffer == NULL
             IF SELF:_appendValues != NULL
                 SELF:_appendValues[(INT)nFldPos] := value
@@ -975,7 +946,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         VAR previous := SELF:GetValue(nFldPos)
         SELF:StageRuleValue(column, value, fromFile)
-        IF !Object.Equals(previous, SELF:GetValue(nFldPos))
+        IF SELF:_ruleBuffer[0] != (BYTE)c'*' .AND. !Object.Equals(previous, SELF:GetValue(nFldPos))
             SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
         ENDIF
         RETURN TRUE

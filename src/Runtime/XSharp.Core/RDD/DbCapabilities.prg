@@ -41,6 +41,7 @@ BEGIN NAMESPACE XSharp.RDD
     END INTERFACE
 
     INTERNAL INTERFACE IVfpBufferedDml INHERIT IVfpBuffering
+        METHOD ReplaceRow(assignments AS Action) AS LOGIC
         METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
     END INTERFACE
 

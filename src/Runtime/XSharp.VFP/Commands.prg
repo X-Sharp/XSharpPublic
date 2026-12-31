@@ -543,7 +543,9 @@ FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
             DbAutoLock()
         ENDIF
         TRY
-            IF !rules:EditRecord(assignments)
+            VAR ok := IIF(buffered .AND. rdd IS XSharp.RDD.IVfpBufferedDml VAR target, ;
+                target:ReplaceRow(assignments), rules:EditRecord(assignments))
+            IF !ok
                 THROW RuntimeState.LastRddError ?? Error{"Could not update " + rdd:Alias}
             ENDIF
         FINALLY

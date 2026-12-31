@@ -316,13 +316,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF !SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .OR. row:Validated
             RETURN
         ENDIF
-        IF row:PendingChecks != NULL
-            FOREACH VAR position IN row:PendingChecks
-                VAR field := (DbfColumn)SELF:_GetColumn(position)
-                SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
-            NEXT
+        IF row:Image[0] != (BYTE)c'*'
+            IF row:PendingChecks != NULL
+                FOREACH VAR position IN row:PendingChecks
+                    VAR field := (DbfColumn)SELF:_GetColumn(position)
+                    SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
+                NEXT
+            ENDIF
+            SELF:CheckRecordRule()
         ENDIF
-        SELF:CheckRecordRule()
         VAR bag := SELF:CandidateBag()
         IF bag != NULL
             USING VAR lease := CandidateWriteLock{bag}
@@ -392,12 +394,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         row:Image := (BYTE[])SELF:_BlankBuffer:Clone()
         row:States := Enumerable.Repeat<BYTE>(3, SELF:FieldCount + 1):ToArray()
         LOCAL reserved := FALSE AS LOGIC
+        SELF:_ruleBuffer := row:Image
         TRY
             FOR VAR i := 1 TO SELF:FieldCount
                 VAR column := (DbfColumn)SELF:_GetColumn(i)
-                LOCAL value := NULL AS OBJECT
                 IF column:IsMemo
                     row:Memos ??= Dictionary<INT,OBJECT>{}
+                    SELF:_imageMemos := row:Memos
                     row:Memos[i] := column:BlankValue()
                 ENDIF
                 IF column IS DbfAutoIncrementColumn
@@ -407,26 +410,21 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     reserved := TRUE
                     row:States[i] := 4
                     LOOP
-                ELSEIF SELF:_appendValueAt != NULL .AND. supplied:Invoke(i)
-                    value := SELF:_appendValueAt:Invoke(i)
-                ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(i, OUT value)
-                    NOP
-                ELSEIF !String.IsNullOrWhiteSpace(column:DefaultValue)
-                    value := SELF:EvalRuleExpression(column:DefaultValue)
-                ELSE
-                    LOOP
-                ENDIF
-                IF !SELF:ChangeImage(row, i, value)
+                ELSEIF SELF:AppendValue(column, i, supplied, OUT VAR value) .AND. !SELF:ChangeImage(row, i, value)
                     RETURN FALSE
                 ENDIF
             NEXT
             IF SELF:HasWriteRules
-                SELF:CheckBufferedAppend(row, SELF:_appendValueAt == NULL .AND. SELF:_appendValues == NULL)
+                SELF:CheckBufferedFields(row, SELF:_appendValueAt == NULL .AND. SELF:_appendValues == NULL)
             ENDIF
         CATCH ex AS Exception
             SELF:_ReportVfpWriteError(ex, "DBFVFP.Append")
             SELF:RememberBufferError(RuntimeState.LastRddError)
             RETURN FALSE
+        FINALLY
+            SELF:_ruleBuffer := NULL
+            SELF:_imageMemos := NULL
+            SELF:_NullColumn?:GetValue(SELF:_RecordBuffer)
         END TRY
         edits:NextId--
         row:Identity := IIF(edits:Mode >= 4, edits:NextId, (INT)number)
@@ -438,28 +436,20 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         edits:Baseline := NULL
         RETURN SUPER:GoTo(number)
 
-    PRIVATE METHOD CheckBufferedAppend(row AS VfpEdit, blank AS LOGIC) AS VOID
-        SELF:_ruleBuffer := row:Image
-        SELF:_imageMemos := row:Memos
-        TRY
-            FOR VAR i := 1 TO SELF:FieldCount
-                VAR field := (DbfColumn)SELF:_GetColumn(i)
-                IF String.IsNullOrEmpty(field:RuleExpression)
-                    LOOP
-                ENDIF
-                IF blank
-                    // APPEND BLANK allows the caller to fill required fields before leaving.
-                    row:PendingChecks ??= HashSet<INT>{}
-                    row:PendingChecks:Add(i)
-                ELSE
-                    SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
-                ENDIF
-            NEXT
-        FINALLY
-            SELF:_ruleBuffer := NULL
-            SELF:_imageMemos := NULL
-            SELF:_NullColumn?:GetValue(SELF:_RecordBuffer)
-        END TRY
+    PRIVATE METHOD CheckBufferedFields(row AS VfpEdit, defer AS LOGIC) AS VOID
+        FOR VAR i := 1 TO SELF:FieldCount
+            VAR field := SELF:_GetColumn(i)
+            IF String.IsNullOrEmpty(field:RuleExpression)
+                LOOP
+            ENDIF
+            IF defer
+                // APPEND BLANK and RECALL allow required fields to be filled before leaving.
+                row:PendingChecks ??= HashSet<INT>{}
+                row:PendingChecks:Add(i)
+            ELSE
+                SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
+            ENDIF
+        NEXT
         RETURN
 
     PRIVATE METHOD SubmitAppend(row AS VfpEdit) AS LOGIC
@@ -679,6 +669,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         RETURN row
 
+    // REPLACE retains earlier successful clauses when a later assignment fails.
+    PUBLIC METHOD ReplaceRow(assignments AS Action) AS LOGIC
+        assignments()
+        RETURN TRUE
+
     PRIVATE METHOD BufferAssignments(assignments AS Action) AS LOGIC
         SELF:ResolveBufferRelation()
         VAR record := SELF:_RecNo
@@ -750,7 +745,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             row:Validated := FALSE
             SELF:_edits:Rows[record] := row
             SELF:LoadRecordImage(row:Image)
-            IF state == 0 .AND. position > 0
+            IF state == 0 .AND. position == 0 .AND. !SELF:_Deleted .AND. SELF:HasValidationRules
+                SELF:CheckBufferedFields(row, TRUE)
+            ELSEIF state == 0 .AND. position > 0 .AND. !SELF:_Deleted
                 VAR column := (DbfColumn)SELF:_GetColumn(position)
                 IF !String.IsNullOrEmpty(column:RuleExpression)
                     TRY
@@ -776,18 +773,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             row:Image[0] := (BYTE)IIF((LOGIC)value, c'*', c' ')
         ELSE
             VAR column := (DbfColumn)SELF:_GetColumn(position)
+            IF !SELF:ValidAssignment(column, value)
+                RETURN FALSE
+            ENDIF
             IF column:IsMemo
-                IF value == NULL .OR. value == DBNull.Value
-                    IF !column:IsNullable
-                        SELF:_dbfError(1581u, Gencode.EG_DATATYPE, "FIELDPUT", "Field does not accept null values.", FALSE)
-                        RETURN FALSE
-                    ENDIF
-                    value := DBNull.Value
-                ELSEIF column:FieldType == DbFieldType.Memo .AND. !(value IS STRING) .AND. !(value IS BYTE[])
-                    SELF:_dbfError(9u, Gencode.EG_DATATYPE, "FIELDPUT", "Data type mismatch.", FALSE)
-                    RETURN FALSE
-                ENDIF
-                row:Memos[position] := value
+                row:Memos[position] := value ?? DBNull.Value
             ELSE
                 SELF:_NullColumn?:GetValue(row:Image)
                 IF !column:PutValue(value, row:Image)

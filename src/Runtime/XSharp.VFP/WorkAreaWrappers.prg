@@ -192,14 +192,20 @@ STATIC FUNCTION LockVfpRecords(rdd AS IRdd, header AS IVfpHeaderLock, records AS
                     ENDIF
                     lockedHeader := TRUE
                 ENDIF
-            ELSEIF !(LOGIC)rdd:RecInfo(DBRI_LOCKED, number, NULL)
+            ELSE
+                VAR held := (LOGIC)rdd:RecInfo(DBRI_LOCKED, number, NULL)
+                IF held .AND. !(rdd IS IVfpBufferedDml VAR buffer .AND. buffer:BufferMode > 1)
+                    LOOP
+                ENDIF
                 VAR info := DbLockInfo{}
                 info:Method := DbLockInfo.LockMethod.Multiple
                 info:RecId := number
                 IF !rdd:Lock(REF info)
                     RETURN FALSE
                 ENDIF
-                acquired:Add((DWORD)number)
+                IF !held
+                    acquired:Add((DWORD)number)
+                ENDIF
             ENDIF
         NEXT
         success := TRUE

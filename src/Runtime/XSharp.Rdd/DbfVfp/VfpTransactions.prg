@@ -186,7 +186,57 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         SELF:_explicitHeader := acquire
         RETURN TRUE
 
+    PRIVATE _bufferLockOwner AS DBFVFP
+    PRIVATE _borrowedAppend AS DWORD
+
+    PRIVATE PROPERTY SharedBufferArea AS LOGIC GET SELF:Shared .AND. !SELF:IsAttachedReader .AND. ;
+        !SELF:IsRiLookup .AND. SELF:GetType() == TYPEOF(DBFVFP)
+
+    PRIVATE METHOD IsSibling(other AS DBFVFP) AS LOGIC
+        RETURN other != SELF .AND. other:IsOpen .AND. other:SharedBufferArea .AND. other:PublicationGate == SELF:PublicationGate
+
+    // Keep ownership on the work area holding the physical lock. A sibling may
+    // unlock or close between the first edit and TABLEUPDATE.
+    PRIVATE METHOD SiblingLockOwner(record AS DWORD) AS DBFVFP
+        VAR areas := RuntimeState.DataSession:OpenRDDs
+        IF SELF:SharedBufferArea .AND. areas:TryGetValue(SELF:Area, OUT VAR current) .AND. Object.ReferenceEquals(current, SELF)
+            FOREACH VAR item IN areas
+                IF item:Value IS DBFVFP VAR other .AND. (other:_fLocked .OR. (record != 0 .AND. other:_Locks:Contains(record))) .AND. ;
+                        SELF:IsSibling(other)
+                    RETURN other
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN NULL
+
+    PUBLIC METHOD HasSiblingLock(record AS DWORD, fileLock AS LOGIC) AS LOGIC
+        VAR owner := SELF:SiblingLockOwner(IIF(fileLock, 0u, IIF(record == 0, SELF:RecNo, record)))
+        RETURN owner != NULL .AND. owner:_fLocked == fileLock
+
+    PRIVATE METHOD SubmitLockedSiblings() AS LOGIC
+        VAR session := RuntimeState.DataSession
+        VAR saved := session:CurrentWorkareaNO
+        TRY
+            FOREACH VAR item IN session:OpenRDDs
+                IF item:Value IS DBFVFP VAR other .AND. other:_edits != NULL .AND. other:_edits:Mode < 4 .AND. ;
+                        other:_edits:Rows:Count != 0 .AND. (SELF:_fLocked .OR. SELF:_Locks:Contains(other:_RecNo)) .AND. SELF:IsSibling(other)
+                    session:CurrentWorkareaNO := other:Area
+                    IF !other:LeaveBufferRow()
+                        RETURN FALSE
+                    ENDIF
+                ENDIF
+            NEXT
+            RETURN TRUE
+        FINALLY
+            session:CurrentWorkareaNO := saved
+        END TRY
+
     OVERRIDE METHOD UnLock(record AS OBJECT) AS LOGIC
+        // Explicit UNLOCK passes null. Internal close and append pass zero.
+        IF record == NULL .AND. SELF:SharedBufferArea .AND. (SELF:_fLocked .OR. SELF:_Locks:Count != 0) .AND. ;
+                RuntimeState.GetValue<LOGIC>(Set.MultiLocks) .AND. !SELF:SubmitLockedSiblings()
+            RETURN FALSE
+        ENDIF
         VAR edits := SELF:_edits
         IF edits == NULL .OR. !SELF:Shared .OR. edits:Rows:Count == 0
             RETURN SELF:ReleaseLocks(record)
@@ -197,23 +247,30 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         CATCH
             RETURN SELF:ReleaseLocks(record)
         END TRY
-        IF edits:Mode == 2 .AND. (number == 0 .OR. number == SELF:_RecNo) .AND. ;
+        IF edits:Mode < 4 .AND. (number == 0 .OR. number == SELF:_RecNo) .AND. ;
                 (SELF:_fLocked .OR. SELF:_Locks:Contains(SELF:_RecNo)) .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
         IF !SELF:ReleaseLocks(record)
             RETURN FALSE
         ENDIF
-        FOREACH VAR key IN edits:Rows:Keys:ToArray()
-            VAR row := edits:Rows[key]
-            IF row:OwnsLock .AND. (number == 0 .OR. number == key)
-                SELF:SaveBuffer(key)
-                VAR copy := row:Copy()
-                copy:OwnsLock := FALSE
-                edits:Rows[key] := copy
-            ENDIF
-        NEXT
+        IF number == 0
+            FOREACH VAR key IN edits:Rows:Keys:ToArray()
+                SELF:ClearBufferLock(key)
+            NEXT
+        ELSE
+            SELF:ClearBufferLock(number)
+        ENDIF
         RETURN TRUE
+
+    PRIVATE METHOD ClearBufferLock(record AS DWORD) AS VOID
+        IF SELF:_edits:Rows:TryGetValue(record, OUT VAR row) .AND. row:OwnsLock
+            SELF:SaveBuffer(record, TRUE)
+            VAR copy := row:Copy(TRUE)
+            copy:OwnsLock := FALSE
+            SELF:_edits:Rows[record] := copy
+        ENDIF
+        RETURN
 
     PRIVATE METHOD ReleaseLocks(record AS OBJECT) AS LOGIC
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
@@ -248,6 +305,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:UnLock(record)
 
     OVERRIDE METHOD Lock(info REF DbLockInfo) AS LOGIC
+        RETURN SELF:AcquireLock(REF info, TRUE)
+
+    PRIVATE METHOD AcquireLock(info REF DbLockInfo, requested AS LOGIC) AS LOGIC
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF
@@ -255,6 +315,30 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:_fLocked
             info:Result := TRUE
             RETURN TRUE
+        ENDIF
+        IF requested .AND. SELF:_edits != NULL .AND. SELF:Shared
+            IF info:Method == DbLockInfo.LockMethod.Multiple .OR. info:Method == DbLockInfo.LockMethod.Exclusive
+                SELF:ForceRel()
+                LOCAL number AS DWORD
+                TRY
+                    number := IIF(info:RecId == NULL, SELF:RecNo, Convert.ToUInt32(info:RecId))
+                CATCH
+                    RETURN SUPER:Lock(REF info)
+                END TRY
+                IF !SELF:_Locks:Contains(number) .AND. SELF:SiblingLockOwner(number) != NULL
+                    info:Result := TRUE
+                    RETURN TRUE
+                ENDIF
+                IF !SUPER:Lock(REF info)
+                    RETURN FALSE
+                ENDIF
+                // RLOCK takes responsibility for a lock first acquired by an edit.
+                SELF:ClearBufferLock(number)
+                RETURN TRUE
+            ELSEIF info:Method == DbLockInfo.LockMethod.File .AND. SELF:HasSiblingLock(0, TRUE)
+                info:Result := TRUE
+                RETURN TRUE
+            ENDIF
         ENDIF
         IF info:Method == DbLockInfo.LockMethod.File .AND. SELF:_explicitHeader
             IF !SELF:SetExplicitHeaderLock(FALSE)
@@ -679,8 +763,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         LOCAL ok := SUPER:GoHot() AS LOGIC
         IF ok .AND. SELF:Shared .AND. SELF:IsParticipatingInTransaction
             VAR txn := SELF:GetActiveTxnTable(TRUE)
-            IF txn != NULL .AND. !SELF:_fLocked .AND. !txn:HasFileLock .AND. SELF:_Locks:Contains(SELF:RecNo)
-                txn:AdoptRecordLock(SELF, SELF:RecNo)
+            IF txn != NULL .AND. !SELF:_fLocked .AND. !txn:HasFileLock
+                VAR owner := SELF:_bufferLockOwner ?? SELF
+                IF owner:_fLocked
+                    txn:RetainFileLock(owner)
+                ELSEIF owner:_Locks:Contains(SELF:RecNo)
+                    txn:AdoptRecordLock(owner, SELF:RecNo)
+                ENDIF
             ENDIF
         ENDIF
         RETURN ok
@@ -693,6 +782,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:Shared .AND. SELF:IsParticipatingInTransaction
             VAR txn := SELF:GetActiveTxnTable(TRUE)
             IF txn != NULL
+                IF SELF:_bufferLockOwner != NULL .AND. SELF:_bufferLockOwner:_fLocked
+                    txn:RetainFileLock(SELF:_bufferLockOwner)
+                ENDIF
                 IF SELF:_HeaderLocked .AND. !SELF:_fLocked .AND. !txn:HasFileLock
                     txn:AdoptHeaderLock(SELF)
                 ENDIF
@@ -704,6 +796,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN
 
     OVERRIDE PROTECTED METHOD _HasRetainedRecordLock(recordNbr AS DWORD, borrow AS LOGIC) AS LOGIC
+        VAR owner := SELF:_bufferLockOwner
+        IF owner != NULL .AND. owner:IsOpen
+            IF !borrow .AND. (owner:_fLocked .OR. owner:_Locks:Contains(recordNbr))
+                RETURN TRUE
+            ELSEIF borrow .AND. owner:_fLocked .AND. SELF:_submittingAppend != NULL
+                SELF:_borrowedAppend := recordNbr
+                RETURN TRUE
+            ENDIF
+        ENDIF
         VAR txn := SELF:GetActiveTxnTable(FALSE)
         IF txn == NULL .OR. (!txn:HasRecordLock(recordNbr) .AND. !txn:HasFileLock)
             RETURN FALSE
@@ -729,7 +830,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN TRUE
 
     OVERRIDE PROTECTED METHOD _HasRetainedHeaderLock() AS LOGIC
-        IF SELF:Exclusive .AND. SELF:OpenInfo:CreateTemporary
+        IF (SELF:Exclusive .AND. SELF:OpenInfo:CreateTemporary) .OR. ;
+                (SELF:_bufferLockOwner != NULL .AND. SELF:_bufferLockOwner:_fLocked)
             RETURN TRUE
         ENDIF
         VAR txn := SELF:GetActiveTxnTable(FALSE)
@@ -745,22 +847,24 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:_edits != NULL
             RETURN SELF:BufferAppend(supplied)
         ENDIF
+        VAR pending := IIF(SELF:_submittingAppend == NULL, SELF:PendingRowAppends(), NULL)
+        IF pending == NULL
+            RETURN SELF:AppendPhysical(releaseLock, supplied)
+        ENDIF
+        RETURN SELF:AppendSharedRows(pending, releaseLock, supplied)
+
+    PRIVATE METHOD PendingRowAppends() AS List<DBFVFP>
         LOCAL pending := NULL AS List<DBFVFP>
-        IF SELF:Shared .AND. SELF:_submittingAppend == NULL .AND. !SELF:ReadOnly .AND. !SELF:IsRiLookup .AND. ;
-                SELF:GetType() == TYPEOF(DBFVFP) .AND. RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
+        IF SELF:SharedBufferArea .AND. !SELF:ReadOnly .AND. RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
             FOREACH VAR item IN RuntimeState.DataSession:OpenRDDs
                 IF item:Value IS DBFVFP VAR other .AND. other:_edits != NULL .AND. other:_edits:Mode < 4 .AND. ;
-                        other:_edits:Appended > 0 .AND. other:IsOpen .AND. other:PublicationGate == SELF:PublicationGate
+                        other:_edits:Appended > 0 .AND. SELF:IsSibling(other)
                     pending ??= List<DBFVFP>{}
                     pending:Add(other)
                 ENDIF
             NEXT
         ENDIF
-        IF pending == NULL
-            RETURN SELF:AppendPhysical(releaseLock, supplied)
-        ENDIF
-
-        RETURN SELF:AppendSharedRows(pending, releaseLock, supplied)
+        RETURN pending
 
     PRIVATE METHOD AppendSharedRows(pending AS List<DBFVFP>, releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
         VAR session := RuntimeState.DataSession

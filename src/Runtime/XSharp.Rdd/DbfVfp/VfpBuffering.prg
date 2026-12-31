@@ -456,11 +456,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:_appendAccepted := FALSE
         SELF:_submittingAppend := row
         TRY
+            SELF:_bufferLockOwner := SELF:SiblingLockOwner(0)
             IF !SELF:Append(FALSE) .OR. !SELF:GoCold()
                 RETURN FALSE
             ENDIF
             SELF:_appendAccepted := TRUE
-            IF SELF:Shared
+            IF SELF:Shared .AND. SELF:_borrowedAppend == 0
                 SELF:_pendingUnlock := SELF:_RecNo
                 DbCommitJournal.Probe("buffer.unlock", SELF:FullPath)
                 RETURN SELF:FinishAppendUnlock()
@@ -470,6 +471,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:_ReportVfpWriteError(ex, "TABLEUPDATE")
             RETURN FALSE
         FINALLY
+            // _AppendLock adds a borrowed record to the local lock list.
+            IF SELF:_borrowedAppend != 0
+                SELF:ForgetBorrowedLock(SELF:_borrowedAppend)
+                SELF:_borrowedAppend := 0
+            ENDIF
+            SELF:_bufferLockOwner := NULL
             SELF:_submittingAppend := NULL
             IF SELF:_appendUncertain
                 SELF:_Hot := FALSE
@@ -669,18 +676,31 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         RETURN row
 
+    PRIVATE _bufferAssignments AS LOGIC
+
     // REPLACE retains earlier successful clauses when a later assignment fails.
     PUBLIC METHOD ReplaceRow(assignments AS Action) AS LOGIC
-        assignments()
-        RETURN TRUE
+        VAR nested := SELF:_bufferAssignments
+        TRY
+            SELF:_bufferAssignments := TRUE
+            assignments()
+        FINALLY
+            SELF:_bufferAssignments := nested
+        END TRY
+        RETURN nested .OR. SELF:FinishBufferChange()
+
+    PRIVATE METHOD FinishBufferChange() AS LOGIC
+        // A file lock makes changes to existing rows immediate in pessimistic
+        // row mode. Provisional appends still wait for movement or TABLEUPDATE.
+        RETURN SELF:_edits == NULL .OR. SELF:_edits:Mode != 2 .OR. SELF:_edits:Appended != 0 .OR. ;
+            (!SELF:_fLocked .AND. !SELF:HasSiblingLock(0, TRUE)) .OR. SELF:LeaveBufferRow()
 
     PRIVATE METHOD BufferAssignments(assignments AS Action) AS LOGIC
         SELF:ResolveBufferRelation()
         VAR record := SELF:_RecNo
         SELF:_edits:Rows:TryGetValue(record, OUT VAR prior)
         TRY
-            assignments()
-            RETURN TRUE
+            RETURN SELF:ReplaceRow(assignments)
         CATCH ex AS Error WHEN ex:SubCode == 1582u
             THROW
         CATCH
@@ -708,7 +728,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         VAR record := SELF:_RecNo
         VAR exists := SELF:_edits:Rows:TryGetValue(record, OUT VAR previous)
         VAR acquire := (!exists .OR. previous:Original != NULL) .AND. (SELF:_edits:Mode == 2 .OR. SELF:_edits:Mode == 4) .AND. ;
-            SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record)
+            SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record) .AND. SELF:SiblingLockOwner(record) == NULL
         IF acquire .AND. !SELF:LockBufferRecord()
             RETURN FALSE
         ENDIF
@@ -761,7 +781,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     END TRY
                 ENDIF
             ENDIF
-            RETURN TRUE
+            RETURN state != 0 .OR. SELF:_bufferAssignments .OR. SELF:FinishBufferChange()
         FINALLY
             IF acquire .AND. !accepted
                 SELF:ReleaseLocks(record)
@@ -939,6 +959,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PRIVATE METHOD RefreshBufferCount(physical AS DWORD, revertingAppend := FALSE AS LOGIC) AS VOID
         SELF:_edits:Position := NULL
+        SELF:_edits:Keys := NULL
         IF SELF:_edits:Appended == 0
             SELF:_edits:NextId := 0
         ENDIF
@@ -999,6 +1020,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     edits:Rows:Remove(record)
                     IF append
                         edits:Appended--
+                        // Other row buffers keep their pending appends but their
+                        // positive RECNO must follow the newly submitted row.
+                        VAR pending := SELF:PendingRowAppends()
+                        IF pending != NULL
+                            FOREACH VAR area IN pending
+                                area:RefreshBufferCount(SELF:_RecNo)
+                            NEXT
+                        ENDIF
                     ENDIF
                     rejected := NULL
                     IF !ok
@@ -1041,7 +1070,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         VAR info := DbLockInfo{}
         info:Method := DbLockInfo.LockMethod.Multiple
         info:RecId := SELF:_RecNo
-        IF SELF:Lock(REF info)
+        IF SELF:AcquireLock(REF info, FALSE)
             RETURN TRUE
         ENDIF
         SELF:_dbfError(130u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
@@ -1055,7 +1084,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
             RETURN FALSE
         ENDIF
-        VAR acquire := SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(SELF:_RecNo)
+        VAR acquire := SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record)
+        VAR owner := IIF(acquire, SELF:SiblingLockOwner(record), NULL)
+        acquire := acquire .AND. owner == NULL
         IF acquire .AND. mode == 4
             SELF:_dbfError(1502u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
             RETURN FALSE
@@ -1065,6 +1096,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         LOCAL accepted := FALSE AS LOGIC
         TRY
+            SELF:_bufferLockOwner := owner
             SELF:_BufferValid := FALSE
             SELF:_InvalidateInputBuffer()
             IF SELF:EoF .OR. !SELF:_readRecord()
@@ -1081,6 +1113,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             ENDIF
             RETURN accepted
         FINALLY
+            SELF:_bufferLockOwner := NULL
             IF acquire .OR. (accepted .AND. row:OwnsLock)
                 SELF:ReleaseLocks(record)
             ENDIF

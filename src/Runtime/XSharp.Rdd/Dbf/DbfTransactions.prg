@@ -800,9 +800,13 @@ END CLASS
             ENDIF
             IF SELF:_fileLockOwner != NULL
                 TRY
-                    DbCommitJournal.Probe("unlock.file", SELF:_canonicalPath)
-                    IF !SELF:_fileLockOwner:ReleaseFileProtection()
-                        THROW IOException{"Could not release file lock on " + SELF:_canonicalPath}
+                    // A shared buffered write can use another alias's live FLOCK.
+                    // Only release protection handed off by an actual unlock.
+                    IF !SELF:_fileLockOwner:HoldsFileWriteProtection
+                        DbCommitJournal.Probe("unlock.file", SELF:_canonicalPath)
+                        IF !SELF:_fileLockOwner:ReleaseFileProtection()
+                            THROW IOException{"Could not release file lock on " + SELF:_canonicalPath}
+                        ENDIF
                     ENDIF
                     SELF:_fileLockOwner := NULL
                 CATCH ex AS Exception

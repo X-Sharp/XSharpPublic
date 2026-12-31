@@ -21,6 +21,27 @@ PUBLIC CLASS XBasePredicateTests
         RETURN (SqlExpressionContext)methodInfo:Invoke(NULL, <OBJECT>{source})
 
     [Fact];
+    PUBLIC METHOD CompactTokens() AS VOID
+        VAR source := "1.aNd..5e+2.Or..nOt..F..XoR..Y."
+        VAR native := XBaseLexer{source}
+        VAR sql := XSqlLexer{source}
+        FOREACH VAR kind IN <XTokenType>{XTokenType.NUMERIC_CONST, XTokenType.LOGIC_AND, XTokenType.NUMERIC_CONST, ;
+            XTokenType.LOGIC_OR, XTokenType.LOGIC_NOT, XTokenType.FALSE_CONST, XTokenType.LOGIC_XOR, XTokenType.TRUE_CONST}
+            VAR token := native:NextToken()
+            VAR sqlToken := sql:NextToken()
+            Check.Equal(kind, token:Type)
+            Check.Equal(token:Text, sqlToken:Text)
+            Check.Equal(token:Start, sqlToken:Start)
+        NEXT
+        Check.Null(native:NextToken())
+        Check.Null(sql:NextToken())
+        VAR tree := (SqlLogicExpressionContext)SQLParser.FromCommand("id=1.OR.id=2"):ParseExpressionContext()
+        Check.Equal(XTokenType.OR, tree:Op:Type)
+        Check.Equal("1", ((SqlCompareExpressionContext)tree:Left):Right:ToString())
+        Check.True(((SqlCompareExpressionContext)tree:Right):Left IS SqlNameExpressionContext)
+        RETURN
+
+    [Fact];
     PUBLIC METHOD SharedGrammar() AS VOID
         VAR tree := (SqlLogicExpressionContext)Parse("FIELD->select = -1 .OR. 3 < t->order .aNd. (t->id <= (+9))")
         Check.Equal(XTokenType.OR, tree:Op:Type)

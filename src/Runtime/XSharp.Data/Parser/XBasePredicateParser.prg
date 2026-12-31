@@ -26,13 +26,12 @@ INTERNAL STATIC CLASS XBasePredicateParser
                 RETURN NULL
             ENDIF
             offset := token:Start + token:Length
+            token:Type := XLexer.ExpressionOperator(token:Type)
             SWITCH token:Type
-            CASE XTokenType.LOGIC_AND
-                token:Type := XTokenType.AND
-            CASE XTokenType.LOGIC_OR
-                token:Type := XTokenType.OR
-            CASE XTokenType.LOGIC_NOT
-                token:Type := XTokenType.NOT
+            CASE XTokenType.AND
+            CASE XTokenType.OR
+            CASE XTokenType.NOT
+                NOP
             CASE XTokenType.LPAREN
                 IF previous == XTokenType.ID
                     RETURN NULL

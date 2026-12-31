@@ -8,15 +8,6 @@ CLASS XBaseLexer INHERIT XLexer
     CONSTRUCTOR(source AS STRING )
         SUPER(source)
 
-    // Called after the opening dot, including when it immediately follows a number.
-    PRIVATE METHOD ScanAndOr() AS XTokenType
-        IF SELF:ExpectLower("and.")
-            RETURN XTokenType.LOGIC_AND
-        ELSEIF SELF:ExpectLower("or.")
-            RETURN XTokenType.LOGIC_OR
-        ENDIF
-        RETURN XTokenType.DOT
-
     OVERRIDE METHOD NextToken() AS XToken
         LOCAL start AS INT
         LOCAL t AS XTokenType
@@ -281,31 +272,11 @@ CLASS XBaseLexer INHERIT XLexer
                         NOP
                     ENDDO
                 CASE XTokenType.DOT
-                    IF SELF:La() >= c'0' .AND. SELF:La() <= c'9'
-                        t := XTokenType.NUMERIC_CONST	// Handle later
-                    ELSEIF SELF:La(2) == c'.'
-                        IF SELF:ExpectAny(c'F', c'f', c'N', c'n')
-                            SELF:Consume()	// eat the closing dot
-                            t := XTokenType.FALSE_CONST
-                        ELSE
-                            IF SELF:ExpectAny(c'T', c't', c'Y', c'y')
-                                SELF:Consume() // eat the closing dot
-                                t := XTokenType.TRUE_CONST
-                            ELSE
-                                IF SELF:Expect(c'.')
-                                    SELF:Consume()// eat the closing dot
-                                    t := XTokenType.ELLIPSIS
-                                ENDIF
-                            ENDIF
-                        ENDIF
-                    ELSEIF SELF:ExpectLower("not.")
-                        t := XTokenType.LOGIC_NOT
-                    ELSEIF SELF:ExpectLower("xor.")
-                        t := XTokenType.LOGIC_XOR
-                    ELSE
-                        t := SELF:ScanAndOr()
+                    t := SELF:ScanDotted(FALSE)
+                    IF t == XTokenType.NUMERIC_CONST
+                        SELF:ScanDecimal(TRUE)
+                        strValue := SELF:_Source:Substring(start, SELF:_index - start):Replace("_", "")
                     ENDIF
-
                 CASE XTokenType.DOLLAR
                     IF SELF:La() == c'.' .OR. (SELF:La() >= c'0' .AND. SELF:La() <= c'9')
                         t := XTokenType.NUMERIC_CONST
@@ -397,29 +368,7 @@ CLASS XBaseLexer INHERIT XLexer
                             t := XTokenType.INVALID_NUMBER
                         ENDIF
                     ELSE
-                        LOCAL hasExponent := FALSE AS LOGIC
-                        DO WHILE TRUE
-                            IF SELF:ExpectRange(c'0', c'9') .OR. SELF:Expect(c'_')
-                                LOOP
-                            ENDIF
-                            IF SELF:Expect(c'.')
-                                VAR dot := SELF:_index - 1
-                                IF SELF:ScanAndOr() != XTokenType.DOT
-                                    SELF:Rewind(dot)
-                                    EXIT
-                                ENDIF
-                                LOOP
-                            ENDIF
-                            IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')
-                                hasExponent := TRUE
-                                IF (SELF:La() == c'+' .OR. SELF:La() == c'-') .AND. ;
-                                   SELF:La(2) >= c'0' .AND. SELF:La(2) <= c'9'
-                                    SELF:Consume()
-                                ENDIF
-                                LOOP
-                            ENDIF
-                            EXIT
-                        ENDDO
+                        SELF:ScanDecimal(TRUE)
                         IF SELF:Lb() == c'_'
                             t := XTokenType.INVALID_NUMBER
                         ENDIF

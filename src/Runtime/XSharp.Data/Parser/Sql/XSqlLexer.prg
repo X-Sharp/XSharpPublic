@@ -131,7 +131,17 @@ CLASS XSqlLexer INHERIT XLexer
                     ENDDO
                     ws := SELF:_Source:Substring(start, SELF:_index - start)
                 CASE XTokenType.DOT
-                    t := SELF:ScanDotted(REF strValue)
+                    t := XLexer.ExpressionOperator(SELF:ScanDotted(TRUE))
+                    SWITCH t
+                    CASE XTokenType.TRUE_CONST
+                        strValue := "TRUE"
+                    CASE XTokenType.FALSE_CONST
+                        strValue := "FALSE"
+                    CASE XTokenType.ELLIPSIS
+                        strValue := "..."
+                    CASE XTokenType.NULL
+                        strValue := ".NULL."
+                    END SWITCH
                 OTHERWISE
                     t := SELF:ScanOperator(t, REF ch)
                 END SWITCH
@@ -182,74 +192,13 @@ CLASS XSqlLexer INHERIT XLexer
                 NOP
             ENDDO
         ELSE
-            LOCAL hasExponent := FALSE AS LOGIC
-            DO WHILE TRUE
-                IF SELF:ExpectRange(c'0', c'9') .OR. SELF:Expect(c'.')
-                    LOOP
-                ENDIF
-                IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')
-                    hasExponent := TRUE
-                    IF (SELF:La() == c'+' .OR. SELF:La() == c'-') .AND. ;
-                       SELF:La(2) >= c'0' .AND. SELF:La(2) <= c'9'
-                        SELF:Consume()
-                    ENDIF
-                    LOOP
-                ENDIF
-                EXIT
-            ENDDO
+            SELF:ScanDecimal(FALSE)
         ENDIF
         strValue:= SELF:_Source:Substring(start, SELF:_index - start)
         IF strValue:Contains(".") .AND. strValue:Replace(".",""):Length == strValue:Length -2
             t := XTokenType.DATE_CONST
         ENDIF
 
-        RETURN t
-
-    PRIVATE METHOD ScanDotted(strValue REF STRING) AS XTokenType
-        LOCAL t := XTokenType.DOT AS XTokenType
-        IF SELF:La() >= c'0' .AND. SELF:La() <= c'9'
-            t := XTokenType.NUMERIC_CONST   // Handle later
-        ELSEIF SELF:La(2) == c'.'
-            IF SELF:ExpectAny(c'F', c'f', c'N', c'n')
-                SELF:Consume()  // eat the closing dot
-                t := XTokenType.FALSE_CONST
-                strValue := "FALSE"
-            ELSE
-                IF SELF:ExpectAny(c'T', c't', c'Y', c'y')
-                    SELF:Consume() // eat the closing dot
-                    t := XTokenType.TRUE_CONST
-                    strValue := "TRUE"
-                ELSE
-                    IF SELF:Expect(c'.')
-                        SELF:Consume()// eat the closing dot
-                        t := XTokenType.ELLIPSIS
-                        strValue := "..."
-                    ENDIF
-                ENDIF
-            ENDIF
-        ELSEIF SELF:La(3) == c'.'
-            IF SELF:ExpectLower("or")
-                SELF:Consume() // eat the closing dot
-                t := XTokenType.OR
-            ENDIF
-        ELSEIF SELF:La(4) == c'.'
-            IF SELF:ExpectLower("and")
-                SELF:Consume() // eat the closing dot
-                t := XTokenType.AND
-            ELSEIF SELF:ExpectLower("not")
-                SELF:Consume()// eat the closing dot
-                t := XTokenType.NOT
-            ELSEIF SELF:ExpectLower("xor")
-                SELF:Consume() // eat the closing dot
-                t := XTokenType.LOGIC_XOR
-            ENDIF
-        ELSEIF SELF:La(5) == c'.'
-            IF SELF:ExpectLower("null")
-                SELF:Consume() // eat the closing dot
-                t := XTokenType.NULL
-                strValue := ".NULL."
-            ENDIF
-        ENDIF
         RETURN t
 
     PRIVATE METHOD SkipLineComment() AS VOID

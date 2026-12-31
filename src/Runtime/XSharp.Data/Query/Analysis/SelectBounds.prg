@@ -112,7 +112,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
     PRIVATE STATIC METHOD AddSelectBound(bounds AS SqlRangeBounds, op AS XTokenType, expression AS SqlExpressionContext, ;
         operand AS SqlIndexBinding, keys := NULL AS HashSet<OBJECT>) AS LOGIC
         VAR equality := op == XTokenType.EQ .OR. op == XTokenType.EEQ
-        IF (!equality .AND. !QueryOptimizer.IsRangeOperator(op)) .OR. !SelectBoundValue(bounds:RangeField, expression, operand, OUT VAR value)
+        IF (!equality .AND. !QueryOptimizer.IsRangeOperator(op)) .OR. !operand:TryGetKey(bounds:RangeField, expression, OUT VAR value)
             RETURN FALSE
         ENDIF
         IF equality
@@ -124,26 +124,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         ENDIF
         RETURN QueryOptimizer.MergeRangeBound(bounds, op, value)
 
-    PRIVATE STATIC METHOD SelectBoundValue(field AS RddFieldInfo, expression AS SqlExpressionContext, ;
-        operand AS SqlIndexBinding, value OUT OBJECT) AS LOGIC
-        value := NULL
-        IF operand:IntegersOnly
-            RETURN ExpressionAnalysis.TryExtractIntLiteral(expression, OUT VAR number) .AND. ;
-                SelectKeyValue(field, number, OUT value)
-        ENDIF
-        IF !SqlKeySemantics.IsBoundLiteral(field, expression)
-            RETURN FALSE
-        ENDIF
-        IF field:FieldType == DbFieldType.Integer
-            value := SqlIndexInvariant.TryEvaluateIndexInvariant(expression)
-            RETURN field:Length == 4 .AND. value IS LONG
-        ENDIF
-        IF field:FieldType != DbFieldType.Date .AND. field:FieldType != DbFieldType.Number
-            RETURN FALSE
-        ENDIF
-        RETURN SelectKeyValue(field, operand:LiteralValue(expression), OUT value)
-
-    PRIVATE STATIC METHOD SelectKeyValue(field AS RddFieldInfo, raw AS USUAL, value OUT OBJECT) AS LOGIC
+    INTERNAL STATIC METHOD SelectKeyValue(field AS RddFieldInfo, raw AS USUAL, value OUT OBJECT) AS LOGIC
         value := NULL
         SWITCH field:FieldType
         CASE DbFieldType.Integer

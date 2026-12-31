@@ -102,7 +102,7 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
                 ENDIF
                 LOOP
             ENDIF
-            IF !SelectBoundValue(bounds:RangeField, item, predicate:Item(i), OUT VAR value)
+            IF !predicate:Item(i):TryGetKey(bounds:RangeField, item, OUT VAR value)
                 RETURN FALSE
             ENDIF
             term:Keys:Add(QueryOptimizer.BuildCanonicalDedupeKey(bounds:RangeField:FieldTypeStr, value))

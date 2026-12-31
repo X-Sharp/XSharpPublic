@@ -8,6 +8,8 @@ USING System
 USING System.Collections.Generic
 USING XSharp.Data.Query
 USING XSharp.Parsers
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Sql
 
@@ -15,17 +17,17 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // but must never evaluate a row expression or read an unprepared subquery.
 INTERNAL STRUCTURE SqlIndexBinding
     // Standalone predicates can only supply signed integer literals.
-    INTERNAL STATIC INITONLY IntegerLiterals := SqlIndexBinding{TRUE} AS SqlIndexBinding
-    INTERNAL INITONLY IntegersOnly AS LOGIC
+    INTERNAL STATIC INITONLY Standalone := SqlIndexBinding{TRUE} AS SqlIndexBinding
+    PRIVATE INITONLY IsStandalone AS LOGIC
     PRIVATE INITONLY _node AS SqlExpressionPlan
 
-    PRIVATE CONSTRUCTOR(integersOnly AS LOGIC)
+    PRIVATE CONSTRUCTOR(standalone AS LOGIC)
         SELF:_node := NULL
-        SELF:IntegersOnly := integersOnly
+        SELF:IsStandalone := standalone
 
     INTERNAL CONSTRUCTOR(node AS SqlExpressionPlan)
         SELF:_node := node
-        SELF:IntegersOnly := FALSE
+        SELF:IsStandalone := FALSE
 
     INTERNAL PROPERTY IsBound AS LOGIC GET SELF:_node != NULL
 
@@ -88,8 +90,24 @@ INTERNAL STRUCTURE SqlIndexBinding
         RETURN node != NULL .AND. node:Kind == SqlExpressionPlanKind.InOp .AND. SELF:Matches(expression) .AND. ;
             node:SubqueryResults != NULL .AND. node:SubqueryResults:TryGetStaticValues(expression, OUT values)
 
-    INTERNAL METHOD LiteralValue(expression AS SqlExpressionContext) AS USUAL
-        RETURN IIF(SELF:IsBound, SELF:_node:Value(), EvaluateInvariant(expression, NULL))
+    INTERNAL METHOD TryGetKey(field AS RddFieldInfo, expression AS SqlExpressionContext, value OUT OBJECT) AS LOGIC
+        value := NULL
+        IF SELF:IsStandalone
+            RETURN ExpressionAnalysis.TryExtractIntLiteral(expression, OUT VAR number) .AND. ;
+                SqlSelectIndexTerms.SelectKeyValue(field, number, OUT value)
+        ENDIF
+        IF !SqlKeySemantics.IsBoundLiteral(field, expression)
+            RETURN FALSE
+        ENDIF
+        IF field:FieldType == DbFieldType.Integer
+            value := SqlIndexInvariant.TryEvaluateIndexInvariant(expression)
+            RETURN field:Length == 4 .AND. value IS LONG
+        ENDIF
+        IF field:FieldType != DbFieldType.Date .AND. field:FieldType != DbFieldType.Number
+            RETURN FALSE
+        ENDIF
+        VAR raw := IIF(SELF:IsBound, SELF:_node:Value(), EvaluateInvariant(expression, NULL))
+        RETURN SqlSelectIndexTerms.SelectKeyValue(field, raw, OUT value)
 
     INTERNAL STATIC METHOD EvaluateInvariant(expression AS SqlExpressionContext, aliases AS IDictionary<STRING,STRING>) AS USUAL
         RETURN SqlExpressionExecutor.CompileValue(expression, SqlExpressionEvaluationContext{aliases}):Value()

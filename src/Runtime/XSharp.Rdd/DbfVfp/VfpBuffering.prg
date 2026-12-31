@@ -115,6 +115,34 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         ENDIF
         RETURN count + edits:Appended
 
+    // A SQL source can request the submitted version even when positioned
+    // on a provisional append. Restore the caller's exact position afterwards.
+    PUBLIC METHOD ReadBufferView(includeEdits AS LOGIC, readRows AS Action) AS LOGIC
+        IF includeEdits
+            IF !SELF:LeaveBufferRow()
+                RETURN FALSE
+            ENDIF
+            readRows()
+            RETURN TRUE
+        ENDIF
+        VAR saved := SELF:_CaptureReplaySnapshot()
+        VAR edits := SELF:_edits
+        VAR found := SELF:Found
+        TRY
+            SELF:_edits := NULL
+            SELF:_RecCount := SELF:_calculateRecCount()
+            IF !SUPER:GoTo(1)
+                RETURN FALSE
+            ENDIF
+            readRows()
+            RETURN TRUE
+        FINALLY
+            SELF:_edits := edits
+            SELF:_RecCount += edits:Appended
+            SELF:_RestoreRecordBufferAfterReplay(saved)
+            SELF:Found := found
+        END TRY
+
     PRIVATE METHOD LeaveBufferRow() AS LOGIC
         RETURN SELF:_edits == NULL .OR. SELF:_edits:Mode >= 4 .OR. SELF:_edits:Rows:Count == 0 .OR. ;
             SELF:SubmitRows(0, FALSE, NULL)

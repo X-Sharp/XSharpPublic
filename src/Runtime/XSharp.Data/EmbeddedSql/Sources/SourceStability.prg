@@ -45,7 +45,8 @@ INTERNAL STATIC CLASS SqlSourceStability
         RETURN IsStableRowSource(rdd, requireExclusive) .AND. !IsMemoryVariableAlias(rdd)
 
     INTERNAL STATIC METHOD IsStableRowSource(rdd AS IRdd, requireExclusive := TRUE AS LOGIC) AS LOGIC
-        RETURN rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
+        RETURN !(rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1) .AND. ;
+            rdd IS Workarea VAR area .AND. (!requireExclusive .OR. area:Exclusive) .AND. ;
             !area:HasRelations .AND. !area:HasActiveFilter .AND. ;
             (rdd:Info(DBI_ISDBF, NULL) IS LOGIC VAR dbf .AND. dbf .OR. HasStableFields(rdd)) .AND. ;
             !(DbTransactionManager.CurrentLevel > 0 .AND. DbTransactionManager.IsRddTransactable(rdd))

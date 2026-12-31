@@ -1,0 +1,67 @@
+﻿USING XSharp.TestSupport
+USING Xunit
+USING Check := Xunit.Assert
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
+
+CLASS SqlBufferingTests
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingSources(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            SET MULTILOCKS ON
+            SET SQLBUFFERING OFF
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 5))
+            UPDATE edits SET qty = 91 WHERE id = 1
+            UPDATE edits SET qty = qty + 1 WHERE qty = 91
+            Check.Equal(1, (INT)_TALLY)
+            INSERT INTO edits VALUES (3, 33)
+            Check.Equal(-1, FoxRecNo())
+            SELECT qty FROM edits ORDER BY id INTO CURSOR got
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(11, (INT)FieldGet(1))
+            Check.Equal(-1, FoxRecNo("edits"))
+            SELECT qty FROM edits WITH (BUFFERING = .T.) ORDER BY id INTO CURSOR got
+            Check.Equal(3, (INT)RecCount())
+            Check.Equal(92, (INT)FieldGet(1))
+            SELECT a.qty AS stored, b.qty AS pending FROM edits a WITH (BUFFERING = .F.) ;
+                JOIN edits b WITH (BUFFERING = .T.) ON a.id = b.id ORDER BY a.id INTO CURSOR got
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(11, (INT)FieldGet(1))
+            Check.Equal(92, (INT)FieldGet(2))
+            DbSelectArea("edits")
+            BEGIN TRANSACTION
+                Check.True(TableUpdate(1))
+                UPDATE edits SET qty = 93 WHERE id = 1
+                SET SQLBUFFERING ON
+                SELECT qty FROM edits WHERE id = 1 INTO CURSOR got
+                Check.Equal(93, (INT)FieldGet(1))
+                SELECT qty FROM edits WITH (BUFFERING = .F.) WHERE id = 1 INTO CURSOR got
+                Check.Equal(92, (INT)FieldGet(1))
+            ROLLBACK
+            DbSelectArea("edits")
+            Check.Equal(2, TableRevert(TRUE))
+            SET SQLBUFFERING OFF
+        }, disabled)
+
+    [Theory, InlineData(2), InlineData(3)];
+    METHOD BufferingRowRead(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 99)
+            SELECT qty FROM edits WITH (BUFFERING = .F.) INTO CURSOR got
+            Check.Equal(11, (INT)FieldGet(1))
+            Check.Equal(11, (INT)CurVal("qty", "edits"))
+            SELECT qty FROM edits WITH (BUFFERING = .T.) INTO CURSOR got
+            Check.Equal(99, (INT)FieldGet(1))
+            Check.Equal(99, (INT)CurVal("qty", "edits"))
+        }, FALSE)
+END CLASS
+END NAMESPACE

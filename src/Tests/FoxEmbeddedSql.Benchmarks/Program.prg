@@ -228,6 +228,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableSchema", { warmup, runs => DurableSchemaBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurablePlacement", { warmup, runs => DurablePlacementBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableRecovery", { warmup, runs => DurableRecoveryBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"Buffering", { warmup, runs => BufferingBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
@@ -1993,6 +1994,38 @@ FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
     FINALLY
         XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
     END TRY
+    RETURN
+
+FUNCTION BufferingBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR buf_rows (id I, qty I)
+    FOR VAR number := 1 TO 500
+        INSERT INTO buf_rows VALUES (number, 0)
+    NEXT
+    SET MULTILOCKS ON
+    IF !MakeTransactable() .OR. !CursorSetProp("Buffering", 5)
+        THROW InvalidOperationException{"Could not enable table buffering"}
+    ENDIF
+    VAR samples := List<REAL8>{iterations}
+    FOR VAR sample := -warmups TO iterations - 1
+        VAR timer := Stopwatch.StartNew()
+        FOR VAR number := 1 TO 500
+            DbGoTo(number)
+            FieldPut(2, number)
+        NEXT
+        BEGIN TRANSACTION
+            IF !TableUpdate(1)
+                THROW InvalidOperationException{"Could not submit edited rows"}
+            ENDIF
+        ROLLBACK
+        timer:Stop()
+        IF TableRevert(TRUE) != 500 .OR. (INT)FieldGet(2) != 0
+            THROW InvalidOperationException{"Incorrect buffer restoration"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Edit, submit and roll back 500 rows median {SampleMedian(samples):F3} ms")
     RETURN
 
 FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS VOID

@@ -54,7 +54,8 @@ INTERNAL STATIC CLASS SqlWriteTarget
             RETURN
         ENDIF
         VAR record := rdd:RecNo
-        VAR acquire := rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) .AND. ;
+        VAR acquire := rdd:Shared .AND. !(rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1) .AND. ;
+            !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) .AND. ;
             !(LOGIC)rdd:Info(DBI_ISFLOCK, NULL)
         RuntimeState.LastRddError := NULL
         IF acquire

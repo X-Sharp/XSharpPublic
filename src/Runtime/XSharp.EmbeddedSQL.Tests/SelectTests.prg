@@ -9203,28 +9203,15 @@ FUNCTION TestSelectOptionsParity() AS VOID
         SELECT Id FROM opt_dml WHERE !DELETED() ORDER BY Id INTO CURSOR buf_res
         VerifyTable(1, "DELETE subquery with WITH (BUFFERING = .F.) should succeed", TRUE, {{1}})
 
-        // 11. Negative runtime cases for WITH (BUFFERING = .T.), non-logical, subquery/aggregate expressions, and unsupported output options.
+        // A true hint also accepts sources without pending changes.
+        SELECT Id FROM opt_src WITH (BUFFERING = lLocalBufTrue) ORDER BY Id INTO CURSOR buf_res
+        VerifyTable(3, "Local true hint", TRUE, {{1}, {2}, {3}})
+        SELECT s.Id FROM opt_src s WITH (BUFFERING = .F.) JOIN opt_dept d WITH (BUFFERING = m.plBufTrue) ;
+            ON s.DeptId = d.DeptId ORDER BY s.Id INTO CURSOR buf_res
+        VerifyTable(3, "Mixed join hints", TRUE, {{1}, {2}, {3}})
         DbSelectArea("opt_src")
         LOCAL errCallerArea := VoDbGetSelect() AS DWORD
-
-        LOCAL threwLocalTrue := FALSE AS LOGIC
-        TRY
-            SELECT Id FROM opt_src WITH (BUFFERING = lLocalBufTrue) INTO CURSOR buf_err
-        CATCH ex AS Exception
-            threwLocalTrue := TRUE
-            Xunit.Assert.Contains("BUFFERING = .T.", ex:Message, StringComparison.OrdinalIgnoreCase)
-        END TRY
-        Xunit.Assert.True(threwLocalTrue, "WITH (BUFFERING = lLocalBufTrue) must be rejected")
-        Xunit.Assert.False(Used("buf_err"))
-        Xunit.Assert.Equal(errCallerArea, VoDbGetSelect())
-
         VAR badSelectCases := List<KeyValuePair<STRING, STRING>>{}
-        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = .T.) INTO CURSOR buf_err", "BUFFERING = .T."})
-        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = m.plBufTrue) INTO CURSOR buf_err", "BUFFERING = .T."})
-        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT s.Id FROM opt_src s WITH (BUFFERING = .F.) JOIN opt_dept d WITH (BUFFERING = .T.) ON s.DeptId = d.DeptId INTO CURSOR buf_err", "BUFFERING = .T."})
-        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = .F.) UNION ALL SELECT Id FROM opt_src WITH (BUFFERING = .T.) INTO CURSOR buf_err", "BUFFERING = .T."})
-        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT d.Id FROM (SELECT Id FROM opt_src WITH (BUFFERING = .T.)) d INTO CURSOR buf_err", "BUFFERING = .T."})
-        badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT s.Id FROM opt_src s WHERE EXISTS (SELECT 1 FROM opt_dept d WITH (BUFFERING = .T.) WHERE d.DeptId = s.DeptId) INTO CURSOR buf_err", "BUFFERING = .T."})
         badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = 1) INTO CURSOR buf_err", "logical"})
         badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = 'F') INTO CURSOR buf_err", "logical"})
         badSelectCases:Add(KeyValuePair<STRING, STRING>{"SELECT Id FROM opt_src WITH (BUFFERING = .NULL.) INTO CURSOR buf_err", "logical"})
@@ -9253,23 +9240,8 @@ FUNCTION TestSelectOptionsParity() AS VOID
             Xunit.Assert.Equal(errCallerArea, VoDbGetSelect())
         NEXT
 
-        LOCAL threwUpdBuf := FALSE AS LOGIC
-        TRY
-            UPDATE opt_dml SET Tag = "bad" WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .T.) WHERE opt_src.Id = opt_dml.Id)
-        CATCH ex AS Exception
-            threwUpdBuf := TRUE
-            Xunit.Assert.Contains("BUFFERING = .T.", ex:Message, StringComparison.OrdinalIgnoreCase)
-        END TRY
-        Xunit.Assert.True(threwUpdBuf, "UPDATE subquery with WITH (BUFFERING = .T.) must be rejected")
-
-        LOCAL threwDelBuf := FALSE AS LOGIC
-        TRY
-            DELETE FROM opt_dml WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .T.) WHERE opt_src.Id = opt_dml.Id)
-        CATCH ex AS Exception
-            threwDelBuf := TRUE
-            Xunit.Assert.Contains("BUFFERING = .T.", ex:Message, StringComparison.OrdinalIgnoreCase)
-        END TRY
-        Xunit.Assert.True(threwDelBuf, "DELETE subquery with WITH (BUFFERING = .T.) must be rejected")
+        UPDATE opt_dml SET Tag = "new" WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .T.) WHERE opt_src.Id = opt_dml.Id)
+        DELETE FROM opt_dml WHERE EXISTS (SELECT 1 FROM opt_src WITH (BUFFERING = .T.) WHERE opt_src.Id = opt_dml.Id)
         Xunit.Assert.Equal(errCallerArea, VoDbGetSelect())
     FINALLY
         FOREACH VAR aliasName IN <STRING>{ ;

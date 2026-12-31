@@ -26,6 +26,9 @@ INTERNAL STATIC CLASS SqlInMemorySubquery
         ENDIF
 
         VAR rawInnerTable := (STRING)query:TableList[0]
+        IF SqlWorkarea.TryGetRdd(rawInnerTable) IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+            RETURN FALSE
+        ENDIF
         VAR reserved := IIF(correlated .AND. outerScope != NULL, outerScope:CollectAllTableNames(), NULL)
         IF reserved == NULL .OR. !SqlSourceBinding.ContainsName(reserved, rawInnerTable)
             VAR cachedPlan := result:Strategy:InMemoryPlan

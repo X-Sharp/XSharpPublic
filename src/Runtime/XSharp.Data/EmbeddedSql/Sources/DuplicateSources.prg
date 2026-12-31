@@ -98,7 +98,9 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         // A separate USE AGAIN alias can still read the rows being updated.
         VAR snapshot := updateStorage != NULL .AND. Object.ReferenceEquals(updateStorage, SqlCursor.GetStorage(existingRdd))
         VAR sequential := existingRdd != NULL .AND. SqlRddDrivers.Capabilities(existingRdd):HasFlag(SqlRddCapabilities.Sequential)
-        LOCAL collides := sequential .OR. snapshot .OR. requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
+        VAR buffered := SELF:DmlTarget == NULL .AND. !SqlCommandPolicy.IsCommon .AND. ;
+            existingRdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+        LOCAL collides := buffered .OR. sequential .OR. snapshot .OR. requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
             (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
 
         IF !collides
@@ -113,7 +115,20 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         ENDIF
 
         VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
-        SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, snapshot, allowReaders, sequential)
+        IF buffered
+            VAR hints := SELF:_owner:SourceBufferingExpressions
+            VAR hint := IIF(sourceIndex < hints:Count, hints[sourceIndex], NULL)
+            VAR includeEdits := RuntimeState.GetValue<LOGIC>(Set.SqlBuffering)
+            IF hint != NULL .AND. SqlCommandPolicy.BufferHints != NULL .AND. SqlCommandPolicy.BufferHints:TryGetValue(hint, OUT VAR requested)
+                includeEdits := requested
+            ENDIF
+            IF !((IVfpBuffering)existingRdd):ReadBufferView(includeEdits, ;
+                    { => SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, TRUE, FALSE, FALSE) })
+                SqlWorkarea.ThrowRddError("Read buffered SQL source", tableName)
+            ENDIF
+        ELSE
+            SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, snapshot, allowReaders, sequential)
+        ENDIF
 
         VAR entry := SqlBoundReader{}
         VAR target := IIF(SELF:_owner:TableAliases:TryGetValue(sourceAlias, OUT VAR currentTarget), ;

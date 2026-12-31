@@ -70,7 +70,7 @@ INTERNAL STATIC CLASS SqlInsertWriter
             ENDIF
             SqlWorkarea.ThrowRddError("DbAppend", rdd:Alias)
         ENDIF
-        IF rdd:Shared .AND. !rdd:UnLock(rdd:RecNo)
+        IF rdd:Shared .AND. !(rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1) .AND. !rdd:UnLock(rdd:RecNo)
             SqlWorkarea.ThrowRddError("Unlock INSERT", rdd:Alias)
         ENDIF
         RETURN

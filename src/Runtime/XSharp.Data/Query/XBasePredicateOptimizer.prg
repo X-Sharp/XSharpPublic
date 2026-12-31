@@ -158,6 +158,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
     PRIVATE STATIC METHOD PlanCore(rdd AS IRdd, predicate AS SqlExpressionContext, ;
         bindings AS XBasePredicateBindings) AS SqlPredicateResult
         IF !RuntimeState.Optimize .OR. predicate == NULL .OR. rdd == NULL .OR. ;
+           (rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1) .OR. ;
            !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd) .OR. ;
            DbTransactionManager.CurrentLevel != 0 .OR. (bindings:Block == NULL .AND. !bindings:Filter .AND. !SqlSourceStability.CanBindFields(rdd)) .OR. ;
            (rdd:Driver != "DBFCDX" .AND. rdd:Driver != "DBFVFP")

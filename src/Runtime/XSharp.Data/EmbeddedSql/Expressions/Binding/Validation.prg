@@ -207,9 +207,11 @@ INTERNAL STATIC CLASS SqlColumnValidation
             IF IsNil(value) .OR. value:IsNull .OR. UsualType(value) != __UsualType.Logic
                 THROW Error{"WITH (BUFFERING = ...) requires a logical expression"}
             ENDIF
-            IF (LOGIC)value
-                THROW Error{"WITH (BUFFERING = .T.) is not supported because table and row buffering are not implemented"}
+            IF SqlCommandPolicy.IsCommon .AND. (LOGIC)value
+                THROW Error{"WITH (BUFFERING = .T.) requires FoxPro commands"}
             ENDIF
+            SqlCommandPolicy.BufferHints ??= Dictionary<SqlExpressionContext,LOGIC>{}
+            SqlCommandPolicy.BufferHints[bufferingExpr] := (LOGIC)value
         NEXT
         RETURN
 

@@ -5,6 +5,8 @@
 //
 
 USING System
+USING System.Collections.Generic
+USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Support
 USING XSharp.Internal
@@ -19,6 +21,9 @@ INTERNAL STRUCTURE SqlCommandPolicy IMPLEMENTS IDisposable
     PRIVATE STATIC _stockLocks AS LOGIC
     [ThreadStatic];
     PRIVATE STATIC _sourceDriver AS STRING
+    [ThreadStatic];
+    INTERNAL STATIC BufferHints AS Dictionary<SqlExpressionContext,LOGIC>
+    PRIVATE _previousHints AS Dictionary<SqlExpressionContext,LOGIC>
     PRIVATE _previousDriver AS STRING
     PRIVATE _previous AS LOGIC
     PRIVATE _previousLocks AS LOGIC
@@ -34,6 +39,8 @@ INTERNAL STRUCTURE SqlCommandPolicy IMPLEMENTS IDisposable
 
     PRIVATE STATIC METHOD Enter(common AS LOGIC, stockLocks AS LOGIC) AS SqlCommandPolicy
         VAR policy := SqlCommandPolicy{}
+        policy:_previousHints := BufferHints
+        BufferHints := NULL
         policy:_previousDriver := _sourceDriver
         _sourceDriver := RuntimeState.DefaultRDD
         policy:_previous := _common
@@ -43,6 +50,7 @@ INTERNAL STRUCTURE SqlCommandPolicy IMPLEMENTS IDisposable
         RETURN policy
 
     PUBLIC METHOD Dispose() AS VOID
+        BufferHints := SELF:_previousHints
         _sourceDriver := SELF:_previousDriver
         _common := SELF:_previous
         _stockLocks := SELF:_previousLocks

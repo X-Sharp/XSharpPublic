@@ -30,6 +30,7 @@ BEGIN NAMESPACE XSharp.RDD
     INTERFACE IVfpBuffering
         PROPERTY BufferMode AS INT GET
         PROPERTY BufferRecord AS INT GET
+        METHOD ReadBufferView(includeEdits AS LOGIC, readRows AS Action) AS LOGIC
         METHOD FinishBufferLevel(level AS INT, rollback AS LOGIC) AS VOID
         METHOD SetBufferMode(mode AS INT) AS LOGIC
         METHOD BufferValue(position AS INT, original AS LOGIC) AS OBJECT

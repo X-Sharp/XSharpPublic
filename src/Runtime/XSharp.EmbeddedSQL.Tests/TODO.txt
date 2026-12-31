@@ -68,6 +68,7 @@
 [P2][BUFFERING] Verify DBC trigger execution order and GETNEXTMODIFIED() trigger suppression beyond built-in rules.
 [P2][BUFFERING] Verify buffered traversal when CDX scopes change during a scan.
 [P2][BUFFERING] Verify buffered bulk commands, raw record writes and memo imports against VFP.
+[P2][BUFFERING] Measure shared append overhead with MULTILOCKS ON and many open aliases before adding a pending-append lookup.
 [P2][BUFFERING] Measure large SELECT snapshots and evaluate shared submitted readers with per-source edits.
 [P2][BUFFERING] Merge sparse buffered key changes with CDX traversal for large ordered tables.
 [P2][BUFFERING] Measure candidate-key validation for large edit sets and evaluate a private key lookup.

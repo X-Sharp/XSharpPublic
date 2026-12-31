@@ -52,7 +52,7 @@ INTERNAL SEALED CLASS VfpEdits
     INTERNAL Rows := SortedDictionary<DWORD,VfpEdit>{} AS SortedDictionary<DWORD,VfpEdit>
 END CLASS
 
-PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferValidation
+PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
     PRIVATE _edits AS VfpEdits
     PRIVATE _submittingAppend AS VfpEdit
     // A physical append can fail after publication, e.g. on header unlock.
@@ -118,6 +118,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferValidation
         IF SELF:_edits != NULL .AND. identity IS IConvertible .AND. !(identity IS STRING)
             VAR number := Convert.ToInt64(identity)
             IF number < 0
+                IF SELF:Shared
+                    SELF:VisibleCount(SUPER:RecCount)
+                ENDIF
                 FOREACH VAR item IN SELF:_edits:Rows
                     IF item:Value:Identity == number
                         RETURN SELF:GoTo(item:Key)
@@ -178,8 +181,25 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferValidation
             SELF:Found := found
         END TRY
 
+    PRIVATE _probingIndex AS LOGIC
+
+    PUBLIC METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
+        VAR saved := SELF:_CaptureReplaySnapshot()
+        VAR probing := SELF:_probingIndex
+        VAR found := SELF:Found
+        VAR valid := SELF:_isValid
+        TRY
+            SELF:_probingIndex := TRUE
+            RETURN seek()
+        FINALLY
+            SELF:_probingIndex := probing
+            SELF:_RestoreRecordBufferAfterReplay(saved)
+            SELF:_isValid := valid
+            SELF:Found := found
+        END TRY
+
     PRIVATE METHOD LeaveBufferRow() AS LOGIC
-        IF SELF:_edits == NULL .OR. SELF:_edits:Rows:Count == 0
+        IF SELF:_probingIndex .OR. SELF:_edits == NULL .OR. SELF:_edits:Rows:Count == 0
             RETURN TRUE
         ENDIF
         IF SELF:_edits:Mode < 4
@@ -339,6 +359,16 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferValidation
 
     PRIVATE PROPERTY BufferedOrder AS LOGIC GET SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0 .AND. SELF:CurrentOrder != NULL
 
+    PRIVATE METHOD VisibleKey(record AS DWORD) AS LOGIC
+        IF !RuntimeState.Deleted .AND. !SELF:_FilterInfo:Active
+            RETURN TRUE
+        ENDIF
+        IF !SELF:__Goto(record)
+            THROW RuntimeState.LastRddError ?? Error{"Cannot read buffered index record"}
+        ENDIF
+        RETURN (!RuntimeState.Deleted .OR. !SELF:Deleted) .AND. ;
+            (!SELF:_FilterInfo:Active .OR. SELF:_FilterInfo:FilterBlock == NULL .OR. SELF:EvalFilter(SELF:_FilterInfo:FilterBlock))
+
     PRIVATE METHOD MoveBuffered(move AS INT, edge AS LOGIC, seek AS DbSeekInfo) AS LOGIC
         VAR edits := SELF:_edits
         VAR tag := SELF:CurrentOrder
@@ -360,7 +390,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferValidation
         VAR index := edits:Cursor
         IF edge
             IF move == 0
-                index := tag:BufferedSeek(keys, seek, OUT found)
+                index := tag:BufferedSeek(keys, seek, SELF:VisibleKey, OUT found)
             ELSE
                 index := IIF(move > 0, 0, keys:Count - 1)
             ENDIF
@@ -378,7 +408,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferValidation
             SELF:_SetBOF(TRUE)
         ENDIF
         SELF:Found := found
-        RETURN !edge .OR. SELF:EoF .OR. SELF:SkipFilter(IIF(move < 0, -1, 1))
+        SELF:_Top := edge .AND. move > 0
+        SELF:_Bottom := edge .AND. move < 0
+        RETURN !edge .OR. move == 0 .OR. SELF:EoF .OR. SELF:SkipFilter(IIF(move < 0, -1, 1))
 
     PRIVATE METHOD LoadRecordImage(image AS BYTE[]) AS VOID
         Array.Copy(image, SELF:_RecordBuffer, SELF:_RecordLength)

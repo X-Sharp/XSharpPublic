@@ -40,7 +40,8 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS System.Collections.Generic.List<INT>) AS LOGIC
     END INTERFACE
 
-    INTERFACE IVfpBufferValidation
+    INTERFACE IVfpBufferAccess
+        METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
         PROPERTY HasValidationRules AS LOGIC GET
         METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT
         METHOD EvaluateBuffer(expression AS STRING, original AS LOGIC) AS OBJECT

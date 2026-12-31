@@ -19,7 +19,7 @@ INTERNAL FUNCTION _RequireBuffer(area AS DWORD, tableOnly := FALSE AS LOGIC) AS 
 INTERNAL FUNCTION _BufferValue(field AS USUAL, area AS USUAL, original AS LOGIC) AS USUAL
     VAR number := _ResolveTransactionArea(area, __FUNCTION__)
     VAR buffer := RuntimeState.Workareas:GetRDD(number) ASTYPE IVfpBuffering
-    VAR validation := buffer ASTYPE IVfpBufferValidation
+    VAR validation := buffer ASTYPE IVfpBufferAccess
     IF buffer == NULL .OR. (buffer:BufferMode == 1 .AND. (validation == NULL .OR. !validation:HasValidationRules))
         _RequireBuffer(number)
     ENDIF
@@ -43,7 +43,7 @@ FUNCTION CurVal(cExpression, uArea) AS USUAL CLIPPER
 [FoxProFunction("GETNEXTMODIFIED", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION GetNextModified(nRecordNumber, uArea, lNoFire) AS USUAL CLIPPER
     VAR buffer := _RequireBuffer(_ResolveTransactionArea(uArea, __FUNCTION__), TRUE)
-    IF buffer IS IVfpBufferValidation VAR validation
+    IF buffer IS IVfpBufferAccess VAR validation
         RETURN validation:NextModified((INT)nRecordNumber, !IsNil(lNoFire) .AND. (LOGIC)lNoFire)
     ENDIF
     RETURN buffer:NextModified((INT)nRecordNumber)

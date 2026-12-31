@@ -453,5 +453,59 @@ CLASS BufferingTests
             Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
             Check.True(TableUpdate(1))
         }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingIndexSeek(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            INDEX ON id TAG idx
+            GO TOP
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 77)
+            Check.True(IndexSeek(2, FALSE, "edits", "idx"))
+            Check.False(IndexSeek(9, FALSE, "edits", "idx"))
+            Check.Equal(1, FoxRecNo())
+            Check.Equal("112", (STRING)GetFldState(-1))
+            Check.Equal(11, (INT)CurVal("qty"))
+            Check.Equal(1, TableRevert())
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingHiddenKeys(descending AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            INSERT INTO edits VALUES (2, 20)
+            INSERT INTO edits VALUES (3, 20)
+            INSERT INTO edits VALUES (4, 30)
+            IF descending
+                INDEX ON qty TAG idx DESCENDING
+            ELSE
+                INDEX ON qty TAG idx
+            ENDIF
+            SET MULTILOCKS ON
+            SET DELETED ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO 2
+            DbDelete()
+            Check.True(DbSeek(20))
+            Check.Equal(3, FoxRecNo())
+            DbDelete()
+            Check.False(DbSeek(20, FALSE))
+            Check.True(Eof())
+            Check.False(DbSeek(20, TRUE))
+            Check.Equal(IIF(descending, 1, 4), FoxRecNo())
+            DbSetFilter({ => (INT)FieldGet(1) != 4 }, "id <> 4")
+            Check.False(DbSeek(30, FALSE))
+            Check.True(Eof())
+            GO TOP
+            Check.Equal(1, FoxRecNo())
+            GO BOTTOM
+            Check.Equal(1, FoxRecNo())
+            DbClearFilter()
+        }, FALSE)
 END CLASS
 END NAMESPACE

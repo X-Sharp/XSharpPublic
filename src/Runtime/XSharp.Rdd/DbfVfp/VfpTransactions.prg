@@ -909,6 +909,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN NULL
         ENDIF
         USING VAR lease := operation
+        IF SELF:_edits != NULL
+            SELF:_edits:Keys := NULL
+        ENDIF
         IF SELF:_storageContext != NULL .OR. !SELF:IsParticipatingInTransaction .OR. ;
             (ordinal != (DWORD)DbOrder_Info.DBOI_KEYADD .AND. ordinal != (DWORD)DbOrder_Info.DBOI_KEYDELETE)
             RETURN SUPER:OrderInfo(ordinal, info)

@@ -317,6 +317,9 @@ FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
         VAR cOldOrder := ""
         VAR cOldBag := ""
         VAR lChangeOrder := FALSE
+        VAR rdd := RuntimeState.Workareas:GetRDD(nArea)
+        VAR probe := IIF(!lMovePointer .AND. rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1, ;
+            rdd ASTYPE IVfpBufferAccess, NULL)
         LOCAL nOldRecno := 0 AS DWORD
         VAR lWasBof := FALSE
         VAR lWasEof := FALSE
@@ -335,7 +338,7 @@ FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
         ENDIF
 
         TRY
-            lResult := DbSeek(eExpression)
+            lResult := IIF(probe == NULL, DbSeek(eExpression), probe:ProbeIndex({ => DbSeek(eExpression) }))
         FINALLY
             IF lChangeOrder
                 IF String.IsNullOrEmpty(cOldOrder)
@@ -344,7 +347,7 @@ FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
                     OrdSetFocus(cOldOrder, cOldBag)
                 ENDIF
             ENDIF
-            IF !lMovePointer
+            IF !lMovePointer .AND. probe == NULL
                 IF lWasBof
                     DbGoTop()
                     IF RecCount() > 0

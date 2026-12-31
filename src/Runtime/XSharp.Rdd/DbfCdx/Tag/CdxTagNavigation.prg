@@ -166,12 +166,19 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             NEXT
             keys:Sort({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, a:Recno, b:Recno)})
+            IF SELF:Unique .AND. !SELF:Candidate
+                FOR VAR index := keys:Count - 1 DOWNTO 1
+                    IF SELF:__Compare(keys[index]:Key, keys[index-1]:Key, SELF:_keySize, 0, 0) == 0
+                        keys:RemoveAt(index)
+                    ENDIF
+                NEXT
+            ENDIF
             IF SELF:Descending
                 keys:Reverse()
             ENDIF
             RETURN keys
 
-        INTERNAL METHOD BufferedSeek(keys AS List<RddKeyData>, info AS DbSeekInfo, found OUT LOGIC) AS INT
+        INTERNAL METHOD BufferedSeek(keys AS List<RddKeyData>, info AS DbSeekInfo, visible AS Func<DWORD,LOGIC>, found OUT LOGIC) AS INT
             VAR bytes := BYTE[]{SELF:_keySize}
             LOCAL length := 0 AS INT
             found := FALSE
@@ -183,6 +190,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             FOR VAR index := 0 TO keys:Count - 1
                 VAR comparison := SELF:__Compare(keys[index]:Key, bytes, length, 0, 0)
                 IF comparison == 0
+                    IF !visible(keys[index]:Recno)
+                        LOOP
+                    ENDIF
                     found := TRUE
                     match := index
                     IF !info:Last
@@ -190,6 +200,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 ELSEIF IIF(SELF:Descending, comparison < 0, comparison > 0)
                     IF !found .AND. info:SoftSeek
+                        IF !visible(keys[index]:Recno)
+                            LOOP
+                        ENDIF
                         match := index
                     ENDIF
                     EXIT

@@ -377,11 +377,15 @@ INTERNAL DELEGATE ProbePredicate(area AS XSharp.RDD.IRdd, expression AS XSharp.P
     rows OUT RecordBitmap) AS LOGIC
 INTERNAL DELEGATE BindPredicate(expression AS XSharp.Parsers.SqlExpressionContext, area AS XSharp.RDD.IRdd) AS XSharp.Parsers.SqlExpressionContext
 
-STATIC FUNCTION MeasureDbEval(predicate AS CODEBLOCK, expected AS INT, warmups AS INT, iterations AS INT) AS VOID
-    Console.WriteLine("  DbEval " + predicate:ToString() + " order " + OrdName())
+STATIC FUNCTION MeasureDbEval(predicate AS CODEBLOCK, expected AS INT, warmups AS INT, iterations AS INT, ;
+    writeFirst := FALSE AS LOGIC) AS VOID
+    Console.WriteLine("  DbEval " + predicate:ToString() + IIF(writeFirst, " edit first match", " order " + OrdName()))
     FOREACH VAR disabled IN <LOGIC>{TRUE, FALSE}
         VAR count := 0
         LOCAL action := {|| count += 1} AS CODEBLOCK
+        IF writeFirst
+            action := {|| IIF(++count == 1, FieldPut(2, 3 - (INT)FieldGet(2)), 0)}
+        ENDIF
         VAR elapsed := MeasureStatement({ =>
             count := 0
             DbEval(action, predicate, NIL, NIL, NIL, FALSE, disabled)
@@ -487,6 +491,8 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         MeasureDbEval({|| FieldGet(1) = 5}, 64, warmups, iterations)
         OrdSetFocus("bygrp")
         MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)
+        OrdSetFocus(0)
+        MeasureDbEval({|| items->id = 5}, 64, warmups, iterations, TRUE)
 
         // Keep the original record width and tag count for the integer workloads.
         DbCloseArea("items")

@@ -1,4 +1,3 @@
-[P1][OPTIMIZER] Integrate shared predicate candidates with read-only DbEval commands, starting with COUNT FOR. Verify field binding against captured locals and object members. Preserve scope, callbacks, positioning and NOOPTIMIZE.
 [P1][OPTIMIZER] Integrate shared predicate candidates with trusted work-area filters after verifying invalidation across writes, aliases, transactions and settings.
 [P2][OPTIMIZER] Evaluate DELETED() index probes in standalone predicates.
 [P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.

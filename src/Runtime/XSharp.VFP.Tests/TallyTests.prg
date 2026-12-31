@@ -688,6 +688,50 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             END TRY
         END METHOD
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        METHOD DbEvalCommands(optimized AS LOGIC) AS VOID
+            LOCAL result AS USUAL
+            VAR previous := RuntimeState.Optimize
+            VAR deletedSetting := SetDeleted(FALSE)
+            TRY
+                RuntimeState.Optimize := optimized
+                CREATE CURSOR curtally (f I, amount I)
+                FOR VAR i := 1 TO 1024
+                    DbAppend()
+                    FieldPut(1, i % 128)
+                    FieldPut(2, 10)
+                NEXT
+                INDEX ON f TAG byf
+                OrdSetFocus(0)
+                COUNT FOR curtally->f = 5 TO result
+                Assert.Equal(8, (INT)result)
+                Assert.Equal(8, (INT)_TALLY)
+                SUM curtally->amount TO result FOR curtally->f = 5
+                Assert.Equal(80, (INT)result)
+                AVERAGE curtally->amount TO result FOR curtally->f = 5
+                Assert.Equal(10, (INT)result)
+                CALCULATE SUM(curtally->amount) FOR curtally->f = 5 TO result
+                Assert.Equal(80, (INT)result)
+                REPLACE ALL amount WITH 20 FOR curtally->f = 5
+                Assert.Equal(8, (INT)_TALLY)
+                SUM curtally->amount TO result FOR curtally->f = 5
+                Assert.Equal(160, (INT)result)
+                DELETE ALL FOR curtally->f = 5
+                Assert.Equal(8, (INT)_TALLY)
+                SetDeleted(TRUE)
+                COUNT FOR curtally->f = 5 TO result
+                Assert.Equal(0, (INT)result)
+                RECALL ALL FOR curtally->f = 5
+                Assert.Equal(8, (INT)_TALLY)
+                COUNT FOR curtally->f = 5 TO result NOOPTIMIZE
+                Assert.Equal(8, (INT)result)
+            FINALLY
+                USE
+                SetDeleted(deletedSetting)
+                RuntimeState.Optimize := previous
+            END TRY
+        END METHOD
+
         PRIVATE METHOD CreateTestCursor() AS VOID
             CREATE CURSOR curtally (f I)
             INSERT INTO curtally VALUES (1)

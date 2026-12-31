@@ -545,7 +545,13 @@ Logical fields work alone or with equality and inequality. Simple logical tags c
 
 [XBasePredicateOptimizer.Plan](../Query/XBasePredicateOptimizer.prg) requires optimization enabled and a stable, exclusive DBFCDX or DBFVFP area with at least 1,024 records. Transactions, pending edits, filters, relations and scoped or incomplete active orders prevent probing. An active order must use a simple field. Results cover physical records, including deleted rows. The caller must enforce visibility and recheck the original block on candidates. Propagate storage errors.
 
-Only use trusted predicates with field-first semantics for a stable operation. A compiled block can capture a local called `id` or read an object member called `items.id`. If its binding differs, scanning only the candidates could omit matching records. A filter description can also differ from its block, and a DbEval action can change later rows. Neither consumer uses this internal path yet. [Shared tests](../../TestSupport/XBasePredicateTests.prg) compare bitmaps with codeblocks compiled in each dialect.
+### DbEval traversal
+
+[Workarea.DbEval](../../XSharp.Core/RDD/Workarea.prg) owns positioning, scope, callbacks and tally. [DbEvalPlan](../../XSharp.Core/RDD/DbEvalPlan.prg) resolves the optional XSharp.Data provider once. The provider reads `ToString()` from compiler-generated and built-in macro blocks. `ExpressionParser.TryParseBlock` accepts one parameterless block and uses the ordinary expression grammar. Binding assumes fields take precedence. Captured locals or object members with matching names require `NOOPTIMIZE`. Memory-variable bounds are ineligible because callbacks can change them.
+
+Plans belong to one invocation. Natural-order ALL and REST scans with deleted records visible can skip gaps in sparse bitmaps. An active order, SET DELETED ON, NEXT or WHILE retains single-step navigation. WHILE runs first on every visit. RECORD bypasses planning. The first record and all candidates run the original FOR block.
+
+After callbacks, check the source, record position, field aliases, order, comparison settings and transaction state. DBFCDX and DBFVFP also check pending writes and the DBF stream generation so that edits to future rows invalidate the bitmap even if a callback restores its position. Resume ordinary traversal without replaying callbacks. Filters remain separate because their text can differ from their executable block. [Shared tests](../../TestSupport/XBasePredicateTests.prg) exercise the planner and traversal across dialects.
 
 ### Index access contracts
 

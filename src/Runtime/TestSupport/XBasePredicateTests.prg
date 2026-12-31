@@ -394,6 +394,22 @@ PUBLIC CLASS XBasePredicateTests
             Check.True((INT)counter:GetValue(NULL) > before, condition:ToString())
         NEXT
 
+        VAR prior := (INT)counter:GetValue(NULL)
+        Check.True(DbEval({|| TRUE}, {|| items->id = 5 .AND. FieldGet(1) > 0}))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True((INT)counter:GetValue(NULL) > prior)
+        prior := (INT)counter:GetValue(NULL)
+        Check.True(DbEval({|| TRUE}, {|| FieldGet(1) > 0 .AND. items->id = 5}))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True(DbEval({|| TRUE}, {|| items->id = 5 .OR. FieldGet(1) = 6}))
+        Check.Equal(20, RuntimeState.Tally)
+        Check.Equal(prior, (INT)counter:GetValue(NULL))
+        Check.True(DbEval({|| TRUE}, {|| items->id = 5 .AND. ChangeFutureKey() .AND. RecNo() = 60}))
+        Check.Equal(1, RuntimeState.Tally)
+        DbGoTo(60)
+        FieldPut(1, 10)
+        DbGoTop()
+
         VAR area := RuntimeState.DataSession:CurrentWorkarea
         VAR info := XSharp.RDD.Support.DbEvalInfo{}
         info:ScopeInfo:ForExpression := "id = 5"

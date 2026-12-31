@@ -213,7 +213,8 @@ BEGIN NAMESPACE XSharp.RDD
                             plan := NULL
                         ENDIF
                     ENDIF
-                    IF plan != NULL .AND. !first .AND. !SELF:EvalPending .AND. !plan:Contains((INT)current)
+                    VAR excluded := plan != NULL .AND. !first .AND. !SELF:EvalPending .AND. !plan:Contains((INT)current)
+                    IF excluded
                         lRecordOk := FALSE
                     ELSEIF cbFor != NULL
                         lRecordOk := (LOGIC) SELF:EvalBlock(cbFor)
@@ -237,7 +238,7 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                     ENDIF
                     IF isOk
-                        IF plan != NULL .AND. lRecordOk .AND. !plan:Valid(current)
+                        IF plan != NULL .AND. !excluded .AND. !plan:Valid(current)
                             plan := NULL
                         ENDIF
                         // Normal navigation owns pending writes, including validation and RI callbacks.

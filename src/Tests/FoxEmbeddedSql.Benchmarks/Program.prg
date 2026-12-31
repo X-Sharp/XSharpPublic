@@ -488,6 +488,7 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)
         MeasureDbEval({|| items->id >= 5 .AND. items->id < 8}, 192, warmups, iterations)
         MeasureDbEval({|| items->id <> 5}, 4032, warmups, iterations)
+        MeasureDbEval({|| items->id = 5 .AND. FieldGet(1) > 0}, 64, warmups, iterations)
         MeasureDbEval({|| FieldGet(1) = 5}, 64, warmups, iterations)
         OrdSetFocus("bygrp")
         MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)

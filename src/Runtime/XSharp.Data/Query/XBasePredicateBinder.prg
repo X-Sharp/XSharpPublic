@@ -33,8 +33,26 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         values AS IReadOnlyDictionary<STRING, OBJECT>, fieldsOnly := FALSE AS LOGIC) AS SqlExpressionContext
         LOCAL memory := NULL AS Dictionary<STRING, USUAL>
         VAR bound := BindExpression(expression, rdd, values, REF memory)
-        // DbEval callbacks can change memory variables between records.
-        RETURN IIF(fieldsOnly .AND. memory != NULL, NULL, bound)
+        IF !fieldsOnly .OR. (bound != NULL .AND. memory == NULL)
+            RETURN bound
+        ENDIF
+        // Only a false leading conjunction suppresses the rest of the block.
+        // Never skip over an unknown term to reach a later indexable test.
+        IF !(SqlExpressionContext.Unwrap(expression) IS SqlLogicExpressionContext VAR pair) .OR. pair:Op:Type != XTokenType.AND
+            RETURN NULL
+        ENDIF
+        VAR terms := List<SqlExpressionContext>{}
+        QueryOptimizer.FlattenLogicalTerms(expression, XTokenType.AND, terms)
+        bound := NULL
+        memory := NULL
+        FOREACH VAR term IN terms
+            VAR nextTerm := BindExpression(term, rdd, values, REF memory)
+            IF nextTerm == NULL .OR. memory != NULL
+                EXIT
+            ENDIF
+            bound := IIF(bound == NULL, nextTerm, (SqlExpressionContext)SqlLogicExpressionContext{}{Left := bound, Op := pair:Op, Right := nextTerm})
+        NEXT
+        RETURN bound
 
     PRIVATE STATIC METHOD BindExpression(expression AS SqlExpressionContext, rdd AS IRdd, ;
         values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>) AS SqlExpressionContext

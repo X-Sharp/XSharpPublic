@@ -103,7 +103,7 @@ INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
         RETURN
 
     PRIVATE METHOD OpenCreatedTable(path AS STRING, aliasName AS STRING, driver AS SqlTableDriver) AS VOID
-        IF !DbUseArea(TRUE, driver:Name, path, aliasName, FALSE, FALSE)
+        IF !SqlDatabaseAdapter.OpenArea(driver:Name, path, aliasName, FALSE, FALSE)
             THROW Error{"Could not reopen " + table:Name}
         ENDIF
         SELF:ApplyCaptions()

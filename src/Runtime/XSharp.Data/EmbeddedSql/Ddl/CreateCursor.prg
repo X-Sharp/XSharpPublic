@@ -42,7 +42,7 @@ INTERNAL SEALED PARTIAL CLASS SqlCreateExecution
             SqlAutoIncrement.InitializeAutoIncrementColumns(table, cAlias)
             SqlTableMutation.CloseMutationArea(cAlias, cFullPath)
 
-            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, cFullPath, cAlias, FALSE, FALSE)
+            IF !SqlDatabaseAdapter.OpenArea(SqlDatabaseAdapter.VfpDriver, cFullPath, cAlias, FALSE, FALSE)
                 THROW Error{"Could not reopen " + cTable}
             ENDIF
             SELF:InitializeCursor(cAlias, cFullPath)

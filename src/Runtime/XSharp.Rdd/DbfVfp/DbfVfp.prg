@@ -265,11 +265,16 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         USING VAR transactionAccess := operationGuard
         TRY
             VAR opened := SELF:OpenVfp(info)
-            IF opened .AND. info:CursorSource == NULL .AND. !info:CreateTemporary .AND. !SELF:ReadOnly .AND. ;
-                    SELF:GetType() == TYPEOF(DBFVFP) .AND. RuntimeState.GetValue<LOGIC>(Set.MultiLocks) .AND. ;
+            IF opened .AND. info:ApplyBufferingDefault .AND. SELF:GetType() == TYPEOF(DBFVFP) .AND. ;
                     RuntimeState.DataSession:TryGetCursorPropertyDefault(CursorProperty.Buffering, OUT VAR mode) .AND. ;
                     Convert.ToInt32(mode) > 1
-                SELF:_edits := VfpEdits{}{Mode := Convert.ToInt32(mode)}
+                // A transaction can reopen a parked owner in place of this instance.
+                VAR owner := (DBFVFP)RuntimeState.DataSession:GetRDD(info:Workarea)
+                IF !RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
+                    owner:_dbfError(1589u, Gencode.EG_UNSUPPORTED, "USE", "Table or row buffering requires SET MULTILOCKS ON.", FALSE)
+                    RETURN FALSE
+                ENDIF
+                owner:_edits := VfpEdits{}{Mode := Convert.ToInt32(mode)}
             ENDIF
             RETURN opened
         FINALLY

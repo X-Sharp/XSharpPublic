@@ -164,6 +164,21 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         RETURN
 
+    // SQL opens bypass the USE buffering default but retain DbUseArea's retry handling.
+    INTERNAL STATIC METHOD OpenArea(driver AS STRING, path AS STRING, aliasName AS STRING, shared AS LOGIC, ;
+        readOnly AS LOGIC, restoreSchema := NULL AS System.Action<IRdd>) AS LOGIC
+        IF !String.Equals(driver, VfpDriver, StringComparison.OrdinalIgnoreCase)
+            RETURN DbUseArea(TRUE, driver, path, aliasName, shared, readOnly)
+        ENDIF
+        LOCAL attempt := 1 AS INT
+        DO WHILE !CoreDb.UseArea(TRUE, driver, path, aliasName, shared, readOnly, restoreSchema, NULL)
+            IF (INT)DoError("DBUSEAREA", attempt) != E_RETRY
+                RETURN FALSE
+            ENDIF
+            attempt++
+        ENDDO
+        RETURN TRUE
+
     INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly := FALSE AS LOGIC) AS LOGIC
         RETURN OpenTable(tableSpec, forReadOnly, OUT VAR _)
 
@@ -217,7 +232,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             DbSchemaChange.CheckPending(fullPath)
             DbTableFileSwap.CheckCompanions(fullPath)
         ENDIF
-        opened := DbUseArea(TRUE, driver, openPath, targetAlias, TRUE, forReadOnly)
+        opened := OpenArea(driver, openPath, targetAlias, TRUE, forReadOnly)
         RETURN opened .AND. Used(targetAlias)
 END CLASS
 END NAMESPACE

@@ -33,11 +33,11 @@ INTERNAL STATIC CLASS SqlSchemaCopy
         TRY
             SetDeleted(FALSE)
             RuntimeState.AutoOrder := 0
-            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, sourcePath, sourceAlias, FALSE, TRUE)
+            IF !SqlDatabaseAdapter.OpenArea(SqlDatabaseAdapter.VfpDriver, sourcePath, sourceAlias, FALSE, TRUE)
                 THROW Error{"Could not open original table while altering schema: " + sourcePath}
             ENDIF
             sourceOpened := TRUE
-            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, targetPath, targetAlias, FALSE, FALSE)
+            IF !SqlDatabaseAdapter.OpenArea(SqlDatabaseAdapter.VfpDriver, targetPath, targetAlias, FALSE, FALSE)
                 THROW Error{"Could not open staged table while altering schema: " + targetPath}
             ENDIF
             targetOpened := TRUE

@@ -145,7 +145,7 @@ INTERNAL STATIC CLASS SqlConstraints
                 ENDIF
             NEXT
             IF rdd == NULL
-                opened := DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, aliasName, TRUE, TRUE)
+                opened := SqlDatabaseAdapter.OpenArea(SqlDatabaseAdapter.VfpDriver, path, aliasName, TRUE, TRUE)
                 IF !opened
                     THROW Error{"Could not open referenced table: " + path}
                 ENDIF

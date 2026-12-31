@@ -155,7 +155,7 @@ INTERNAL SEALED CLASS SqlSelectTableDestination
         RETURN
 
     PRIVATE METHOD OpenTable() AS VOID
-        IF !DbUseArea(TRUE, driver:Name, tablePath, openAlias, TRUE, FALSE)
+        IF !SqlDatabaseAdapter.OpenArea(driver:Name, tablePath, openAlias, TRUE, FALSE)
             THROW Error{"Could not reopen SELECT INTO TABLE target: " + openAlias}
         ENDIF
         VAR result := SqlWorkarea.GetRddRequired(openAlias, "SELECT INTO TABLE destination")
@@ -171,7 +171,7 @@ INTERNAL SEALED CLASS SqlSelectTableDestination
         VAR alternateAlias := SqlTemporaryNames.NewAlias("SQLOLD")
         VAR scope := SqlWorkAreaScope.Capture()
         TRY
-            IF !DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, alternatePath, alternateAlias, FALSE, FALSE)
+            IF !SqlDatabaseAdapter.OpenArea(SqlDatabaseAdapter.VfpDriver, alternatePath, alternateAlias, FALSE, FALSE)
                 THROW Error{"Could not detach the previous SELECT destination: " + alternatePath}
             ENDIF
             VAR alternate := SqlWorkarea.GetRddRequired(alternateAlias, "previous SELECT destination")

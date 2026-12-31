@@ -78,16 +78,11 @@ INTERNAL CLASS SqlOptimizerWorkAreaScope
         END TRY
 
     PRIVATE METHOD OpenSource(path AS STRING, name AS STRING) AS LOGIC
-        // Capture the DBFVFP reader before FileOpen can change sessions, move it
-        // or replace its alias. Keep DbUseArea's error block and retry behavior.
-        LOCAL attempt := 1 AS INT
-        DO WHILE !CoreDb.UseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, name, TRUE, TRUE, ;
-                { reader => SELF:_opened := SqlOwnedCursor{reader} }, NULL)
-            IF (INT)DoError("DBUSEAREA", attempt) != E_RETRY
-                RETURN FALSE
-            ENDIF
-            attempt++
-        ENDDO
+        // Capture the reader before FileOpen can change sessions, move it or replace its alias.
+        IF !SqlDatabaseAdapter.OpenArea(SqlDatabaseAdapter.VfpDriver, path, name, TRUE, TRUE, ;
+                { reader => SELF:_opened := SqlOwnedCursor{reader} })
+            RETURN FALSE
+        ENDIF
         IF !SELF:_opened:InCurrentSession
             SELF:_area:Restore()
         ENDIF

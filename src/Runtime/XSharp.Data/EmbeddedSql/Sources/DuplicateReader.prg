@@ -52,7 +52,7 @@ INTERNAL STATIC CLASS SqlDuplicateReader
             ENDIF
             VAR sourceDriver := SqlDatabaseAdapter.SourceDriver(tableName, SqlRddCapabilities.None)
             SqlDatabaseAdapter.ResolveSourceSpec(tableName, OUT VAR openPath, OUT VAR _)
-            IF !DbUseArea(TRUE, sourceDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
+            IF !SqlDatabaseAdapter.OpenArea(sourceDriver, openPath, cloneAlias, TRUE, TRUE) .OR. ;
                SqlWorkarea.TryGetRdd(cloneAlias) == NULL
                 THROW Error{"Could not open table: " + tableName}
             ENDIF
@@ -71,7 +71,7 @@ INTERNAL STATIC CLASS SqlDuplicateReader
                 SqlWorkarea.ThrowRddError("Flush SQL source", tableName)
             ENDIF
             TRY
-                IF DbUseArea(TRUE, baseRdd:Driver, fullPath, cloneAlias, TRUE, TRUE)
+                IF SqlDatabaseAdapter.OpenArea(baseRdd:Driver, fullPath, cloneAlias, TRUE, TRUE)
                     cloneRdd := SqlWorkarea.TryGetRdd(cloneAlias)
                 ENDIF
             CATCH failure AS Exception WHEN !SqlErrors.IsFatalOrStorageException(failure)

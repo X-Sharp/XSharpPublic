@@ -1642,7 +1642,8 @@ CLASS XSharp.CoreDb
             oRdd:Load()
         NEXT
         IF oRdd != NULL_OBJECT
-            RETURN CoreDb.UseArea(lNew, oRdd:RddType, cName, cAlias, lShare, lReadOnly)
+            // USE / DbUseArea applies the session default. Internal opens and cursor attachments do not.
+            RETURN CoreDb.UseArea(lNew, oRdd:RddType, cName, cAlias, lShare, lReadOnly, NULL, NULL, NULL, TRUE)
         ENDIF
         RETURN FALSE
         })
@@ -1702,7 +1703,8 @@ CLASS XSharp.CoreDb
 
     PRIVATE STATIC METHOD UseArea(lNew AS LOGIC, rddType AS System.Type, cName AS STRING, cAlias AS STRING, ;
         lShare AS LOGIC, lReadOnly AS LOGIC, restoreCursorSchema AS System.Action<IRdd>, ;
-        cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>, source AS IRdd) AS LOGIC
+        cursorCandidateTags AS System.Collections.Generic.HashSet<STRING>, source AS IRdd, ;
+        applyBufferingDefault := FALSE AS LOGIC) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL ret   := FALSE AS LOGIC
         LOCAL area  := 0    AS DWORD
@@ -1759,6 +1761,7 @@ CLASS XSharp.CoreDb
                     dboi:RestoreCursorSchema := restoreCursorSchema
                     dboi:CursorCandidateTags := cursorCandidateTags
                     dboi:CursorSource := source
+                    dboi:ApplyBufferingDefault := applyBufferingDefault
                     oRdd:Alias        := cAlias
                     ret := oSession:SetArea(uiArea, oRdd)
                     IF (ret)

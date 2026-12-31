@@ -1,3 +1,4 @@
+[P1][RDD] Investigate intermittent net47 ConcurrentRiPublishersSerializeOnRelatedIndexes failure where a parent deletion and a conflicting child insert both commit in unbuffered sessions.
 [P1][OPTIMIZER] Extend trusted filter candidates beyond DbEval to ordinary work-area navigation, with invalidation across writes, aliases, transactions and settings.
 [P2][OPTIMIZER] Evaluate DELETED() index probes in standalone predicates.
 [P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.

@@ -35,6 +35,11 @@ FUNCTION TestRiCascade() AS VOID
     Xunit.Assert.Equal(2, (INT)FieldGet(1))
     SELECT rp
     GO 1
+    Xunit.Assert.False(RuntimeState.Workareas:CurrentWorkarea:PutValue(1, DBNull.Value))
+    Xunit.Assert.Equal(1581u, ((Error)RuntimeState.LastRddError):SubCode)
+    RuntimeState.LastRddError := NULL
+    Xunit.Assert.Equal(9u, Xunit.Assert.ThrowsAny<Error>((Action){ => FieldPut(2, 42) }):SubCode)
+    Xunit.Assert.Equal("original", ((STRING)FieldGet(2)):TrimEnd())
     Xunit.Assert.False(RuntimeState.Workareas:CurrentWorkarea:PutValue(1, 5))
     RuntimeState.LastRddError := NULL
     Xunit.Assert.Equal(3, (INT)FieldGet(1))

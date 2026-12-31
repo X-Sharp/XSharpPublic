@@ -907,6 +907,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:_edits != NULL .AND. SELF:_appendValues == NULL .AND. SELF:_ruleBuffer == NULL
             RETURN SELF:BufferChange(nFldPos, value)
         ENDIF
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:_GetColumn(nFldPos) IS DbfColumn VAR field .AND. ;
+                !SELF:ValidAssignment(field, value)
+            RETURN FALSE
+        ENDIF
         // EditCore takes its own publication lease. Release it before an implicit
         // cascade transaction reserves this table for publication.
         IF SELF:_cascadeUpdate .AND. SELF:_cascade == NULL .AND. SELF:_ruleBuffer == NULL .AND. ;
@@ -922,10 +926,6 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         IF SELF:_validatingRule
             THROW Error{"A CHECK rule cannot write its own record"}
-        ENDIF
-        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:_GetColumn(nFldPos) IS DbfColumn VAR field .AND. ;
-                !SELF:ValidAssignment(field, value)
-            RETURN FALSE
         ENDIF
         IF SELF:_ruleBuffer == NULL
             IF SELF:_appendValues != NULL

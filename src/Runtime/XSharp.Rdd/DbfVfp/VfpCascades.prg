@@ -106,7 +106,7 @@ PARTIAL CLASS DBFVFP
                 THROW RddError{TimeoutException{"Cascade record is busy"}, Gencode.EG_LOCK_ERROR, Subcodes.ERDD_WRITE_LOCK}
             ENDIF
             SELF:GetActiveTxnTable(TRUE):AdoptRecordLock(SELF, record)
-            SELF:UnLock(record)
+            SELF:ReleaseLocks(record)
         ENDIF
         IF !SELF:GoTo(record) .OR. !SELF:_readRecord() .OR. !SELF:_isValid .OR. SELF:_Deleted
             THROW Error{"Cascade target changed in " + SELF:FullPath}

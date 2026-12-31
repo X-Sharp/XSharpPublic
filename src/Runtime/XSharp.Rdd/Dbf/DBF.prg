@@ -494,13 +494,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         VAR buffer := SELF:_autoIncrementAppendBuffer
         Array.Copy(SELF:_BlankBuffer, buffer, SELF:_RecordLength)
+        exhaustedField := SELF:_ReserveAutoIncrementValues(buffer)
+        RETURN buffer
+
+    INTERNAL METHOD _ReserveAutoIncrementValues(buffer AS BYTE[]) AS DbfAutoIncrementColumn
         FOREACH VAR column IN SELF:_autoIncrementColumns
             IF !column:ReserveValue(buffer)
-                exhaustedField := column
-                EXIT
+                RETURN column
             ENDIF
         NEXT
-        RETURN buffer
+        RETURN NULL
 
     PROTECTED VIRTUAL METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()

@@ -695,5 +695,87 @@ CLASS BufferingTests
             Check.Equal(5u, Check.ThrowsAny<Error>((Action){ => DbGoTo(-3) }):SubCode)
         }, FALSE)
 
+
+    [Theory, InlineData(3), InlineData(5)];
+    METHOD BufferingOldValBaseline(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I, qty I, note M)
+            INSERT INTO edits VALUES (1, 10, 'first')
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "other", TRUE, FALSE)
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.Equal(2, (INT)OldVal("id+1"))
+            Check.Equal("1111", (STRING)GetFldState(-1))
+            DbSelectArea("other")
+            Check.True(RLock())
+            FieldPut(2, 20)
+            FieldPut(3, "second")
+            DbUnlock()
+            DbSelectArea("edits")
+            SKIP 0
+            Check.Equal(20, (INT)CurVal("qty"))
+            Check.Equal(10, (INT)OldVal("qty"))
+            Check.Equal("first", (STRING)OldVal("note"))
+            FieldPut(2, 99)
+            Check.False(TableUpdate())
+            Check.Equal(1585u, ((Error)RuntimeState.LastRddError):SubCode)
+            Check.Equal(1, TableRevert())
+            Check.Equal(20, (INT)OldVal("qty"))
+            Check.Equal("second", (STRING)FieldGet(3))
+        }, FALSE)
+
+    [Theory, InlineData(2), InlineData(4)];
+    METHOD BufferingExplicitUnlock(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 77)
+            DbUnlockAll()
+            Check.Equal(IIF(mode == 2, 77, 11), (INT)CurVal("qty"))
+            IF mode == 4
+                Check.False(TableUpdate(0, TRUE))
+                Check.Equal(1502u, ((Error)RuntimeState.LastRddError):SubCode)
+                Check.True(RLock())
+                Check.True(TableUpdate())
+                Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            ENDIF
+            Check.Equal("111", (STRING)GetFldState(-1))
+        }, FALSE)
+
+
+    [Fact];
+    METHOD BufferingAutoIncrementLock() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I AUTOINC NEXTVALUE 10 STEP 3, qty I)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            VAR tries := RuntimeState.LockTries
+            TRY
+                RuntimeState.LockTries := 1
+                USING VAR probe := System.IO.FileStream{path, System.IO.FileMode.Open, System.IO.FileAccess.ReadWrite, System.IO.FileShare.ReadWrite}
+                probe:Lock(2147483646, 1)
+                USING VAR timer := System.Threading.Timer{{ state => probe:Dispose() }, NULL, 5000, -1}
+                Check.False(RuntimeState.Workareas:CurrentWorkarea:Append(FALSE))
+                Check.Equal(108u, ((Error)RuntimeState.LastRddError):SubCode)
+                Check.Equal(0, (INT)RecCount())
+            FINALLY
+                RuntimeState.LockTries := tries
+            END TRY
+            DbAppend()
+            Check.Equal(10, (INT)FieldGet(1))
+            Check.True(TableUpdate())
+        }, FALSE)
+
 END CLASS
 END NAMESPACE

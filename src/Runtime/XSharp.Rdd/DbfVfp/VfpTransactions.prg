@@ -187,6 +187,35 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN TRUE
 
     OVERRIDE METHOD UnLock(record AS OBJECT) AS LOGIC
+        VAR edits := SELF:_edits
+        IF edits == NULL .OR. !SELF:Shared .OR. edits:Rows:Count == 0
+            RETURN SELF:ReleaseLocks(record)
+        ENDIF
+        LOCAL number AS DWORD
+        TRY
+            number := Convert.ToUInt32(record)
+        CATCH
+            RETURN SELF:ReleaseLocks(record)
+        END TRY
+        IF edits:Mode == 2 .AND. (number == 0 .OR. number == SELF:_RecNo) .AND. ;
+                (SELF:_fLocked .OR. SELF:_Locks:Contains(SELF:_RecNo)) .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
+        IF !SELF:ReleaseLocks(record)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR key IN edits:Rows:Keys:ToArray()
+            VAR row := edits:Rows[key]
+            IF row:OwnsLock .AND. (number == 0 .OR. number == key)
+                SELF:SaveBuffer(key)
+                VAR copy := row:Copy()
+                copy:OwnsLock := FALSE
+                edits:Rows[key] := copy
+            ENDIF
+        NEXT
+        RETURN TRUE
+
+    PRIVATE METHOD ReleaseLocks(record AS OBJECT) AS LOGIC
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF
@@ -270,6 +299,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN
 
     PUBLIC METHOD RefreshAfterTransactionChange() AS VOID
+        IF SELF:_edits != NULL
+            SELF:_edits:Baseline := NULL
+        ENDIF
         IF DbTransactionManager.CurrentLevel == 0
             IF SELF:_fLocked .AND. !SELF:_initialFileLock .AND. DbTransactionManager.LastOutcome == DbTransactionOutcome.RolledBack
                 IF !SELF:ReleaseFileProtection()
@@ -901,6 +933,16 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         USING VAR lease := operation
         IF SELF:BufferedOrder .AND. count != 0
             RETURN SELF:MoveBuffered(count, FALSE, DbSeekInfo{})
+        ENDIF
+        IF count == 0 .AND. SELF:_edits?:Baseline != NULL
+            // DBF implements SKIP 0 through a virtual GoTo of the same record.
+            VAR edits := SELF:_edits
+            VAR original := edits:Baseline
+            TRY
+                RETURN SUPER:SkipRaw(0)
+            FINALLY
+                edits:Baseline := original
+            END TRY
         ENDIF
         RETURN SUPER:SkipRaw(count)
 

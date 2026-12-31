@@ -146,6 +146,102 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
         END METHOD
 
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD DatabaseCandidateCatalogLock() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE edits (id I)
+                INSERT INTO edits VALUES (1)
+                CLOSE DATABASES ALL
+                OPEN DATABASE TagData SHARED
+                USE edits EXCLUSIVE
+                VAR database := DbcManager.ActiveDatabase
+                VAR tries := RuntimeState.LockTries
+                TRY
+                    RuntimeState.LockTries := 1
+                    USING VAR probe := FileStream{database:FileName, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                    probe:Lock(Int32.MaxValue - 1, 1)
+                    USING VAR timer := System.Threading.Timer{{ state => probe:Dispose() }, NULL, 5000, -1}
+                    Assert.ThrowsAny<Error>((Action){ =>
+                        INDEX ON id TAG byid CANDIDATE
+                    })
+                    Assert.Empty(database:FindTable("edits"):Indexes)
+                    Assert.False(System.IO.File.Exists(Path.ChangeExtension(DBF(), ".cdx")))
+                FINALLY
+                    RuntimeState.LockTries := tries
+                END TRY
+                INDEX ON id TAG byid CANDIDATE
+                CheckRegistration(TRUE)
+            }, FALSE)
+        END METHOD
+
+        [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Category", "CandidatePrimary")];
+        METHOD DatabaseCandidateManualOpen(explicitOpen AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE edits (id I, qty I)
+                INSERT INTO edits VALUES (1, 11)
+                INSERT INTO edits VALUES (2, 22)
+                INDEX ON id TAG byid CANDIDATE
+                CLOSE DATABASES ALL
+                RuntimeState.AutoOpen := FALSE
+                USE edits EXCLUSIVE
+                IF explicitOpen
+                    Assert.True(OrdListAdd(Path.ChangeExtension(DBF(), ".cdx")))
+                    Assert.True(Candidate(1))
+                ELSE
+                    // A bag with the same filename elsewhere cannot supply the structural key.
+                    VAR folder := Directory.CreateDirectory(Path.Combine(SetDefault(), "external"))
+                    Assert.True(OrdCreate(Path.Combine(folder:FullName, "edits.cdx"), "byqty", "qty"))
+                ENDIF
+                GO 2
+                Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ => FieldPut(1, 1) }):SubCode)
+                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, (INT)FieldGet(1))
+                FieldPut(1, 3)
+                Assert.True(Seek(3, "edits", "byid"))
+                Assert.Equal(22, (INT)FieldGet(2))
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD DatabaseCandidateUsesPhysicalTable() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE other NAME edits (id I)
+                DbCloseArea()
+                CREATE TABLE edits NAME actual (id I)
+                VAR physical := DBF()
+                INDEX ON id TAG byid CANDIDATE
+                CLOSE DATABASES ALL
+                OPEN DATABASE TagData
+                Assert.Empty(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
+                Assert.Single(DbcManager.ActiveDatabase:FindTable("actual"):Indexes)
+                Assert.True(DbUseArea(TRUE, "DBFVFP", physical, "rows", FALSE, FALSE))
+                Assert.True(Candidate(1))
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD RejectedDatabaseTagKeepsClosedIndex() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE edits (id I PRIMARY KEY)
+                INSERT INTO edits VALUES (1)
+                INSERT INTO edits VALUES (2)
+                CLOSE DATABASES ALL
+                RuntimeState.AutoOpen := FALSE
+                USE edits EXCLUSIVE
+                GO 2
+                Assert.Equal(0, (INT)OrdCount())
+                Assert.Equal(1577u, Assert.ThrowsAny<Error>((Action){ =>
+                    INDEX ON id TAG id CANDIDATE
+                }):SubCode)
+                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(0, (INT)OrdCount())
+            }, FALSE)
+        END METHOD
+
         PRIVATE STATIC METHOD CheckRegistration(candidateKey AS LOGIC) AS VOID
             VAR entry := Assert.Single(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
             Assert.Equal("BYID", entry:ObjectName:ToUpperInvariant())

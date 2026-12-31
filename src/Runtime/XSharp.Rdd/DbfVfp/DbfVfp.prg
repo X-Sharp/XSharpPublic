@@ -499,7 +499,13 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         IF oDb != NULL
             VAR baseName := System.IO.Path.GetFileNameWithoutExtension(SELF:FileName)
-            VAR oTable := oDb:FindTable(System.IO.Path.GetFileName(baseName))
+            VAR oTable := oDb:FindTable(baseName)
+            // Logical names and DBF basenames can refer to different tables in the same DBC.
+            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. oTable != NULL .AND. ;
+                !String.Equals(DbcManager.ResolveTablePath(oDb, oTable, baseName), SELF:FullPath, StringComparison.OrdinalIgnoreCase)
+                oTable := DbTableFileSwap.FindRegistrationByPath(oDb, SELF:FullPath) ?? oTable
+                oTable:GetData()
+            ENDIF
             IF oTable == NULL .AND. !String.IsNullOrEmpty(SELF:Alias)
                 oTable := oDb:FindTable(SELF:Alias)
             ENDIF
@@ -1192,13 +1198,18 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN created
 
     PRIVATE METHOD EnsureStructuralIndex() AS VOID
-        IF !SELF:IsOpen .OR. SELF:oDbcTable == NULL .OR. ;
+        IF !SELF:IsOpen .OR. SELF:oDbcTable == NULL .OR. SELF:_indexList:Bags:Any({bag => bag:Structural}) .OR. ;
             (String.IsNullOrEmpty(SELF:oDbcTable:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey)) .AND. ;
-                !SELF:oDbcTable:Indexes:Any({entry => entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)})) .OR. ;
-            SELF:_indexList:Bags:Any({bag => bag:Structural})
+                !SELF:oDbcTable:Indexes:Any({entry => entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
             RETURN
         ENDIF
-        SELF:OpenStructuralIndex()
+        // Opening each tag evaluates its expression on record one. Keep the caller's row.
+        VAR state := SELF:_GetState()
+        TRY
+            SELF:OpenStructuralIndex()
+        FINALLY
+            SELF:_SetState(state)
+        END TRY
         RETURN
 
     PRIVATE METHOD OpenStructuralIndex() AS VOID

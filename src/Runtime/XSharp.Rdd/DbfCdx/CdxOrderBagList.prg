@@ -40,7 +40,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 TRY
                     oBag := CdxOrderBag{_oRdd}
                     oBag:Structural := lStructural .OR. (_oRdd IS DBFVFP VAR fox .AND. ;
-                        (SELF:DetachedStructural .OR. (fox:IsDbcTable .AND. RuntimeState.Dialect == XSharpDialect.FoxPro)) .AND. ;
+                        (SELF:DetachedStructural .OR. fox:UsesCatalogIndexes) .AND. ;
                         fox:IsStructuralIndex(info:BagName))
                     _bags:Add(oBag)
                     isOk := oBag:Open(info)
@@ -100,7 +100,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                                 RETURN FALSE
                             ENDIF
                             info:BagName := oBag:FullPath
-                            IF _oRdd IS DBFVFP VAR area .AND. area:DeleteOnClose
+                            IF _oRdd IS DBFVFP VAR area .AND. (area:DeleteOnClose .OR. area:UsesCatalogIndexes)
                                 oBag:Structural := area:IsStructuralIndex(info:BagName)
                             ELSE
                                 oBag:Structural := String.Equals(Path.GetFileNameWithoutExtension(_oRdd:FullPath), ;

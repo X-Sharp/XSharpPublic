@@ -553,6 +553,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF SELF:RejectPendingEdits("CURSORSETPROP") .OR. !SELF:GoCold()
             RETURN FALSE
         ENDIF
+        IF mode != 1
+            SELF:EnsureStructuralIndex()
+        ENDIF
         SELF:_edits := IIF(mode == 1, NULL, VfpEdits{}{Mode := mode})
         SELF:_BufferValid := FALSE
         RETURN TRUE

@@ -13,9 +13,11 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.RDD
 
 PARTIAL CLASS DBFVFP
+    INTERNAL PROPERTY UsesCatalogIndexes AS LOGIC GET RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+        SELF:IsDbcTable .AND. !SELF:DeleteOnClose
+
     PRIVATE METHOD IsDatabaseIndex(bagName AS STRING) AS LOGIC
-        RETURN RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:IsDbcTable .AND. !SELF:DeleteOnClose .AND. ;
-            (String.IsNullOrEmpty(bagName) .OR. SELF:IsStructuralIndex(SELF:ResolveBagPath(bagName)))
+        RETURN SELF:UsesCatalogIndexes .AND. (String.IsNullOrEmpty(bagName) .OR. SELF:IsStructuralIndex(SELF:ResolveBagPath(bagName)))
 
     PRIVATE METHOD ChangeDatabaseIndex(tag AS STRING, info AS DbOrderCreateInfo) AS LOGIC
         VAR operation := IIF(info == NULL, "DBFVFP.OrderDestroy", "DBFVFP.OrderCreate")
@@ -41,9 +43,11 @@ PARTIAL CLASS DBFVFP
         VAR path := Path.ChangeExtension(SELF:FullPath, CdxOrderBag.CDX_EXTENSION)
         VAR previous := SELF:CurrentOrder
         VAR state := SELF:_GetState()
+        VAR bag := SELF:_indexList:FindByPath(path)
+        VAR opening := bag == NULL .AND. File.Exists(path)
+        VAR detached := SELF:_indexList:DetachedStructural
         TRY
-            VAR bag := SELF:_indexList:FindByPath(path)
-            IF bag == NULL .AND. File.Exists(path)
+            IF opening
                 SELF:OpenStructuralIndex()
                 bag := SELF:_indexList:FindByPath(path)
             ENDIF
@@ -112,12 +116,15 @@ PARTIAL CLASS DBFVFP
                     IF !SELF:Header:Read()
                         THROW IOException{"Could not restore the table header"}
                     ENDIF
-                    SELF:_indexList:CurrentOrder := previous
-                    SELF:_SetState(state)
                 ENDIF
             })
             RETURN TRUE
         CATCH failure AS Exception
+            IF opening .AND. bag != NULL
+                SELF:_indexList:_CloseBag(bag, !detached)
+            ENDIF
+            SELF:_indexList:CurrentOrder := previous
+            SELF:_SetState(state)
             SELF:_ReportVfpWriteError(failure, operation)
             RETURN FALSE
         END TRY

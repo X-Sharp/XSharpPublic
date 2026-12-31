@@ -1912,6 +1912,44 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Fact];
+        PUBLIC METHOD DatabaseCandidateCdx() AS VOID
+            WithCdxTable({table, name, indexName =>
+                VAR dialect := RuntimeState.Dialect
+                VAR areas := RuntimeState.Workareas
+                TRY
+                    RuntimeState.Dialect := XSharpDialect.FoxPro
+                    Assert.True(areas:CloseArea(table))
+                    Assert.True(Dbc.Create(Path.Combine(Path.GetDirectoryName(name), "tags.dbc")))
+                    Assert.True(DbcManager.AddTable(name, "cities"))
+                    Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, FALSE))
+                    VAR writer := areas:CurrentWorkarea
+                    Assert.True(writer:OrderCreate(DbOrderCreateInfo{}{BagName := Path.ChangeExtension(name, ".extra.cdx"), ;
+                        Order := "external", Expression := "ID", Candidate := TRUE}))
+                    Assert.Empty(DbcManager.ActiveDatabase:FindTable("cities"):Indexes)
+                    Assert.True(writer:OrderCreate(DbOrderCreateInfo{}{BagName := indexName, Order := "byid", ;
+                        Expression := "ID", Candidate := TRUE}))
+                    Assert.Single(DbcManager.ActiveDatabase:FindTable("cities"):Indexes)
+                    Assert.True(areas:CloseArea(writer))
+
+                    // Structural flag 0x04 also denotes a Comix custom tag in DBFCDX.
+                    FOREACH VAR fox IN <LOGIC>{TRUE, FALSE}
+                        RuntimeState.Dialect := IIF(fox, XSharpDialect.FoxPro, XSharpDialect.VO)
+                        Assert.True(CoreDb.UseArea(TRUE, IIF(fox, TYPEOF(DBFVFP), TYPEOF(DBFCDX)), name, "cities", FALSE, TRUE))
+                        VAR reader := areas:CurrentWorkarea
+                        Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "byid"}))
+                        Assert.Equal(fox, (LOGIC)reader:OrderInfo(DbOrder_Info.DBOI_CANDIDATE, DbOrderInfo{}))
+                        Assert.Equal(!fox, (LOGIC)reader:OrderInfo(DBOI_CUSTOM, DbOrderInfo{}))
+                        AssertCdxSeek(reader, 7, 1)
+                        Assert.True(areas:CloseArea(reader))
+                    NEXT
+                FINALLY
+                    Dbc.Close(FALSE)
+                    RuntimeState.Dialect := dialect
+                END TRY
+            }, "DBFVFP")
+            RETURN
+
         [Theory, InlineData(5, TRUE), InlineData(12, FALSE)];
         PUBLIC METHOD IncompatibleFloatCdx(width AS INT, structural AS LOGIC) AS VOID
             WithCdxFields(<RddFieldInfo>{RddFieldInfo{"Qty", "C", width, 0}}, {table, name, indexName =>

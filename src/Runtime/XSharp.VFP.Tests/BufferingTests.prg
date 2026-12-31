@@ -44,6 +44,44 @@ CLASS BufferingTests
             Check.Equal("new", (STRING)OldVal("note"))
         }, FALSE)
 
+    [Theory, InlineData(2, TRUE), InlineData(3, FALSE), InlineData(4, TRUE), InlineData(5, FALSE)];
+    METHOD BufferedDatabaseCandidate(mode AS INT, autoOpen AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE DATABASE tagdata
+            CREATE TABLE edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            INDEX ON id TAG byid CANDIDATE
+            CLOSE DATABASES ALL
+            RuntimeState.AutoOpen := autoOpen
+            USE edits EXCLUSIVE
+            GO 2
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(1, 1)
+            Check.False(TableUpdate(1))
+            LOCAL ARRAY errors[1]
+            Check.Equal(1, (INT)AError(errors))
+            Check.Equal(1884, (INT)errors[1])
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, (INT)OldVal("id"))
+            Check.Equal(1, (INT)FieldGet(1))
+            FieldPut(1, 3)
+            Check.True(TableUpdate(1))
+            Check.True(Seek(3, "edits", "byid"))
+            Check.Equal(22, (INT)FieldGet(2))
+            IF mode == 5
+                FieldPut(1, 1)
+                DELETE TAG byid
+                Check.Equal(2, (INT)GetNextModified(0))
+                Check.True(TableUpdate(1))
+            ENDIF
+            CLOSE DATABASES ALL
+            USE edits EXCLUSIVE
+            GO 2
+            Check.Equal(IIF(mode == 5, 1, 3), (INT)FieldGet(1))
+        }, FALSE)
+
     [Fact];
     METHOD BufferingConflict() AS VOID
         RunInEmbeddedSqlScope({ =>

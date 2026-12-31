@@ -60,6 +60,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         // A callback can edit a later row, commit it and return to the same record.
         INTERNAL OVERRIDE PROPERTY EvalPending AS LOGIC GET SELF:IsHot
+        INTERNAL OVERRIDE METHOD DbEvalOrder(following AS System.Func<INT, INT>) AS System.Func<INT, INT>
+            RETURN SELF:CurrentOrder:OrderCandidates(following)
+
         INTERNAL OVERRIDE METHOD DbEvalGuard(plan AS DbEvalPlan) AS System.Func<LOGIC>
             IF SELF:IsAttachedReader .OR. SELF:IsHot .OR. !SELF:IsOpen
                 RETURN NULL

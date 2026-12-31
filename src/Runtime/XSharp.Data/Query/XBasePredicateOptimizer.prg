@@ -22,7 +22,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         RETURN candidates != NULL
 
     // Called by Workarea.DbEval through its optional, runtime-local provider.
-    INTERNAL STATIC METHOD PlanDbEval(area AS Workarea, block AS ICodeblock) AS DbEvalPlan
+    INTERNAL STATIC METHOD PlanDbEval(area AS Workarea, block AS ICodeblock, jump AS LOGIC) AS DbEvalPlan
         IF !(block IS XSharp.Codeblock) .OR. area:RecCount < SqlBitmapAccess.MinCdxProbeRows
             RETURN NULL
         ENDIF
@@ -62,7 +62,13 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         VAR delta := RuntimeState.FloatDelta
         VAR vo13 := RuntimeState.CompilerOptionVO13
         VAR vo14 := RuntimeState.CompilerOptionVO14
-        plan:Changed := { rec => bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.Match) }
+        VAR ordered := SqlWorkarea.GetOrderIntDirect(area, DBOI_NUMBER) != 0
+        plan:Changed := { rec =>
+            bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.Match)
+            IF ordered
+                plan:Advance := NULL
+            ENDIF
+        }
         plan:Valid := { rec => Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, area) .AND. ;
             stable() .AND. bindings:Stable() .AND. area:RecNo == rec .AND. area:Alias == aliasName .AND. area:FieldAliasVersion == fieldVersion .AND. ;
             !area:HasActiveFilter .AND. !area:HasRelations .AND. DbTransactionManager.CurrentLevel == 0 .AND. ;
@@ -71,11 +77,22 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             RuntimeState.Exact == exact .AND. RuntimeState.FloatDelta == delta .AND. RuntimeState.CollationMode == mode .AND. ;
             RuntimeState.GetValue<STRING>(Set.CollateFox) == collation }
         plan:Contains := { rec => bitmap:GetMatchState(rec) == RecordBitmap.RecordMatchState.Match }
-        IF !deleted .AND. SqlWorkarea.GetOrderIntDirect(area, DBOI_NUMBER) == 0
-            plan:Advance := { rec =>
-                VAR following := bitmap:NextMatch(rec + 1)
-                RETURN IIF(following == 0, bitmap:Length - rec + 1, following - rec)
-            }
+        IF jump
+            LOCAL following := { rec => bitmap:NextMatch(rec + 1) } AS Func<INT, INT>
+            IF !ordered
+                plan:Advance := following
+            ELSEIF bitmap:CountMatches() <= (bitmap:Length >> 4)
+                VAR saved := SqlRecordPosition{area}
+                VAR top := area:Top
+                VAR bottom := area:Bottom
+                TRY
+                    plan:Advance := area:DbEvalOrder(following)
+                FINALLY
+                    SqlOrderScope{}:RestoreProbe(saved, NULL)
+                    area:Top := top
+                    area:Bottom := bottom
+                END TRY
+            ENDIF
         ENDIF
         RETURN plan
 

@@ -255,6 +255,34 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             END TRY
             RETURN
 
+        // Use the active tag's encoder and tie breaker. Include the starting
+        // record so REST can begin inside a run of duplicate keys.
+        INTERNAL METHOD OrderCandidates(following AS Func<INT, INT>) AS Func<INT, INT>
+            VAR first := SELF:_oRdd:RecNo
+            VAR keys := List<RddKeyData>{}
+            VAR rec := first
+            REPEAT
+                IF !SELF:_oRdd:GoTo(rec)
+                    RETURN NULL
+                ENDIF
+                VAR key := RddKeyData{SELF:_keySize}{Recno := rec}
+                IF !SELF:getKeyValue(SELF:_SourceIndex, key:Key)
+                    RETURN NULL
+                ENDIF
+                keys:Add(key)
+                rec := (DWORD)following(IIF(rec == first, 0, (INT)rec))
+                IF rec == first
+                    rec := (DWORD)following((INT)rec)
+                ENDIF
+            UNTIL rec == 0
+            keys:Sort({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, a:Recno, b:Recno)})
+            VAR position := keys:FindIndex({key => key:Recno == first})
+            VAR stepSize := IIF(SELF:Descending, -1, 1)
+            RETURN { current =>
+                position += stepSize
+                RETURN IIF(position < 0 .OR. position >= keys:Count, 0, (INT)keys[position]:Recno)
+            }
+
         INTERNAL METHOD ValidateCandidateRecords() AS VOID
             VAR comparer := Comparer<BYTE[]>.Create({left, right => SELF:__Compare(left, right, SELF:_keySize, 0, 0)})
             VAR keys := SortedSet<BYTE[]>{comparer}

@@ -448,9 +448,19 @@ PUBLIC CLASS XBasePredicateTests
         Check.Equal(257, (INT)RecNo())
 
         OrdSetFocus("byid")
-        Check.True(DbEval({|| TRUE}, predicate))
-        Check.Equal(10, RuntimeState.Tally)
-        Check.True(Eof())
+        FOREACH VAR reverse IN <LOGIC>{TRUE, FALSE}
+            OrdDescend("byid",, reverse)
+            VAR sequence := List<INT>{}
+            Check.True(DbEval({|| sequence:Add((INT)RecNo()), TRUE}, predicate))
+            Check.Equal(10, RuntimeState.Tally)
+            Check.True(Eof())
+            FOR VAR i := 0 TO 9
+                Check.Equal(55 + IIF(reverse, 9 - i, i) * 101, sequence[i])
+            NEXT
+            DbGoTo(257)
+            Check.True(DbEval({|| TRUE}, predicate, NIL, NIL, NIL, TRUE))
+            Check.Equal(IIF(reverse, 3, 8), RuntimeState.Tally)
+        NEXT
         OrdSetFocus(0)
         Check.True(DbEval({|| FALSE}, {|| FIELD->id = 987}))
         Check.Equal(0, RuntimeState.Tally)

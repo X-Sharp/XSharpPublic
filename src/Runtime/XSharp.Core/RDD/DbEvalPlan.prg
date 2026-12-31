@@ -37,22 +37,22 @@ INTERNAL SEALED CLASS DbEvalPlan
         ENDDO
         RETURN
 
-    PRIVATE STATIC INITONLY provider := Resolve() AS Func<Workarea, ICodeblock, DbEvalPlan>
+    PRIVATE STATIC INITONLY provider := Resolve() AS Func<Workarea, ICodeblock, LOGIC, DbEvalPlan>
 
-    INTERNAL STATIC METHOD Create(area AS Workarea, block AS ICodeblock) AS DbEvalPlan
+    INTERNAL STATIC METHOD Create(area AS Workarea, block AS ICodeblock, jump AS LOGIC) AS DbEvalPlan
         IF provider == NULL
             RETURN NULL
         ENDIF
-        RETURN provider(area, block)
+        RETURN provider(area, block, jump)
 
-    PRIVATE STATIC METHOD Resolve() AS Func<Workarea, ICodeblock, DbEvalPlan>
+    PRIVATE STATIC METHOD Resolve() AS Func<Workarea, ICodeblock, LOGIC, DbEvalPlan>
         TRY
             VAR identity := TYPEOF(Workarea):Assembly:GetName()
             identity:Name := "XSharp.Data"
             VAR planner := Type.GetType("XSharp.Data.Query.XBasePredicateOptimizer, " + identity:FullName, FALSE)
             VAR factory := planner?:GetMethod("PlanDbEval", BindingFlags.Static | BindingFlags.NonPublic)
             IF factory != NULL
-                RETURN (Func<Workarea, ICodeblock, DbEvalPlan>)factory:CreateDelegate(TYPEOF(Func<Workarea, ICodeblock, DbEvalPlan>))
+                RETURN (Func<Workarea, ICodeblock, LOGIC, DbEvalPlan>)factory:CreateDelegate(TYPEOF(Func<Workarea, ICodeblock, LOGIC, DbEvalPlan>))
             ENDIF
         CATCH ex AS Exception WHEN ex IS FileNotFoundException .OR. ex IS FileLoadException .OR. ;
             ex IS BadImageFormatException .OR. ex IS TypeLoadException .OR. ex IS ArgumentException

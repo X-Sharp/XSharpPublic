@@ -155,6 +155,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         INTERNAL ActiveEval AS DbEvalPlan
         INTERNAL VIRTUAL PROPERTY EvalPending AS LOGIC GET FALSE
+        INTERNAL VIRTUAL METHOD DbEvalOrder(following AS Func<INT, INT>) AS Func<INT, INT>
+            RETURN NULL
+
         INTERNAL VIRTUAL METHOD DbEvalGuard(plan AS DbEvalPlan) AS Func<LOGIC>
             RETURN NULL
 
@@ -195,7 +198,7 @@ BEGIN NAMESPACE XSharp.RDD
                 LOCAL plan := NULL AS DbEvalPlan
                 IF isOk .AND. !SELF:EoF .AND. cbFor != NULL .AND. !info:NoOptimize .AND. ;
                     info:ScopeInfo:RecId == NULL .AND. RuntimeState.Optimize .AND. SELF IS IDbIndexCapabilities
-                    plan := DbEvalPlan.Create(SELF, cbFor)
+                    plan := DbEvalPlan.Create(SELF, cbFor, !lLimit .AND. cbWhile == NULL)
                     IF plan != NULL
                         plan:Parent := outer
                         SELF:ActiveEval := plan
@@ -243,8 +246,10 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                         // Normal navigation owns pending writes, including validation and RI callbacks.
                         VAR pending := plan != NULL .AND. SELF:EvalPending
-                        IF !pending .AND. plan != NULL .AND. plan:Advance != NULL .AND. !lLimit .AND. cbWhile == NULL
-                            isOk := SELF:Skip(plan:Advance((INT)current))
+                        IF !pending .AND. plan != NULL .AND. plan:Advance != NULL
+                            REPEAT
+                                isOk := SELF:GoTo((DWORD)plan:Advance((INT)SELF:RecNo))
+                            UNTIL !isOk .OR. SELF:EoF .OR. !RuntimeState.Deleted .OR. !SELF:Deleted
                         ELSE
                             isOk := SELF:Skip(1)
                             IF pending .AND. isOk .AND. !plan:Valid(SELF:RecNo)

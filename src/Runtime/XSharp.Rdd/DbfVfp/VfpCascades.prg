@@ -60,6 +60,8 @@ PARTIAL CLASS DBFVFP
             session:CurrentWorkareaNO := previous
         END TRY
 
+    PRIVATE _cascadeEdits AS VfpEdits
+
     INTERNAL METHOD BeginCascade(cascade AS VfpCascade) AS VOID
         IF SELF:_cascade != NULL .OR. SELF:ReadOnly .OR. !SELF:GoCold() .OR. !SELF:IsParticipatingInTransaction
             THROW Error{"Cannot cascade to " + SELF:FullPath}
@@ -68,10 +70,16 @@ PARTIAL CLASS DBFVFP
             THROW Error{"Nested cascade on " + SELF:FullPath}
         ENDIF
         SELF:_cascade := cascade
+        SELF:_cascadeEdits := SELF:_edits
+        SELF:_edits := NULL
+        SELF:_BufferValid := FALSE
         RETURN
 
     INTERNAL METHOD FinishCascade(accepted AS LOGIC, position AS DWORD) AS VOID
         SELF:_cascade := NULL
+        SELF:_edits := SELF:_cascadeEdits
+        SELF:_cascadeEdits := NULL
+        SELF:_BufferValid := FALSE
         SELF:GetActiveTxnTable(TRUE):FinishOperation(accepted)
         IF accepted .AND. SELF:HasOtherAreas
             SELF:PublishRecordChange()
@@ -79,12 +87,17 @@ PARTIAL CLASS DBFVFP
             SELF:_Hot := FALSE
             SELF:RefreshAfterTransactionChange()
         ENDIF
-        IF SELF:RecNo != position .AND. !SELF:GoTo(position)
+        IF SELF:RecNo != position .AND. !SUPER:GoTo(position)
             THROW Error{"Could not restore cascade position on " + SELF:FullPath}
         ENDIF
         RETURN
 
     INTERNAL METHOD CascadeRecord(record AS DWORD, check AS VfpRiCheck, additional AS List<VfpRiCheck>) AS LOGIC
+        IF SELF:_cascadeEdits != NULL .AND. SELF:_cascadeEdits:Rows:ContainsKey(record)
+            VAR error := Error{"Cascade conflicts with a pending edit in " + SELF:Alias}
+            error:SubCode := 1585u
+            THROW error
+        ENDIF
         IF SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record) .AND. !SELF:_HasRetainedRecordLock(record, TRUE)
             VAR info := DbLockInfo{}
             info:Method := DbLockInfo.LockMethod.Multiple

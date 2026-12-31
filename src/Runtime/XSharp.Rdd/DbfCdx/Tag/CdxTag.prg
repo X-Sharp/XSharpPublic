@@ -363,6 +363,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL PROPERTY RiField AS INT GET SELF:_SingleField + 1
         INTERNAL PROPERTY RiWidth AS INT GET (SELF:_keySize - IIF(SELF:_NullableKey, 1, 0)) / IIF(SELF:Candidate .AND. SELF:_Collation != NULL, 2, 1)
 
+        INTERNAL METHOD SameCandidate(left AS OBJECT, right AS OBJECT) AS LOGIC
+            VAR first := BYTE[]{SELF:_keySize}
+            VAR second := BYTE[]{SELF:_keySize}
+            SELF:EncodeCandidateValue(left, first)
+            SELF:EncodeCandidateValue(right, second)
+            RETURN SELF:__Compare(first, second, SELF:_keySize, 0, 0) == 0
+
         PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
             RETURN SELF:EncodeCandidateValue(SELF:RiValue(), buffer)
 

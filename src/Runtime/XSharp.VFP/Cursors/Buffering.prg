@@ -18,8 +18,15 @@ INTERNAL FUNCTION _RequireBuffer(area AS DWORD, tableOnly := FALSE AS LOGIC) AS 
 
 INTERNAL FUNCTION _BufferValue(field AS USUAL, area AS USUAL, original AS LOGIC) AS USUAL
     VAR number := _ResolveTransactionArea(area, __FUNCTION__)
-    VAR buffer := _RequireBuffer(number)
+    VAR buffer := RuntimeState.Workareas:GetRDD(number) ASTYPE IVfpBuffering
+    VAR validation := buffer ASTYPE IVfpBufferValidation
+    IF buffer == NULL .OR. (buffer:BufferMode == 1 .AND. (validation == NULL .OR. !validation:HasValidationRules))
+        _RequireBuffer(number)
+    ENDIF
     VAR position := RuntimeState.Workareas:GetRDD(number):FieldIndex((STRING)field)
+    IF validation != NULL .AND. (position == 0 .OR. buffer:BufferMode == 1)
+        RETURN USUAL{validation:EvaluateBuffer((STRING)field, original)}
+    ENDIF
     IF position == 0
         THROW DbTransactionManager.CreateError(12u, "Field not found.")
     ENDIF
@@ -35,7 +42,11 @@ FUNCTION CurVal(cExpression, uArea) AS USUAL CLIPPER
 
 [FoxProFunction("GETNEXTMODIFIED", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION GetNextModified(nRecordNumber, uArea, lNoFire) AS USUAL CLIPPER
-    RETURN _RequireBuffer(_ResolveTransactionArea(uArea, __FUNCTION__), TRUE):NextModified((INT)nRecordNumber)
+    VAR buffer := _RequireBuffer(_ResolveTransactionArea(uArea, __FUNCTION__), TRUE)
+    IF buffer IS IVfpBufferValidation VAR validation
+        RETURN validation:NextModified((INT)nRecordNumber, !IsNil(lNoFire) .AND. (LOGIC)lNoFire)
+    ENDIF
+    RETURN buffer:NextModified((INT)nRecordNumber)
 
 [FoxProFunction("TABLEREVERT", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION TableRevert(lAllRows, uArea) AS LONG CLIPPER

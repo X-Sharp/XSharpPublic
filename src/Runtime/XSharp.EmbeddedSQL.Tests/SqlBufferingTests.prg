@@ -95,5 +95,43 @@ CLASS SqlBufferingTests
             Check.Equal(2, (INT)FCount())
             Check.Equal(1, TableRevert(TRUE))
         }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingCascade(deleting AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CreateRiCatalog()
+            CREATE TABLE masters (id I PRIMARY KEY)
+            INSERT INTO masters VALUES (1)
+            CREATE TABLE children (pid I REFERENCES masters, qty I)
+            INSERT INTO children VALUES (1, 11)
+            INSERT INTO children VALUES (1, 22)
+            XSharp.RDD.DbcManager.ActiveDatabase:FindTable("children"):Relations[0]:RIInfo := "CCR"
+            SELECT masters
+            EnableRiTable("masters")
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5, "children"))
+            Check.True(CursorSetProp("Buffering", 5, "masters"))
+            SELECT children
+            GO 2
+            FieldPut(2, 45)
+            SELECT masters
+            IF deleting
+                DbDelete()
+            ELSE
+                FieldPut(1, 9)
+            ENDIF
+            Check.False(TableUpdate())
+            SELECT children
+            Check.Equal(45, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert())
+            GO TOP
+            Check.False(Deleted())
+            Check.Equal(1, (INT)FieldGet(1))
+            Check.True(TableUpdate(0, FALSE, "masters"))
+            GO TOP
+            Check.Equal(deleting, Deleted())
+            Check.Equal(IIF(deleting, 1, 9), (INT)FieldGet(1))
+            Check.Equal(0, (INT)GetNextModified(0))
+        }, FALSE)
 END CLASS
 END NAMESPACE

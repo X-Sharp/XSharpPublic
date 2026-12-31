@@ -20,6 +20,8 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL Memos AS Dictionary<INT,OBJECT>
     INTERNAL Identity AS INT
     INTERNAL OwnsLock AS LOGIC
+    INTERNAL Validated AS LOGIC
+    INTERNAL InvalidField AS INT
 
     INTERNAL METHOD Copy() AS VfpEdit
         VAR copy := (VfpEdit)SELF:MemberwiseClone()
@@ -50,7 +52,7 @@ INTERNAL SEALED CLASS VfpEdits
     INTERNAL Rows := SortedDictionary<DWORD,VfpEdit>{} AS SortedDictionary<DWORD,VfpEdit>
 END CLASS
 
-PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
+PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferValidation
     PRIVATE _edits AS VfpEdits
     PRIVATE _submittingAppend AS VfpEdit
     // A physical append can fail after publication, e.g. on header unlock.
@@ -177,8 +179,50 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         END TRY
 
     PRIVATE METHOD LeaveBufferRow() AS LOGIC
-        RETURN SELF:_edits == NULL .OR. SELF:_edits:Mode >= 4 .OR. SELF:_edits:Rows:Count == 0 .OR. ;
-            SELF:SubmitRows(0, FALSE, NULL)
+        IF SELF:_edits == NULL .OR. SELF:_edits:Rows:Count == 0
+            RETURN TRUE
+        ENDIF
+        IF SELF:_edits:Mode < 4
+            RETURN SELF:SubmitRows(0, FALSE, NULL)
+        ENDIF
+        RETURN SELF:TryValidatePendingRow()
+
+    PRIVATE METHOD TryValidatePendingRow() AS LOGIC
+        TRY
+            SELF:ValidatePendingRow()
+            RETURN TRUE
+        CATCH ex AS Exception
+            SELF:_ReportVfpWriteError(ex, "DBFVFP.Validate")
+            RETURN FALSE
+        END TRY
+
+    PRIVATE METHOD ValidatePendingRow() AS VOID
+        IF !SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .OR. row:Validated
+            RETURN
+        ENDIF
+        IF row:InvalidField > 0
+            VAR field := (DbfColumn)SELF:_GetColumn(row:InvalidField)
+            SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
+        ENDIF
+        SELF:CheckRecordRule()
+        VAR bag := SELF:CandidateBag()
+        IF bag != NULL
+            USING VAR lease := CandidateWriteLock{bag}
+            SELF:ValidateCandidateKeys(SELF:_RecNo)
+            FOREACH VAR tag IN bag:Tags
+                IF tag:Candidate
+                    VAR key := SELF:ReadRiValue(tag, row:Image)
+                    FOREACH VAR other IN SELF:_edits:Rows:Values
+                        IF other != row .AND. tag:SameCandidate(key, SELF:ReadRiValue(tag, other:Image))
+                            tag:RejectCandidate(1884u, "Uniqueness of index " + tag:OrderName + " is violated.")
+                        ENDIF
+                    NEXT
+                ENDIF
+            NEXT
+            SELF:_NullColumn?:GetValue(row:Image)
+        ENDIF
+        row:Validated := TRUE
+        RETURN
 
     PRIVATE METHOD BufferAppend(supplied AS Predicate<INT>) AS LOGIC
         IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
@@ -372,6 +416,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         TRY
             assignments()
             RETURN TRUE
+        CATCH ex AS Error WHEN ex:SubCode == 1582u
+            THROW
         CATCH
             IF prior == NULL
                 IF SELF:_edits:Rows:TryGetValue(record, OUT VAR rejected) .AND. rejected:OwnsLock
@@ -412,8 +458,17 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             ENDIF
             row:OwnsLock := row:OwnsLock .OR. acquire
             accepted := TRUE
+            row:Validated := FALSE
             SELF:_edits:Rows[record] := row
             SELF:LoadRecordImage(row:Image)
+            IF state == 0 .AND. position > 0
+                VAR column := (DbfColumn)SELF:_GetColumn(position)
+                IF !String.IsNullOrEmpty(column:RuleExpression)
+                    row:InvalidField := position
+                    SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+                    row:InvalidField := 0
+                ENDIF
+            ENDIF
             RETURN TRUE
         FINALLY
             IF acquire .AND. !accepted
@@ -438,6 +493,50 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         ENDIF
         row:States[position] := (BYTE)IIF(row:Original == NULL, 4, 2)
         RETURN TRUE
+
+    PRIVATE _imageMemos AS Dictionary<INT,OBJECT>
+
+    PUBLIC PROPERTY HasValidationRules AS LOGIC GET SELF:HasWriteRules .AND. SELF:_hasWriteRules:Value
+
+    PUBLIC METHOD EvaluateBuffer(expression AS STRING, original AS LOGIC) AS OBJECT
+        IF SELF:EoF
+            RETURN DBNull.Value
+        ENDIF
+        VAR edits := SELF:_edits
+        VAR saved := SELF:_ruleBuffer
+        VAR memos := SELF:_imageMemos
+        VAR validating := SELF:_validatingRule
+        TRY
+            IF edits != NULL .AND. edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. (original .OR. row:Original == NULL)
+                IF row:Original == NULL
+                    RETURN DBNull.Value
+                ENDIF
+                SELF:_ruleBuffer := row:Original
+                SELF:_imageMemos := row:OriginalMemos
+            ELSE
+                SELF:_edits := NULL
+                SELF:_ruleBuffer := NULL
+                SELF:_imageMemos := NULL
+                IF edits != NULL
+                    SELF:_BufferValid := FALSE
+                    SELF:_InvalidateInputBuffer()
+                ENDIF
+                IF !SELF:_readRecord()
+                    RETURN DBNull.Value
+                ENDIF
+                SELF:_ruleBuffer := SELF:_RecordBuffer
+            ENDIF
+            RETURN SELF:EvalRuleExpression(expression)
+        FINALLY
+            SELF:_edits := edits
+            SELF:_ruleBuffer := saved
+            SELF:_imageMemos := memos
+            SELF:_validatingRule := validating
+            SELF:_NullColumn?:GetValue(saved ?? SELF:_RecordBuffer)
+            IF edits != NULL
+                SELF:_BufferValid := FALSE
+            ENDIF
+        END TRY
 
     PUBLIC METHOD BufferValue(position AS INT, original AS LOGIC) AS OBJECT
         IF SELF:EoF
@@ -476,7 +575,16 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         RETURN IIF(SELF:BufferChange(position, NULL, state), state, 0)
 
     PUBLIC METHOD NextModified(record AS INT) AS INT
+        RETURN SELF:NextModified(record, FALSE)
+
+    PUBLIC METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT
+        IF !noFire
+            SELF:ValidatePendingRow()
+        ENDIF
         FOREACH VAR row IN SELF:_edits:Rows:Values
+            IF !row:Validated
+                LOOP
+            ENDIF
             IF record == 0 .OR. (record > 0 .AND. (row:Identity > record .OR. row:Identity < 0)) .OR. ;
                     (record < 0 .AND. row:Identity < record)
                 RETURN row:Identity
@@ -543,6 +651,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         ENDIF
         IF edits:Rows:Count == 0
             RETURN TRUE
+        ENDIF
+        IF !SELF:TryValidatePendingRow()
+            RETURN FALSE
         ENDIF
         LOCAL failure := NULL AS Exception
         VAR start := SELF:_RecNo

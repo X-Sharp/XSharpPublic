@@ -407,7 +407,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         IF SELF:_edits != NULL
             SELF:ClosePending := TRUE
-            IF !SELF:LeaveBufferRow()
+            IF SELF:_edits:Mode < 4 .AND. !SELF:LeaveBufferRow()
                 RETURN FALSE
             ENDIF
             SELF:ClosePending := FALSE
@@ -503,6 +503,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 RETURN FALSE
             ENDIF
             USING VAR lease := operation
+            IF SELF:_ruleBuffer != NULL
+                RETURN SELF:_ruleBuffer[0] == (BYTE)c'*'
+            ENDIF
             SELF:ForceRel()
             RETURN SELF:_readRecord() .AND. !SELF:_EoF .AND. SELF:_Deleted
         END GET
@@ -571,9 +574,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(record, OUT VAR pending)
-            RETURN pending:Image[0] != (BYTE)c'*'
-        ENDIF
         IF SELF:_Hot .AND. SELF:_RecNo == record
             RETURN !SELF:_Deleted
         ENDIF

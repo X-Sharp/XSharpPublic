@@ -192,18 +192,29 @@ CLASS BufferingTests
     [Fact];
     METHOD BufferingBatchFailures() AS VOID
         RunInEmbeddedSqlScope({ =>
-            CREATE CURSOR edits (id I UNIQUE, qty I)
+            CREATE TABLE edits FREE (id I, qty I)
             INSERT INTO edits VALUES (1, 11)
             INSERT INTO edits VALUES (2, 22)
             INSERT INTO edits VALUES (3, 33)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            DbUseArea(TRUE, "DBFVFP", path, "other", TRUE, FALSE)
             SET MULTILOCKS ON
+            DbSelectArea("edits")
             Check.True(CursorSetProp("Buffering", 5))
-            GO 1
-            FieldPut(1, 2)
-            GO 2
-            FieldPut(2, 42)
-            GO 3
-            FieldPut(1, 2)
+            FOR VAR number := 1 TO 3
+                DbGoTo(number)
+                FieldPut(2, 40 + number)
+            NEXT
+            DbSelectArea("other")
+            FOR VAR number := 1 TO 3 STEP 2
+                DbGoTo(number)
+                Check.True(RLock())
+                FieldPut(2, 99)
+                DbUnlock()
+            NEXT
+            DbSelectArea("edits")
             Check.False(TableUpdate(1))
             Check.Equal(1, FoxRecNo())
             Check.Equal(2, (INT)GetNextModified(1))
@@ -251,8 +262,9 @@ CLASS BufferingTests
             Check.Equal(-2, FoxRecNo())
             Check.Equal(1, (INT)FieldGet(1))
             FieldPut(1, 4)
-            Check.True(TableUpdate())
-            Check.Equal(3, FoxRecNo())
+            Check.True(TableUpdate(1))
+            Check.Equal(3, (INT)RecCount())
+            GO 2
             Check.Equal(4, (INT)FieldGet(1))
             Check.Equal(0, (INT)GetNextModified(0))
         }, FALSE)
@@ -409,6 +421,37 @@ CLASS BufferingTests
             Check.Equal(1, (INT)RecCount())
             Check.Equal(7, (INT)FieldGet(1))
             Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingValidation() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I UNIQUE, qty I CHECK qty <> 77, CHECK qty <> 66)
+            INSERT INTO edits VALUES (1, 11)
+            Check.Equal(11, (INT)OldVal("qty"))
+            Check.Equal(12, (INT)CurVal("qty + 1"))
+            INSERT INTO edits VALUES (2, 22)
+            GO TOP
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => FieldPut(2, 77) }):SubCode)
+            Check.Equal(77, (INT)FieldGet(2))
+            Check.Equal(12, (INT)OldVal("edits.qty + 1"))
+            Check.False(TableUpdate())
+            FieldPut(2, 66)
+            Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
+            Check.Equal(1583u, Check.ThrowsAny<Error>((Action){ => GetNextModified(0) }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((Action){ => DbGoTo(2) }):SubCode)
+            Check.Equal(1, FoxRecNo())
+            FieldPut(2, 44)
+            FieldPut(1, 2)
+            Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ => DbGoTo(2) }):SubCode)
+            Check.Equal(1, FoxRecNo())
+            FieldPut(1, 3)
+            Check.Equal(1, (INT)GetNextModified(0))
+            GO 2
+            Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
+            Check.True(TableUpdate(1))
         }, FALSE)
 END CLASS
 END NAMESPACE

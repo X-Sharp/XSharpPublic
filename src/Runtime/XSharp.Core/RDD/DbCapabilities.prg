@@ -40,6 +40,12 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS System.Collections.Generic.List<INT>) AS LOGIC
     END INTERFACE
 
+    INTERFACE IVfpBufferValidation
+        PROPERTY HasValidationRules AS LOGIC GET
+        METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT
+        METHOD EvaluateBuffer(expression AS STRING, original AS LOGIC) AS OBJECT
+    END INTERFACE
+
     /// <summary>Explicit FoxPro record-zero locks, independent of automatic append locks.</summary>
     INTERFACE IVfpHeaderLock
         PROPERTY HasExplicitHeaderLock AS LOGIC GET

@@ -44,7 +44,8 @@ INTERNAL STRUCTURE SqlDmlTargetMatcher
             VAR nextRecord := SELF:Record + 1
             IF SELF:_candidates != NULL
                 nextRecord := SELF:_candidates:NextMatch(nextRecord)
-                IF nextRecord <= 0
+                // A shared index probe can see a later append beyond the statement's target range.
+                IF nextRecord <= 0 .OR. nextRecord > SELF:Count
                     RETURN FALSE
                 ENDIF
             ENDIF

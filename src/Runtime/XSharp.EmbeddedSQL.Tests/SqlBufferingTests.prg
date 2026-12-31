@@ -246,6 +246,31 @@ CLASS SqlBufferingTests
         NEXT
         RETURN
 
+    [Fact];
+    METHOD BufferingTargetCountBoundary() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            INSERT INTO edits VALUES (2)
+            VAR count := (INT)RecCount()
+            INSERT INTO edits VALUES (3)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            // A concurrent append can enter the index between the initial count and the probe.
+            VAR candidates := XSharp.Data.RecordBitmap{}
+            candidates:SetMatchState(1, XSharp.Data.RecordBitmap.RecordMatchState.Match)
+            candidates:SetMatchState(3, XSharp.Data.RecordBitmap.RecordMatchState.Match)
+            VAR matcherType := TYPEOF(XSharp.Parsers.SQLParser):Assembly:GetType("XSharp.Data.Sql.SqlDmlTargetMatcher", TRUE)
+            VAR flags := System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+            VAR target := RuntimeState.Workareas:GetRDD(RuntimeState.CurrentWorkarea)
+            VAR matcher := System.Activator.CreateInstance(matcherType, flags, NULL, ;
+                <OBJECT>{target, count, NULL, NULL, NULL, candidates, FALSE}, NULL)
+            VAR advance := matcherType:GetMethod("MoveNext", flags)
+            Check.True((LOGIC)advance:Invoke(matcher, NULL))
+            Check.False((LOGIC)advance:Invoke(matcher, NULL))
+            Check.Equal(1, FoxRecNo())
+        }, FALSE)
+
     [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE)];
     METHOD BufferingRowTargets(mode AS INT, disabled AS LOGIC) AS VOID
         WithBufferedTarget(mode, disabled, { =>

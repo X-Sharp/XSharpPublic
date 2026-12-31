@@ -57,11 +57,15 @@ INTERNAL SEALED CLASS SqlBoundEquality INHERIT SqlLiteralExpressionContext
     INTERNAL Field AS RddFieldInfo
     INTERNAL Key AS OBJECT
     INTERNAL Refine AS Func<LOGIC>
+    INTERNAL Target AS SqlOptimizableTarget
 
     INTERNAL METHOD Probe(rdd AS IRdd, records AS LONG) AS SqlPredicateResult
-        VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, SELF:Field:Name, TRUE, 0, FALSE, TRUE)
-        IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField .OR. ;
-           tag:KeySize != SELF:Field:Length .OR. !SqlIndexHelper.IsMachineTagCollation(tag:OrderNumber)
+        VAR simple := SELF:Target == NULL
+        VAR name := IIF(simple, SELF:Field:Name, SELF:Target:CanonicalExpression)
+        VAR width := IIF(simple, 0, SELF:Target:ExpectedPrefixWidth)
+        VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, name, simple, width, FALSE, TRUE)
+        IF tag == NULL .OR. tag:MatchKind != IIF(simple, SqlIndexMatchKind.SimpleField, SqlIndexMatchKind.Expression) .OR. ;
+           tag:KeySize != IIF(simple, SELF:Field:Length, width) .OR. !SqlIndexHelper.IsMachineTagCollation(tag:OrderNumber)
             RETURN SqlPredicateResult{}
         ENDIF
         IF SELF:Key IS STRING
@@ -72,7 +76,7 @@ INTERNAL SEALED CLASS SqlBoundEquality INHERIT SqlLiteralExpressionContext
             RETURN SqlPredicateResult{}
         ENDIF
         VAR bitmap := SqlIndexHelper.ProbeEquality(rdd, tag:OrderNumber, SELF:Key, SELF:Refine, SELF:Field)
-        RETURN IIF(bitmap != NULL .AND. bitmap:Length == records, SqlPredicateResult{bitmap, TRUE}, SqlPredicateResult{})
+        RETURN IIF(bitmap != NULL .AND. bitmap:Length == records, SqlPredicateResult{bitmap, simple}, SqlPredicateResult{})
 END CLASS
 
 INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess

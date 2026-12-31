@@ -202,6 +202,13 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         ENDIF
         VAR lhs := SqlExpressionContext.Unwrap(cmp:Left)
         VAR rhs := SqlExpressionContext.Unwrap(cmp:Right)
+        IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
+            IF lhs IS SqlFunctionCallExpressionContext VAR leftCall
+                RETURN BindFunction(leftCall, rhs, cmp:Op, rdd)
+            ELSEIF rhs IS SqlFunctionCallExpressionContext VAR rightCall
+                RETURN BindFunction(rightCall, lhs, cmp:Op, rdd)
+            ENDIF
+        ENDIF
         VAR pos := FieldPosition(lhs, rdd)
         VAR fieldOnLeft := pos > 0
         IF !fieldOnLeft
@@ -274,6 +281,43 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         LOCAL comparison := SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, operand), Op := token, ;
             Right := IIF(fieldOnLeft, operand, bound)} AS SqlExpressionContext
         RETURN IIF(negate, Negate(comparison), comparison)
+
+    PRIVATE STATIC METHOD BindFunction(call AS SqlFunctionCallExpressionContext, operand AS SqlExpressionContext, ;
+        op AS XToken, rdd AS IRdd) AS SqlExpressionContext
+        IF call:Exprs:Count < 1 .OR. call:Exprs:Count > 2 .OR. !(operand IS SqlLiteralExpressionContext VAR literal) .OR. ;
+           literal:Token:Type != XTokenType.STRING_CONST .OR. !SqlKeySemantics.IsMachineCollation() .OR. ;
+           RuntimeState.CollationMode != CollationMode.Ordinal
+            RETURN NULL
+        ENDIF
+        VAR argument := SqlExpressionContext.Unwrap(call:Exprs[0])
+        VAR pos := FieldPosition(argument, rdd)
+        IF pos <= 0
+            RETURN NULL
+        ENDIF
+        VAR field := rdd:GetField(pos)
+        VAR name := BindField((SqlNameExpressionContext)argument, rdd, field)
+        IF name == NULL
+            RETURN NULL
+        ENDIF
+        // Promote a copy so a cached expression can be bound against another area.
+        VAR kind := SQLParser.LookupFunction(call:FunctionToken:Text)
+        VAR fn := SqlFunctionCallExpressionContext{}{FunctionToken := XToken{NULL, kind, 0, 0, NULL, XChannel.Default}}
+        fn:Exprs:Add(name)
+        IF call:Exprs:Count == 2
+            fn:Exprs:Add(call:Exprs[1])
+        ENDIF
+        VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
+        aliases[rdd:Alias] := rdd:Alias
+        IF !QueryOptimizer.TryExtractFunctionTarget(fn, aliases, OUT VAR target) .OR. ;
+           !QueryOptimizer.TryBuildTargetMetadata(target, OUT VAR meta)
+            RETURN NULL
+        ENDIF
+        VAR text := literal:DecodeString()
+        IF text == NULL .OR. text:Length != meta:FieldLength .OR. !QueryOptimizer.IsPrintableAscii(text)
+            RETURN NULL
+        ENDIF
+        VAR equality := SqlBoundEquality{}{Field := field, Key := text, Target := target}
+        RETURN SqlCompareExpressionContext{}{Left := fn, Op := op, Right := equality}
 
     PRIVATE STATIC METHOD BindCharacter(equality AS SqlBoundEquality, rdd AS IRdd, text AS STRING, ;
         strict AS LOGIC, fieldOnLeft AS LOGIC) AS LOGIC

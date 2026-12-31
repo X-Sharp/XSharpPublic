@@ -141,7 +141,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         target := SqlOptimizableTarget{}{TableName := table, CanonicalExpression := key, ExpressionOrder := tag}
         RETURN TRUE
 
-    PRIVATE STATIC METHOD TryExtractFunctionTarget(unwrapped AS SqlExpressionContext, ;
+    INTERNAL STATIC METHOD TryExtractFunctionTarget(unwrapped AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
         target := NULL
         IF unwrapped IS SqlFunctionCallExpressionContext VAR fnCall .AND. fnCall:FunctionToken != NULL
@@ -183,7 +183,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN FALSE
 
-    PRIVATE STATIC METHOD TryBuildTargetMetadata(target AS SqlOptimizableTarget, meta OUT SqlIndexFieldMetadata) AS LOGIC
+    INTERNAL STATIC METHOD TryBuildTargetMetadata(target AS SqlOptimizableTarget, meta OUT SqlIndexFieldMetadata) AS LOGIC
         meta := NULL
         IF target == NULL
             RETURN FALSE

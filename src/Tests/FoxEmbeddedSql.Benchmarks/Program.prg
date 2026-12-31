@@ -529,6 +529,16 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         measure("dayval = {^2024-02-29}", 64)
         measure("active", 64)
         measure("code == 'abcd'", 64)
+        IF !OrdCreate(path + ".cdx", "byupper", "UPPER(code)", {|| Upper((STRING)FieldGet(4))}, FALSE)
+            THROW Exception{"Cannot create expression tag"}
+        ENDIF
+        OrdSetFocus(0)
+        VAR oldCollation := SetCollation("ORDINAL")
+        TRY
+            MeasureDbEval({|| Upper(items->code) == "ABCD"}, 64, warmups, iterations)
+        FINALLY
+            SetCollation(oldCollation)
+        END TRY
     FINALLY
         RuntimeState.Optimize := previous
         IF Used("items")

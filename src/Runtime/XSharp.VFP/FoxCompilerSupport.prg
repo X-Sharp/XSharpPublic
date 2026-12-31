@@ -66,7 +66,7 @@ ENDIF
 /// <exclude />
 FUNCTION __FoxAutoLock() AS VOID
     LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
-    IF oRdd != null .and. oRdd:Shared
+    IF oRdd != null .and. oRdd:Shared .AND. !(oRdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1)
         VAR locked := oRdd:RecInfo(DBRI_LOCKED, NULL, NULL)
         IF locked IS LOGIC var lIsLocked .and. ! lIsLocked
             VAR lockInfo    := DbLockInfo{}
@@ -84,7 +84,7 @@ FUNCTION __FoxAutoLock() AS VOID
 /// <exclude />
 FUNCTION __FoxAutoUnLock() AS VOID
     LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
-    IF oRdd != null .and. oRdd:Shared
+    IF oRdd != null .and. oRdd:Shared .AND. !(oRdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1)
         oRdd:UnLock(oRdd:RecNo)
     ENDIF
     RETURN

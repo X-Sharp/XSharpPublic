@@ -26,6 +26,18 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
     END INTERFACE
 
+    /// <summary>Private edits belonging to a single local FoxPro work area.</summary>
+    INTERFACE IVfpBuffering
+        PROPERTY BufferMode AS INT GET
+        PROPERTY BufferRecord AS INT GET
+        METHOD SetBufferMode(mode AS INT) AS LOGIC
+        METHOD BufferValue(position AS INT, original AS LOGIC) AS OBJECT
+        METHOD FieldState(position AS INT, state AS INT) AS INT
+        METHOD NextModified(record AS INT) AS INT
+        METHOD RevertRows(allRows AS LOGIC) AS INT
+        METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS System.Collections.Generic.List<INT>) AS LOGIC
+    END INTERFACE
+
     /// <summary>Explicit FoxPro record-zero locks, independent of automatic append locks.</summary>
     INTERFACE IVfpHeaderLock
         PROPERTY HasExplicitHeaderLock AS LOGIC GET

@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -29,14 +29,3 @@ FUNCTION CREATEBINARY( ) AS STRING
 FUNCTION  CreateOffline (ViewName , cPath)
     THROW NotImplementedException{}
     // RETURN FALSE
-
-/// <summary>-- todo --</summary>
-/// <include file="VFPDocs.xml" path="Runtimefunctions/curval/*" />
-[FoxProFunction("CURVAL", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Stub, FoxCriticality.High)];
-FUNCTION CurVal(cExpression, uArea)
-    THROW NotImplementedException{}
-    // RETURN NIL
-
-
-
-

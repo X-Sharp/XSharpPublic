@@ -563,16 +563,14 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
         IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:_RecCount
+            IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR pending)
+                SELF:LoadRecordImage(pending:Image)
+                RETURN TRUE
+            ENDIF
             VAR txn := SELF:GetActiveTxnTable(FALSE)
             IF txn != NULL .AND. (SELF:_storageContext == NULL .OR. !SELF:HasPendingWriterRecord()) .AND. ;
                     txn:TryGetRecord(SELF:_RecNo, OUT VAR staged)
-                Array.Copy(staged, SELF:_RecordBuffer, SELF:_RecordLength)
-                SELF:_BufferValid := TRUE
-                SELF:_isValid := TRUE
-                SELF:_Deleted := (SELF:_RecordBuffer[0] == (BYTE)c'*')
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-                ENDIF
+                SELF:LoadRecordImage(staged)
                 RETURN TRUE
             ENDIF
         ENDIF
@@ -832,6 +830,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             RETURN NULL
         ENDIF
         USING VAR lease := operation
+        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. ;
+                row:Memos != NULL .AND. row:Memos:TryGetValue(nFldPos, OUT VAR memoValue)
+            RETURN memoValue
+        ENDIF
         IF SELF:_ruleBuffer == NULL
             RETURN SUPER:GetValue(nFldPos)
         ENDIF
@@ -905,6 +907,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN
 
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
+        IF SELF:_edits != NULL .AND. SELF:_appendValues == NULL .AND. SELF:_ruleBuffer == NULL
+            RETURN SELF:BufferChange(nFldPos, value)
+        ENDIF
         // EditCore takes its own publication lease. Release it before an implicit
         // cascade transaction reserves this table for publication.
         IF SELF:_cascadeUpdate .AND. SELF:_cascade == NULL .AND. SELF:_ruleBuffer == NULL .AND. ;
@@ -948,6 +953,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
+        ENDIF
+        IF SELF:_edits != NULL
+            RETURN SELF:BufferAssignments(assignments)
         ENDIF
         IF SELF:_cascade == NULL .AND. SELF:_cascadeUpdate
             RETURN SELF:RunCascade({ => SELF:EditCore(assignments) })

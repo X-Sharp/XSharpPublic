@@ -562,6 +562,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:IsLiveRecord(record)
 
     OVERRIDE METHOD Recall() AS LOGIC
+        IF SELF:_edits != NULL
+            RETURN SELF:BufferChange(0, FALSE)
+        ENDIF
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF
@@ -569,6 +572,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:Recall()
 
     OVERRIDE METHOD PutRec(buffer AS BYTE[]) AS LOGIC
+        IF SELF:_edits != NULL
+            SELF:_dbfError(1593u, Gencode.EG_UNSUPPORTED, "PutRec", FALSE)
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF

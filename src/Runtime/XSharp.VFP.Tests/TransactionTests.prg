@@ -248,7 +248,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbGoTo(1)
                 XunitAssert.Equal("c1", AllTrim((STRING)FieldGet(2)))
 
-                // Buffered cursor (> 1) rejects MAKETRANSACTABLE with Error 1579.
+                SET MULTILOCKS ON
+                // Table buffering rejects MAKETRANSACTABLE with Error 1579.
                 CREATE CURSOR buf_cur (id I)
                 XunitAssert.True(CursorSetProp("Buffering", 5, "buf_cur"))
                 ExpectErrorCode(1579u, { => MakeTransactable("buf_cur") })

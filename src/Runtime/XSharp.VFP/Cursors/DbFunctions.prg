@@ -227,27 +227,28 @@ FUNCTION GetFldState(uField, uArea) AS USUAL CLIPPER
         IF Eof()
             RETURN DBNull.Value
         ENDIF
+        VAR buffer := _RequireBuffer(nArea)
         LOCAL nCount := (int)FCount() AS INT
         IF IsString(uField)
             VAR nFld := CoreDb.CWA(__FUNCTION__):FieldIndex((STRING) uField)
             IF nFld == 0
                 RETURN NIL
             ENDIF
-            RETURN (INT) _GetFldStateFromCargo(nArea, nFld)
+            RETURN (INT) buffer:FieldState(nFld, 0)
         ELSEIF IsNumeric(uField)
             LOCAL nFldNum := (INT) uField AS INT
             DO CASE
             CASE nFldNum == -1
                 VAR sb := System.Text.StringBuilder{}
-                sb:Append(_GetFldStateFromCargo(nArea, 0):ToString())
+                sb:Append(buffer:FieldState(0, 0):ToString())
                 FOR VAR j := 1 TO nCount
-                    sb:Append(_GetFldStateFromCargo(nArea, j):ToString())
+                    sb:Append(buffer:FieldState(j, 0):ToString())
                 NEXT
                 RETURN sb:ToString()
             CASE nFldNum == 0
-                RETURN (INT) _GetFldStateFromCargo(nArea, 0)
+                RETURN (INT) buffer:FieldState(0, 0)
             CASE nFldNum >= 1 .AND. nFldNum <= nCount
-                RETURN (INT) _GetFldStateFromCargo(nArea, nFldNum)
+                RETURN (INT) buffer:FieldState(nFldNum, 0)
             ENDCASE
         ENDIF
         RETURN NIL
@@ -275,22 +276,20 @@ FUNCTION SetFldState(uField, nFieldState, uArea) AS LOGIC CLIPPER
         IF !Used()
             RETURN FALSE
         ENDIF
+        VAR buffer := _RequireBuffer(nArea)
         LOCAL nCount := (int)FCount() AS INT
         IF IsString(uField)
             VAR nFld := CoreDb.CWA(__FUNCTION__):FieldIndex((STRING) uField)
             IF nFld == 0
                 RETURN FALSE
             ENDIF
-            _SetFldStateInCargo(nArea, nFld, (BYTE) nState)
-            RETURN TRUE
+            RETURN buffer:FieldState(nFld, nState) == nState
         ELSEIF IsNumeric(uField)
             LOCAL nFldNum := (INT) uField AS INT
             IF nFldNum == 0
-                _SetFldStateInCargo(nArea, 0, (BYTE) nState)
-                RETURN TRUE
+                RETURN buffer:FieldState(0, nState) == nState
             ELSEIF nFldNum >= 1 .AND. nFldNum <= nCount
-                _SetFldStateInCargo(nArea, nFldNum, (BYTE) nState)
-                RETURN TRUE
+                RETURN buffer:FieldState(nFldNum, nState) == nState
             ENDIF
         ENDIF
         RETURN FALSE
@@ -384,11 +383,9 @@ INTERNAL FUNCTION _AreaFromParam(uArea AS USUAL) AS DWORD
     RETURN 0
 
 INTERNAL CLASS _WorkareaCargo
-    export fldState AS Dictionary<INT, BYTE>
     EXPORT cursorProps AS Dictionary<CursorProperty, OBJECT>
 
     CONSTRUCTOR()
-        fldState := Dictionary<INT, BYTE>{}
         cursorProps := Dictionary<CursorProperty, OBJECT>{}
     END CONSTRUCTOR
 END CLASS
@@ -401,17 +398,6 @@ INTERNAL FUNCTION _GetWorkareaCargo(nArea AS DWORD) AS _WorkareaCargo
     VAR newCargo := _WorkareaCargo{}
     RuntimeState.Workareas:SetCargo(nArea, newCargo)
     RETURN newCargo
-
-INTERNAL FUNCTION _GetFldStateFromCargo(nArea AS DWORD, nField AS INT) AS BYTE
-    VAR cargo := _GetWorkareaCargo(nArea)
-    IF cargo:fldState:TryGetValue(nField, OUT VAR b)
-        RETURN b
-    ENDIF
-    RETURN 1
-
-INTERNAL FUNCTION _SetFldStateInCargo(nArea AS DWORD, nField AS INT, nState AS BYTE) AS VOID
-    VAR cargo := _GetWorkareaCargo(nArea)
-    cargo:fldState[nField] := nState
 
 INTERNAL STATIC CLASS _CursorPropDefaults
     INTERNAL STATIC _defaults AS Dictionary<CursorProperty, OBJECT>
@@ -512,8 +498,20 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
             IF nBuff < 1 .OR. nBuff > 5
                 RETURN FALSE
             ENDIF
-            _SetCursorProp(nArea, CursorProperty.Buffering, nBuff)
-            RETURN TRUE
+            IF !(RuntimeState.Workareas:GetRDD(nArea) IS IVfpBuffering VAR buffer)
+                RETURN FALSE
+            ENDIF
+            IF nBuff > 1 .AND. !RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
+                THROW DbTransactionManager.CreateError(1589u, "Table or row buffering requires SET MULTILOCKS ON.")
+            ENDIF
+            RuntimeState.LastRddError := NULL
+            IF buffer:SetBufferMode(nBuff)
+                RETURN TRUE
+            ENDIF
+            IF RuntimeState.LastRddError != NULL
+                THROW RuntimeState.LastRddError
+            ENDIF
+            RETURN FALSE
         CASE CursorProperty.AutoIncError
             IF !IsLogic(eExpression)
                 RETURN FALSE
@@ -558,6 +556,11 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
             RETURN FALSE
         ENDIF
         SWITCH prop
+        CASE CursorProperty.Buffering
+            IF RuntimeState.Workareas:GetRDD(nArea) IS IVfpBuffering VAR buffer
+                RETURN buffer:BufferMode
+            ENDIF
+            RETURN 1
         CASE CursorProperty.SourceType
             RETURN 3
         CASE CursorProperty.SourceName

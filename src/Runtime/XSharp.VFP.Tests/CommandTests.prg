@@ -281,7 +281,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 INSERT INTO FldTest VALUES (1, "Alice", .T.)
                 GO TOP
 
-                // Default state: 1 for everything (no buffering active yet)
+                SET MULTILOCKS ON
+                Assert.True(CursorSetProp("Buffering", 5))
                 Assert.Equal(1, (INT) GetFldState(0))           // deletion flag
                 Assert.Equal(1, (INT) GetFldState(1))           // field 1 by number
                 Assert.Equal(1, (INT) GetFldState("NAME"))      // field by name
@@ -350,6 +351,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(1, (INT) CursorGetProp("Buffering"))
                 Assert.Equal(3, (INT) CursorGetProp("SourceType"))
 
+                SET MULTILOCKS ON
                 // Set buffering to optimistic table (5)
                 Assert.True(CursorSetProp("Buffering", 5))
                 Assert.Equal(5, (INT) CursorGetProp("Buffering"))

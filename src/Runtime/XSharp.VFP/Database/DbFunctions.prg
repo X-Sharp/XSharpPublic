@@ -699,9 +699,14 @@ FUNCTION MakeTransactable( uArea := NIL AS USUAL ) AS LOGIC
     IF oRdd == NULL_OBJECT
         RETURN TRUE
     ENDIF
-    VAR buff := _GetCursorProp(nArea, CursorProperty.Buffering)
-    IF buff IS INT VAR nBuff .AND. nBuff > 1
-        THROW DbTransactionManager.CreateError(1579u, "Command cannot be issued on a table with cursors in table buffering mode.")
+    IF oRdd IS IDbTransactableRdd VAR target
+        FOREACH VAR number IN RuntimeState.Workareas:OpenAliases:Values
+            VAR other := RuntimeState.Workareas:GetRDD(number)
+            IF other IS IVfpBuffering VAR buffer .AND. buffer:BufferMode >= 4 .AND. ;
+                    other IS IDbTransactableRdd VAR tx .AND. String.Equals(target:FullPath, tx:FullPath, StringComparison.OrdinalIgnoreCase)
+                THROW DbTransactionManager.CreateError(1579u, "Command cannot be issued on a table with cursors in table buffering mode.")
+            ENDIF
+        NEXT
     ENDIF
     RETURN DbTransactionManager.MakeRddTransactable(oRdd)
 

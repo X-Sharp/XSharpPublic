@@ -65,6 +65,9 @@ PARTIAL CLASS DBFVFP
         RETURN IIF(rules:Count == 0, NULL, rules:ToArray())
 
     OVERRIDE METHOD Delete() AS LOGIC
+        IF SELF:_edits != NULL
+            RETURN SELF:BufferChange(0, TRUE)
+        ENDIF
         IF SELF:_cascade == NULL .AND. SELF:_cascadeDelete
             RETURN SELF:RunCascade({ => SELF:DeleteCore() })
         ENDIF

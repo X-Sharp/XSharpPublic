@@ -35,6 +35,21 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, disabled)
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD LogicalXorRejectedDuringBinding(optimize AS LOGIC) AS VOID
+            WithRows(FALSE, optimize, TRUE, { =>
+                FOREACH VAR sql IN <STRING>{ "SELECT id FROM sc_indexed WHERE qty = 1 .XOR. qty = 0", ;
+                    "SELECT .T. XOR .F. AS val FROM sc_indexed", ;
+                    "SELECT id FROM sc_indexed WHERE .F. AND (.T. XOR .F.)" }
+                    VAR failure := Check.ThrowsAny<Error>({ => __SqlSelect(sql + " INTO CURSOR sc_result") })
+                    Check.Equal(10u, failure:SubCode)
+                    Check.False(Used("sc_result"))
+                NEXT
+                __SqlSelect("SELECT id xor FROM sc_indexed INTO CURSOR sc_result")
+                Check.Equal("XOR", FieldName(1):ToUpperInvariant())
+            })
+            RETURN
+
         PRIVATE STATIC METHOD VerifyBoth(sql AS STRING) AS VOID
             UPDATE sc_indexed SET qty = 0 WHERE id = 2
             DifferentialTests.Calls:Clear()

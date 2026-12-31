@@ -148,7 +148,7 @@ PARTIAL CLASS ExpressionParser
             CheckOperatorDepth(REF operators)
             VAR op := SELF:ConsumeAndGet()
             VAR right := SELF:ParseUnaryArithmeticExpression()
-            expression := SELF:MakePower(expression, op, right)
+            expression := SqlBinaryExpressionContext{} { Left := expression, Op := op, Right := right }
         ENDDO
         RETURN expression
 
@@ -158,9 +158,6 @@ PARTIAL CLASS ExpressionParser
             RETURN SqlPrefixExpressionContext{} { Op := op, Expr := SELF:ParseUnaryArithmeticExpression() }
         ENDIF
         RETURN SELF:ParsePrimaryExpression()
-
-    INTERNAL VIRTUAL METHOD MakePower(lhs AS SqlExpressionContext, op AS XToken, rhs AS SqlExpressionContext) AS SqlExpressionContext
-        RETURN SqlBinaryExpressionContext{} { Left := lhs, Op := op, Right := rhs }
 
     INTERNAL VIRTUAL METHOD ParsePrimaryExpression() AS SqlExpressionContext
         IF SELF:Matches(XTokenType.LPAREN)

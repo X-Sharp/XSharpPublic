@@ -9,6 +9,7 @@ USING System.Collections.Generic
 USING System.Text
 USING System.Diagnostics
 USING XSharp.RDD.Support
+USING XSharp.Data.Sql
 
 BEGIN NAMESPACE XSharp.Parsers
 
@@ -127,7 +128,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
         IF !String.IsNullOrEmpty(Table)
             RETURN FALSE
         ENDIF
-        VAR kind := SQLParser.LookupLogicalConstant(Name)
+        VAR kind := SqlDialectEvaluator.LookupLogicalConstant(Name)
         isConstant := kind != XTokenType.UNRECOGNIZED
         IF isConstant
             value := kind == XTokenType.TRUE_CONST
@@ -156,7 +157,7 @@ CLASS SqlNameExpressionContext INHERIT SqlExpressionContext
             RETURN
         ENDIF
         // The macro compiler recognizes these operators and literals even after ->.
-        IF SQLParser.LookupLogicalConstant(Name) != XTokenType.UNRECOGNIZED .OR. ;
+        IF SqlDialectEvaluator.LookupLogicalConstant(Name) != XTokenType.UNRECOGNIZED .OR. ;
            !String.IsNullOrEmpty(Name) .AND. XSqlLexer.aKeywords:TryGetValue(Name, OUT VAR kind) .AND. ;
            (kind == XTokenType.AND .OR. kind == XTokenType.OR .OR. kind == XTokenType.NOT .OR. kind == XTokenType.NULL)
             sb:Append("@@")

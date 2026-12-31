@@ -31,7 +31,7 @@ FUNCTION CheckCursorDefinitions() AS VOID
     DbGoTop()
     Assert.Equal(5, (INT)FieldGet(1))
     DbRuleEvaluation.CompilePredicate := NULL
-    CREATE CURSOR scratch (id I AUTOINC NEXTVALUE 10 STEP 2, amount I CHECK amount > 0, long_field_name C(8))
+    CREATE CURSOR scratch (id I AUTOINC NEXTVALUE 2^3 + 2 STEP 2**1, amount I CHECK amount > 0, long_field_name C(8))
     Assert.NotNull(DbRuleEvaluation.CompilePredicate)
     Assert.Equal(0, (INT)RecCount())
     INSERT INTO scratch (amount, long_field_name) VALUES (10, "new")

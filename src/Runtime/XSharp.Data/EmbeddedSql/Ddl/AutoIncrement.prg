@@ -47,7 +47,7 @@ INTERNAL STATIC CLASS SqlAutoIncrement
             IF caller != NULL
                 aliases:Add(caller:Alias, caller:Alias)
             ENDIF
-            VAR context := SqlExpressionEvaluationContext{aliases}
+            VAR context := SqlExpressionEvaluationContext{aliases, NULL, NULL, NULL, FALSE, SqlDialectEvaluator.AutoIncrement}
             context:UseSqlComparison := FALSE
             value := SqlExpressionExecutor.CompileValue(expression, context):Value()
         CATCH failure AS Error

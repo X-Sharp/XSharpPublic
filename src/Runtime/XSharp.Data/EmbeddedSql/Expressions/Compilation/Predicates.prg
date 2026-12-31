@@ -44,7 +44,7 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
     PRIVATE STATIC METHOD CompileLogical(pair AS SqlLogicExpressionContext, context AS SqlExpressionEvaluationContext) AS SqlExpressionPlan
         VAR op := pair:Op:Type
         IF op != XTokenType.AND .AND. op != XTokenType.OR
-            THROW Error{"Unsupported logical operator in SQL expression"}
+            THROW SqlErrors.Create(SqlErrorCode.SyntaxError, "Unsupported logical operator in SQL expression")
         ENDIF
         VAR left := CompilePredicateNode(pair:Left, context)
         VAR right := CompilePredicateNode(pair:Right, context)

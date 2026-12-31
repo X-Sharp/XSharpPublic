@@ -23,7 +23,30 @@ END ENUM
 INTERNAL CLASS SqlDialectEvaluator
     PRIVATE STATIC INITONLY host := SqlDialectEvaluator{} AS SqlDialectEvaluator
     PRIVATE STATIC INITONLY fox := SqlVfpDialectEvaluator{} AS SqlDialectEvaluator
+    PRIVATE STATIC INITONLY hostAutoIncrement := SqlAutoIncrementDialectEvaluator{} AS SqlDialectEvaluator
+    PRIVATE STATIC INITONLY logicalConstants := Dictionary<STRING, XTokenType>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, XTokenType>
 
+    STATIC CONSTRUCTOR
+        logicalConstants:Add("TRUE", XTokenType.TRUE_CONST)
+        logicalConstants:Add("FALSE", XTokenType.FALSE_CONST)
+        logicalConstants:Add("FALS", XTokenType.FALSE_CONST)
+        RETURN
+
+    // Keep these as identifiers until the source fields and variables are known.
+    INTERNAL STATIC METHOD LookupLogicalConstant(name AS STRING) AS XTokenType
+        IF name == NULL .OR. (name:Length != 4 .AND. name:Length != 5) .OR. ;
+           !logicalConstants:TryGetValue(name, OUT VAR kind)
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        // Only dialects with four-letter keyword abbreviations accept FALS.
+        IF kind == XTokenType.FALSE_CONST .AND. name:Length == 4 .AND. ;
+           RuntimeState.Dialect != XSharpDialect.FoxPro .AND. RuntimeState.Dialect != XSharpDialect.VO .AND. ;
+           RuntimeState.Dialect != XSharpDialect.Harbour
+            RETURN XTokenType.UNRECOGNIZED
+        ENDIF
+        RETURN kind
+
+    INTERNAL STATIC PROPERTY AutoIncrement AS SqlDialectEvaluator GET IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, fox, hostAutoIncrement)
     INTERNAL STATIC PROPERTY Current AS SqlDialectEvaluator GET IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, fox, host)
 
     INTERNAL VIRTUAL METHOD CompareAggregate(candidate AS USUAL, retained AS USUAL) AS INT
@@ -45,6 +68,18 @@ INTERNAL CLASS SqlDialectEvaluator
     INTERNAL VIRTUAL METHOD ProjectNumber(value AS REAL8, scale AS INT) AS REAL8
         RETURN Math.Round(value, scale, MidpointRounding.AwayFromZero)
 
+END CLASS
+
+// Other hosts use Pow for AUTOINC even when both operands are integers.
+INTERNAL SEALED CLASS SqlAutoIncrementDialectEvaluator INHERIT SqlDialectEvaluator
+    INTERNAL OVERRIDE METHOD RequiresToken(kind AS XTokenType) AS LOGIC
+        RETURN kind == XTokenType.EXP .OR. SUPER:RequiresToken(kind)
+
+    INTERNAL OVERRIDE METHOD BindOperation(kind AS XTokenType) AS CODEBLOCK
+        IF kind == XTokenType.EXP
+            RETURN {|a,b| Pow(a, b)}
+        ENDIF
+        RETURN SUPER:BindOperation(kind)
 END CLASS
 
 // SQL-local VFP compatibility. Retire each override when the corresponding

@@ -128,15 +128,6 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN SUPER:MakeName(idTokens)
 
-    INTERNAL OVERRIDE METHOD MakePower(lhs AS SqlExpressionContext, op AS XToken, rhs AS SqlExpressionContext) AS SqlExpressionContext
-        IF SELF:_parsingAutoIncrement .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
-            VAR power := SqlFunctionCallExpressionContext{} { FunctionToken := XSqlLexer{"Pow"}:NextToken() }
-            power:Exprs:Add(lhs)
-            power:Exprs:Add(rhs)
-            RETURN power
-        ENDIF
-        RETURN SUPER:MakePower(lhs, op, rhs)
-
     PRIVATE METHOD IsDoubleQuotedString(text AS STRING) AS LOGIC
         RETURN text != NULL .AND. text:Length >= 2 .AND. ;
                text[0] == c'"' .AND. text[text:Length - 1] == c'"'

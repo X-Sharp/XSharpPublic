@@ -7,6 +7,7 @@
 USING System
 USING System.Collections.Generic
 USING XSharp
+USING XSharp.Data.Sql
 USING XSharp.RDD
 USING XSharp.RDD.Support
 
@@ -93,6 +94,46 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         ENDDO
         RETURN FALSE
 
+    // Both binders supply a validated simple tag and optional comparison refinement.
+    INTERNAL STATIC METHOD ProbeEquality(area AS IRdd, orderNumber AS LONG, key AS OBJECT, refine AS Func<LOGIC>, ;
+        standaloneField := NULL AS RddFieldInfo) AS RecordBitmap
+        VAR saved := SqlRecordPosition{area}
+        VAR focus := SqlOrderScope{}
+        LOCAL readFailure := NULL AS Exception
+        LOCAL savedDeleted := SetDeleted() AS LOGIC
+        TRY
+            SetDeleted(FALSE)
+            IF !focus:TryActivate(area, orderNumber, standaloneField == NULL)
+                RETURN NULL
+            ENDIF
+            LOCAL recordCount := (LONG)area:RecCount AS LONG
+            IF !SqlIndexHelper.HasCompleteKeyCoverage(orderNumber, recordCount)
+                RETURN NULL
+            ENDIF
+            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+            IF key IS LOGIC .AND. standaloneField != NULL
+                // A logical tag can retain T, t, Y and y as distinct bytes.
+                // Walk the high end, where all four read as true.
+                VAR matches := RecordBitmap{}{Length := recordCount}
+                VAR descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", orderNumber)
+                IF !TryCollectEdgeRecNos(descending, standaloneField:Ordinal, recordCount, ;
+                    { rec => matches:SetMatchState(rec, RecordBitmap.RecordMatchState.Match) }, OUT VAR _, standaloneField)
+                    RETURN NULL
+                ENDIF
+                RETURN matches
+            ENDIF
+            RETURN TryBuildEqualityBitmap(key, recordCount, refine)
+        CATCH ex AS Exception
+            IF SqlErrors.IsFatalOrStorageException(ex)
+                readFailure := ex
+                THROW
+            ENDIF
+            RETURN NULL
+        FINALLY
+            SetDeleted(savedDeleted)
+            focus:RestoreProbe(saved, readFailure)
+        END TRY
+
     // The caller has verified that the tag covers the table and that the seek
     // can find every SQL match. Refine keys with the SQL predicate if needed.
     INTERNAL STATIC METHOD TryBuildEqualityBitmap(value AS OBJECT, recordCount AS LONG, ;
@@ -121,13 +162,17 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
     /// </summary>
     PUBLIC STATIC METHOD TryCollectNullRecNos(descending AS LOGIC, fieldPos AS INT, ;
         maxTraversal AS LONG, onMatch AS Action<LONG>, entriesScanned OUT LONG) AS LOGIC
+        RETURN TryCollectEdgeRecNos(!descending, fieldPos, maxTraversal, onMatch, OUT entriesScanned, NULL)
+
+    PRIVATE STATIC METHOD TryCollectEdgeRecNos(fromTop AS LOGIC, fieldPos AS INT, maxTraversal AS LONG, ;
+        onMatch AS Action<LONG>, entriesScanned OUT LONG, logicalField AS RddFieldInfo) AS LOGIC
         entriesScanned := 0
         VAR oRdd := RuntimeState.DataSession:CurrentWorkarea
         IF oRdd == NULL .OR. fieldPos <= 0
             RETURN FALSE
         ENDIF
-        LOCAL skipDirection := IIF(descending, -1, 1) AS LONG
-        IF !descending
+        LOCAL skipDirection := IIF(fromTop, 1, -1) AS LONG
+        IF fromTop
             IF !oRdd:GoTop()
                 RETURN SqlWorkarea.NavigationFailure(oRdd, "GoTop")
             ENDIF
@@ -144,7 +189,12 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             entriesScanned++
 
             VAR currentVal := USUAL{oRdd:GetValue(fieldPos)}
-            IF !IsNil(currentVal) .AND. !currentVal:IsNull
+            IF logicalField != NULL
+                IF !(LOGIC)currentVal
+                    // Lowercase false bytes can precede another true run in binary order.
+                    RETURN System.Convert.ToInt32(oRdd:GetRec():GetValue(logicalField:Offset)) < (INT)c'T'
+                ENDIF
+            ELSEIF !IsNil(currentVal) .AND. !currentVal:IsNull
                 EXIT
             ENDIF
 

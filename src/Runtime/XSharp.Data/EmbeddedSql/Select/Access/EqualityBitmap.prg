@@ -224,35 +224,11 @@ INTERNAL STATIC CLASS SqlEqualityBitmap
         IF equality:FieldType == "C" .AND. !SqlIndexHelper.IsMachineTagCollation(orderNumber)
             RETURN NULL
         ENDIF
-        VAR saved := SqlRecordPosition{area}
-        VAR focus := SqlOrderScope{}
-        LOCAL readFailure := NULL AS Exception
-        LOCAL savedDeleted := SetDeleted() AS LOGIC
-        TRY
-            SetDeleted(FALSE)
-            IF !focus:TryActivate(area, orderNumber, TRUE)
-                RETURN NULL
-            ENDIF
-            LOCAL recordCount := (LONG)area:RecCount AS LONG
-            IF !SqlIndexHelper.HasCompleteKeyCoverage(orderNumber, recordCount)
-                RETURN NULL
-            ENDIF
-            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-            LOCAL refine := NULL AS Func<LOGIC>
-            IF equality:FieldType != "I"
-                refine := { => equality:Matches(area) }
-            ENDIF
-            RETURN SqlIndexHelper.TryBuildEqualityBitmap((OBJECT)equality:Value, recordCount, refine)
-        CATCH ex AS Exception
-            IF SqlErrors.IsFatalOrStorageException(ex)
-                readFailure := ex
-                THROW
-            ENDIF
-            RETURN NULL
-        FINALLY
-            SetDeleted(savedDeleted)
-            focus:RestoreProbe(saved, readFailure)
-        END TRY
+        LOCAL refine := NULL AS Func<LOGIC>
+        IF equality:FieldType != "I"
+            refine := { => equality:Matches(area) }
+        ENDIF
+        RETURN SqlIndexHelper.ProbeEquality(area, orderNumber, (OBJECT)equality:Value, refine)
 END CLASS
 
 END NAMESPACE

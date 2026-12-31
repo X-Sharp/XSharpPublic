@@ -112,33 +112,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         LOCAL ansiOn := op == XTokenType.EEQ .OR. RuntimeState.GetValue<LOGIC>(Set.SqlAnsi) AS LOGIC
         IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
-            IF ansiOn
-                IF text:Length < meta:FieldLength
-                    normalizedKey := text:PadRight(meta:FieldLength, c' ')
-                    RETURN SqlSeekValueStatus.Valid
-                ELSEIF text:Length > meta:FieldLength
-                    FOR LOCAL i := meta:FieldLength AS INT TO text:Length - 1
-                        IF text[i] != c' '
-                            RETURN SqlSeekValueStatus.Impossible
-                        ENDIF
-                    NEXT
-                    normalizedKey := text:Substring(0, meta:FieldLength)
-                    RETURN SqlSeekValueStatus.Valid
-                ENDIF
-                normalizedKey := text
-                RETURN SqlSeekValueStatus.Valid
-            ELSE
-                // Under SET ANSI OFF, col = '' matches every non-NULL row.
-                IF text:Length == 0
-                    RETURN SqlSeekValueStatus.Unsupported
-                ENDIF
-                IF text:Length > meta:FieldLength
-                    normalizedKey := text:Substring(0, meta:FieldLength)
-                ELSE
-                    normalizedKey := text
-                ENDIF
-                RETURN SqlSeekValueStatus.Valid
-            ENDIF
+            RETURN PrepareCharacterEquality(text, meta:FieldLength, ansiOn, OUT normalizedKey)
         ENDIF
         // Range operators (<, <=, >, >=) on fixed-width C columns.
         IF text:Length > meta:FieldLength
@@ -167,6 +141,37 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN SqlSeekValueStatus.Valid
         ENDIF
         RETURN SqlSeekValueStatus.Unsupported
+
+    INTERNAL STATIC METHOD PrepareCharacterEquality(text AS STRING, width AS INT, pad AS LOGIC, ;
+        normalizedKey OUT OBJECT) AS SqlSeekValueStatus
+        normalizedKey := NULL
+        IF pad
+            IF text:Length < width
+                normalizedKey := text:PadRight(width, c' ')
+                RETURN SqlSeekValueStatus.Valid
+            ELSEIF text:Length > width
+                FOR LOCAL i := width AS INT TO text:Length - 1
+                    IF text[i] != c' '
+                        RETURN SqlSeekValueStatus.Impossible
+                    ENDIF
+                NEXT
+                normalizedKey := text:Substring(0, width)
+                RETURN SqlSeekValueStatus.Valid
+            ENDIF
+            normalizedKey := text
+            RETURN SqlSeekValueStatus.Valid
+        ELSE
+            // An empty prefix cannot narrow a seek.
+            IF text:Length == 0
+                RETURN SqlSeekValueStatus.Unsupported
+            ENDIF
+            IF text:Length > width
+                normalizedKey := text:Substring(0, width)
+            ELSE
+                normalizedKey := text
+            ENDIF
+            RETURN SqlSeekValueStatus.Valid
+        ENDIF
 
     INTERNAL STATIC METHOD TryPrepareEqualitySeekForField(oRdd AS IRdd, fieldPos AS INT, rawValue AS OBJECT, ;
         orderNumber AS LONG, exactEquality AS LOGIC, normalizedKey OUT OBJECT) AS SqlSeekValueStatus

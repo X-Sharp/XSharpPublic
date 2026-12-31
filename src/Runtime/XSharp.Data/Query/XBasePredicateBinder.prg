@@ -6,6 +6,7 @@
 
 USING System
 USING System.Collections.Generic
+USING XSharp.Data.Sql
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
@@ -61,6 +62,14 @@ INTERNAL STATIC CLASS XBasePredicateBinder
                 RETURN SqlLogicExpressionContext{}{Left := lhs, Op := pair:Op, Right := rhs}
             ENDIF
             RETURN pair
+        ENDIF
+        IF expression IS SqlNameExpressionContext VAR name
+            VAR pos := FieldPosition(name, rdd)
+            IF pos > 0 .AND. rdd:GetField(pos):FieldType == DbFieldType.Logic
+                VAR token := XToken{NULL, XTokenType.TRUE_CONST, 0, 0, NULL, XChannel.Default}
+                expression := SqlCompareExpressionContext{}{Left := name, Op := XToken{NULL, XTokenType.EQ, 0, 0, NULL, XChannel.Default}, ;
+                    Right := SqlLiteralExpressionContext{}{Token := token}}
+            ENDIF
         ENDIF
         IF expression IS SqlCompareExpressionContext VAR cmp
             RETURN BindComparison(cmp, rdd, values, REF memory)
@@ -126,6 +135,16 @@ INTERNAL STATIC CLASS XBasePredicateBinder
                 IF !TryValue(variable, rdd, values, REF memory, OUT raw) .OR. !MatchesType(field, raw)
                     RETURN NULL
                 ENDIF
+            ELSEIF operand IS SqlLiteralExpressionContext VAR constant .AND. field:FieldType == DbFieldType.Logic .AND. ;
+                   (constant:Token:Type == XTokenType.TRUE_CONST .OR. constant:Token:Type == XTokenType.FALSE_CONST)
+                raw := constant:Token:Type == XTokenType.TRUE_CONST
+            ELSEIF operand IS SqlLiteralExpressionContext VAR text .AND. field:FieldType == DbFieldType.Character .AND. ;
+                   text:Token:Type == XTokenType.STRING_CONST
+                VAR decoded := text:DecodeString()
+                IF decoded == NULL
+                    RETURN NULL
+                ENDIF
+                raw := decoded
             ELSEIF field:FieldType == DbFieldType.Date .AND. operand IS SqlLiteralExpressionContext VAR literal .AND. ;
                    ExpressionAnalysis.TryDateLiteral(literal, OUT VAR day)
                 raw := DATE{day}
@@ -135,15 +154,55 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             ELSE
                 RETURN NULL
             ENDIF
-            IF !SqlSelectIndexTerms.SelectKeyValue(field, raw, OUT VAR key)
-                RETURN NULL
+            IF field:FieldType == DbFieldType.Character .OR. field:FieldType == DbFieldType.Logic
+                IF !negate .AND. op != XTokenType.EQ .AND. op != XTokenType.EEQ
+                    RETURN NULL
+                ENDIF
+                // An unwritten logical field reads as false but may have a blank key.
+                IF field:FieldType == DbFieldType.Logic .AND. !(LOGIC)raw
+                    negate := !negate
+                    raw := TRUE
+                ENDIF
+                VAR equality := SqlBoundEquality{}{Field := field, Key := (OBJECT)raw}
+                IF field:FieldType == DbFieldType.Character .AND. ;
+                   !BindCharacter(equality, rdd, (STRING)raw, op == XTokenType.EEQ, fieldOnLeft)
+                    RETURN NULL
+                ENDIF
+                operand := equality
+                fieldOnLeft := TRUE
+            ELSE
+                IF !SqlSelectIndexTerms.SelectKeyValue(field, raw, OUT VAR key)
+                    RETURN NULL
+                ENDIF
+                operand := XBaseBoundValue{}{Key := key}
             ENDIF
-            operand := XBaseBoundValue{}{Key := key}
         ENDIF
         VAR token := IIF(negate, XToken{NULL, XTokenType.EQ, 0, 0, NULL, XChannel.Default}, cmp:Op)
         LOCAL comparison := SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, operand), Op := token, ;
             Right := IIF(fieldOnLeft, operand, bound)} AS SqlExpressionContext
         RETURN IIF(negate, Negate(comparison), comparison)
+
+    PRIVATE STATIC METHOD BindCharacter(equality AS SqlBoundEquality, rdd AS IRdd, text AS STRING, ;
+        strict AS LOGIC, fieldOnLeft AS LOGIC) AS LOGIC
+        VAR field := equality:Field
+        IF field:IsBinary .OR. !SqlKeySemantics.IsMachineCollation() .OR. !QueryOptimizer.IsPrintableAscii(text)
+            RETURN FALSE
+        ENDIF
+        // SET EXACT OFF compares the length of the right operand. Keep the
+        // original direction when refining a padded or prefix CDX key.
+        VAR pad := strict .OR. RuntimeState.Exact
+        IF QueryOptimizer.PrepareCharacterEquality(text, field:Length, pad, OUT VAR key) != SqlSeekValueStatus.Valid
+            RETURN FALSE
+        ENDIF
+        equality:Key := key
+        equality:Refine := { =>
+            VAR actual := (STRING)rdd:GetValue(field:Ordinal)
+            IF strict
+                RETURN String.Equals(actual, text, StringComparison.Ordinal)
+            ENDIF
+            RETURN IIF(fieldOnLeft, __StringEquals(actual, text), __StringEquals(text, actual))
+        }
+        RETURN TRUE
 
     PRIVATE STATIC METHOD MatchesType(field AS RddFieldInfo, value AS USUAL) AS LOGIC
         SWITCH field:FieldType
@@ -151,6 +210,10 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             RETURN UsualType(value) == __UsualType.Long
         CASE DbFieldType.Number
             RETURN UsualType(value) == __UsualType.Long .OR. UsualType(value) == __UsualType.Float
+        CASE DbFieldType.Character
+            RETURN UsualType(value) == __UsualType.String
+        CASE DbFieldType.Logic
+            RETURN UsualType(value) == __UsualType.Logic
         CASE DbFieldType.Date
             RETURN UsualType(value) == __UsualType.Date
         END SWITCH
@@ -192,7 +255,8 @@ INTERNAL STATIC CLASS XBasePredicateBinder
     PRIVATE STATIC METHOD BindField(name AS SqlNameExpressionContext, rdd AS IRdd, field AS RddFieldInfo) AS SqlExpressionContext
         VAR integral := field:FieldType == DbFieldType.Integer .AND. field:Length == 4
         VAR numericKey := field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0
-        IF field:IsNullable .OR. !(integral .OR. numericKey .OR. field:FieldType == DbFieldType.Date)
+        IF field:IsNullable .OR. !(integral .OR. numericKey .OR. field:FieldType == DbFieldType.Date .OR. ;
+           field:FieldType == DbFieldType.Logic .OR. field:FieldType == DbFieldType.Character)
             RETURN NULL
         ENDIF
 

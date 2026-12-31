@@ -203,7 +203,7 @@ PUBLIC CLASS XBasePredicateTests
         DbGoTop()
         DO WHILE !Eof()
             VAR included := rows:GetMatchState((INT)RecNo()) == RecordBitmap.RecordMatchState.Match
-            Check.Equal((LOGIC)Eval(block), included)
+            Check.True((LOGIC)Eval(block) == included, source + " record " + RecNo():ToString())
             IF included
                 count++
             ENDIF
@@ -312,11 +312,13 @@ PUBLIC CLASS XBasePredicateTests
             VAR kind := IIF(driver == "DBFVFP", "I", "N")
             VAR width := IIF(driver == "DBFVFP", 4, 9)
             Check.True(DbCreate(path, {{"id", kind, width, 0}, {"other", kind, width, 0}, {"label", "C", 10, 0}, ;
-                {"qty", "N", 12, 2}, {"dayval", "D", 8, 0}}, driver, TRUE, "items"))
+                {"qty", "N", 12, 2}, {"dayval", "D", 8, 0}, {"active", "L", 1, 0}}, driver, TRUE, "items"))
             FOR VAR i := 1 TO 1024
                 DbAppend()
                 FieldPut(1, (i % 101) - 50)
                 FieldPut(2, i % 4)
+                FieldPut(3, IIF(i % 3 == 0, "A", IIF(i % 3 == 1, "AB", "B")))
+                FieldPut(6, i % 4 == 1)
                 FieldPut(4, IIF(i % 2 == 0, 1.14, -1.36))
                 FieldPut(5, DATE{2024, 2, 27} + i % 4)
             NEXT
@@ -404,10 +406,46 @@ PUBLIC CLASS XBasePredicateTests
             DbAppend()
             FieldPut(1, 5)
             FieldPut(2, 1)
+            // Legacy logical fields can hold any of the four true bytes.
+            VAR area := RuntimeState.DataSession:CurrentWorkarea
+            FOREACH VAR key IN <STRING>{"Y", "t", "y"}
+                DbGoTo(2 + "Yty":IndexOf(key, StringComparison.Ordinal))
+                VAR record := area:GetRec()
+                System.Array.Copy(System.Text.Encoding.ASCII:GetBytes(key), 0, record, area:GetField(6):Offset, 1)
+                Check.True(area:PutRec(record))
+            NEXT
             Check.True(OrdCreate(path + ".cdx", "byother", "other", {|| FieldGet(2)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "byqty", "qty", {|| FieldGet(4)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "byday", "dayval", {|| FieldGet(5)}, FALSE))
+            Check.True(OrdCreate(path + ".cdx", "byactive", "active", {|| FieldGet(6)}, FALSE))
+            Check.True(OrdCreate(path + ".cdx", "bylabel", "label", {|| FieldGet(3)}, FALSE))
             OrdSetFocus(0)
+            Verify("active", {|| FIELD->active})
+            OrdDescend("byactive",, TRUE)
+            OrdSetFocus(0)
+            Verify("active = .T.", {|| FIELD->active})
+            Verify("!items.active", {|| !FIELD->active})
+            Verify(".F. = active", {|| .F. = FIELD->active})
+            Verify("active != .N. AND id = 5", {|| FIELD->active .AND. FIELD->id = 5})
+            Verify("active XOR other=1", {|| FIELD->active .XOR. FIELD->other = 1})
+            Check.Null(Candidates(Parse("active = 1")))
+            Check.Null(Candidates(Parse("active > .F.")))
+            Check.Null(Candidates(Parse("label = 'é'")))
+            VAR priorExact := SetExact(FALSE)
+            TRY
+                FOREACH VAR setting IN <LOGIC>{FALSE, TRUE}
+                    SetExact(setting)
+                    Verify("label = 'A'", {|| FIELD->label = "A"})
+                    Verify("'A' = label", {|| "A" = FIELD->label})
+                    Verify("label == 'A'", {|| FIELD->label == "A"})
+                    Verify("label <> 'A'", {|| FIELD->label <> "A"})
+                    Verify("label == 'A         '", {|| FIELD->label == "A         "})
+                    Verify("label = 'A ' AND active", {|| FIELD->label = "A " .AND. FIELD->active})
+                    Verify("label = 'A' OR label = 'B'", {|| FIELD->label = "A" .OR. FIELD->label = "B"})
+                NEXT
+            FINALLY
+                SetExact(priorExact)
+            END TRY
             Check.Null(Candidates(Parse("qty = -0.00")))
             Check.Null(Candidates(Parse("qty = 9007199254740992.0")))
             Check.Null(Candidates(Parse("qty = {^2024-02-29}")))

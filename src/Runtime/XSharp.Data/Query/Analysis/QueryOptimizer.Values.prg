@@ -46,7 +46,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
         RETURN DateTime.MinValue
 
-    PRIVATE STATIC METHOD IsPrintableAscii(text AS STRING) AS LOGIC
+    INTERNAL STATIC METHOD IsPrintableAscii(text AS STRING) AS LOGIC
         FOREACH VAR ch IN text
             IF ch < c' ' .OR. ch > c'~'
                 RETURN FALSE

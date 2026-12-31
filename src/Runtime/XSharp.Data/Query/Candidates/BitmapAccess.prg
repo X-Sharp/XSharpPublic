@@ -52,6 +52,29 @@ INTERNAL STRUCTURE SqlPredicateResult
 END STRUCTURE
 
 
+// Simple keys that require a duplicate-run seek instead of a numeric or date span.
+INTERNAL SEALED CLASS SqlBoundEquality INHERIT SqlLiteralExpressionContext
+    INTERNAL Field AS RddFieldInfo
+    INTERNAL Key AS OBJECT
+    INTERNAL Refine AS Func<LOGIC>
+
+    INTERNAL METHOD Probe(rdd AS IRdd, records AS LONG) AS SqlPredicateResult
+        VAR tag := SqlIndexHelper.FindMatchingOrder(rdd:Alias, SELF:Field:Name, TRUE, 0, FALSE, TRUE)
+        IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.SimpleField .OR. ;
+           tag:KeySize != SELF:Field:Length .OR. !SqlIndexHelper.IsMachineTagCollation(tag:OrderNumber)
+            RETURN SqlPredicateResult{}
+        ENDIF
+        IF SELF:Key IS STRING
+            IF tag:KeyType != (INT)__UsualType.String
+                RETURN SqlPredicateResult{}
+            ENDIF
+        ELSEIF tag:KeyType != (INT)__UsualType.Logic .OR. tag:KeySize != 1
+            RETURN SqlPredicateResult{}
+        ENDIF
+        VAR bitmap := SqlIndexHelper.ProbeEquality(rdd, tag:OrderNumber, SELF:Key, SELF:Refine, SELF:Field)
+        RETURN IIF(bitmap != NULL .AND. bitmap:Length == records, SqlPredicateResult{bitmap, TRUE}, SqlPredicateResult{})
+END CLASS
+
 INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
     INTERNAL STATIC METHOD SingleTableCandidates(candidate AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, table := NULL AS STRING) AS RecordBitmap
@@ -78,6 +101,9 @@ INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
     PRIVATE STATIC METHOD PlanTerms(query AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
         sourceTerms AS IList<SqlExpressionContext>, allowPrepared AS LOGIC, remaining REF INT) AS SqlPredicateResult
+        IF query IS SqlCompareExpressionContext VAR comparison .AND. comparison:Right IS SqlBoundEquality VAR equality
+            RETURN equality:Probe(rdd, records)
+        ENDIF
         VAR terms := SqlSelectIndexTerms.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms, allowPrepared)
         IF terms != NULL
             IF predicate:IsStandalone

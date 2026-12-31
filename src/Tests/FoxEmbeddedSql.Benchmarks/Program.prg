@@ -394,7 +394,7 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
     Console.WriteLine("  " + driver)
     VAR path := System.IO.Path.Combine(SetDefault(), driver + ".dbf")
     IF !DbCreate(path, {{"id", kind, width, 0}, {"grp", kind, width, 0}, ;
-            {"qty", "N", 12, 2}, {"dayval", "D", 8, 0}}, driver, TRUE, "items")
+            {"qty", "N", 12, 2}, {"dayval", "D", 8, 0}, {"active", "L", 1, 0}, {"code", "C", 4, 0}}, driver, TRUE, "items")
         THROW Exception{"Cannot create predicate table"}
     ENDIF
     FOR VAR i := 1 TO 4096
@@ -403,11 +403,15 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         FieldPut(2, i % 4)
         FieldPut(3, (i % 64) + 0.25)
         FieldPut(4, DATE{2024, 1, 1} + i % 64)
+        FieldPut(5, i % 64 == 5)
+        FieldPut(6, IIF(i % 64 == 5, "abcd", "xyz"))
     NEXT
     IF !OrdCreate(path + ".cdx", "byid", "id", {|| FieldGet(1)}, FALSE) .OR. ;
        !OrdCreate(path + ".cdx", "bygrp", "grp", {|| FieldGet(2)}, FALSE) .OR. ;
        !OrdCreate(path + ".cdx", "byqty", "qty", {|| FieldGet(3)}, FALSE) .OR. ;
-       !OrdCreate(path + ".cdx", "byday", "dayval", {|| FieldGet(4)}, FALSE)
+       !OrdCreate(path + ".cdx", "byday", "dayval", {|| FieldGet(4)}, FALSE) .OR. ;
+       !OrdCreate(path + ".cdx", "byactive", "active", {|| FieldGet(5)}, FALSE) .OR. ;
+       !OrdCreate(path + ".cdx", "bycode", "code", {|| FieldGet(6)}, FALSE)
         THROW Exception{"Cannot create predicate tags"}
     ENDIF
     OrdSetFocus(0)
@@ -467,6 +471,8 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         measure("id <> 5", 4032)
         measure("qty >= 5.25 AND qty < 8.25", 192)
         measure("dayval = {^2024-02-29}", 64)
+        measure("active", 64)
+        measure("code == 'abcd'", 64)
         measure("items->id=(-5)", 0)
         measure(".NOT..N. .AND. items->id=5 .OR. .F.", 64)
         measure("items->id=5 .AND. .F.", 0)

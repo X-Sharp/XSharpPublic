@@ -26,6 +26,7 @@
     <InitLocals>true</InitLocals>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\TestSupport\XBasePredicateTests.prg" Link="XBasePredicateTests.prg" />
     <ProjectReference Include="..\MacroCompiler\XSharp.MacroCompiler.csproj" />
     <ProjectReference Include="..\XSharp.Core\XSharp.Core.xsproj" />
     <ProjectReference Include="..\XSharp.Data\XSharp.Data.xsproj" />

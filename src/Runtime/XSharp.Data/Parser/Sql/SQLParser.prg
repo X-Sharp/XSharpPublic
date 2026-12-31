@@ -91,14 +91,14 @@ PARTIAL CLASS SQLParser
     PUBLIC STATIC METHOD FromCommand(command AS STRING) AS SQLParser
         RETURN SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(command)}:AllTokens()}}
 
+    INTERNAL STATIC METHOD ParseCompleteExpression(tokens AS XTokenList) AS SqlExpressionContext
+        VAR parser := SQLParser{tokens}
+        VAR expression := parser:ParseExpressionContext()
+        RETURN IIF(parser:Eoi() .AND. String.IsNullOrEmpty(parser:Error), expression, NULL)
+
     INTERNAL STATIC METHOD ParseStoredRule(source AS STRING) AS SqlExpressionContext
         TRY
-            VAR parser := SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(source), TRUE}:AllTokens()}}
-            VAR expression := parser:ParseExpressionContext()
-            IF !parser:Eoi() .OR. !String.IsNullOrEmpty(parser:Error)
-                RETURN NULL
-            ENDIF
-            RETURN expression
+            RETURN ParseCompleteExpression(XTokenList{XSqlLexer{ExpandCommandMacros(source), TRUE}:AllTokens()})
         CATCH AS ArgumentException
             RETURN NULL
         END TRY

@@ -25,13 +25,17 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         values := NULL AS IReadOnlyDictionary<STRING, OBJECT>) AS SqlPredicateResult
         IF !RuntimeState.Optimize .OR. predicate == NULL .OR. rdd == NULL .OR. ;
            !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd) .OR. ;
-           DbTransactionManager.CurrentLevel != 0 .OR. !SqlSourceStability.HasStableFields(rdd) .OR. ;
+           DbTransactionManager.CurrentLevel != 0 .OR. !SqlSourceStability.CanBindFields(rdd) .OR. ;
            (rdd:Driver != "DBFCDX" .AND. rdd:Driver != "DBFVFP")
             RETURN SqlPredicateResult{}
         ENDIF
         USING VAR reads := DbStatementReads.BeginCheckedReads()
+        // An order switch or seek could otherwise flush the caller's pending edit.
+        IF (LOGIC)rdd:RecInfo(DbRecordInfo.DBRI_UPDATED, 0, NULL) .OR. (rdd:BoF .AND. rdd:EoF)
+            RETURN SqlPredicateResult{}
+        ENDIF
         VAR records := (LONG)rdd:RecCount
-        IF !SqlBitmapAccess.CanProbe(rdd, records)
+        IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlIndexHelper.HasSimpleActiveOrder(rdd)
             RETURN SqlPredicateResult{}
         ENDIF
         VAR bound := XBasePredicateBinder.BindPredicate(predicate, rdd, values)
@@ -47,7 +51,33 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         ENDIF
         VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
         aliases[rdd:Alias] := rdd:Alias
-        VAR result := SqlBitmapAccess.PlanTerms(bound, SqlIndexBinding.Standalone, aliases, rdd, records)
+        VAR area := (Workarea)rdd
+        VAR wasTop := area:Top
+        VAR wasBottom := area:Bottom
+        VAR deleted := SetDeleted()
+        VAR saved := IIF(deleted, SqlRecordPosition{rdd}, SqlRecordPosition{})
+        LOCAL result AS SqlPredicateResult
+        LOCAL failure := NULL AS Exception
+        TRY
+            IF deleted
+                SetDeleted(FALSE)
+            ENDIF
+            result := SqlBitmapAccess.PlanTerms(bound, SqlIndexBinding.Standalone, aliases, rdd, records)
+        CATCH ex AS Exception
+            failure := ex
+            THROW
+        FINALLY
+            TRY
+                IF deleted
+                    SetDeleted(TRUE)
+                    // A deleted first row can change the record at BOF.
+                    SqlOrderScope{}:RestoreProbe(saved, failure)
+                ENDIF
+            FINALLY
+                area:Top := wasTop
+                area:Bottom := wasBottom
+            END TRY
+        END TRY
         IF !result:Exact .AND. result:Coverage:IndexTerms != NULL
             // Folding can remove leaves. Never attribute a probe to the wrong original slot.
             VAR leaves := List<SqlExpressionContext>{}

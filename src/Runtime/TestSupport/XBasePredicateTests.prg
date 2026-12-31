@@ -169,6 +169,10 @@ PUBLIC CLASS XBasePredicateTests
         VAR wasBof := rdd:BoF
         VAR wasEof := rdd:EoF
         VAR wasFound := rdd:Found
+        VAR area := (XSharp.RDD.Workarea)rdd
+        VAR wasTop := area:Top
+        VAR wasBottom := area:Bottom
+        VAR deleted := SetDeleted()
         VAR focus := OrdName()
         VAR tally := RuntimeState.Tally
         VAR previous := RuntimeState.MacroCompiler
@@ -186,6 +190,9 @@ PUBLIC CLASS XBasePredicateTests
         Check.Equal(wasBof, rdd:BoF)
         Check.Equal(wasEof, rdd:EoF)
         Check.Equal(wasFound, rdd:Found)
+        Check.Equal(wasTop, area:Top)
+        Check.Equal(wasBottom, area:Bottom)
+        Check.Equal(deleted, SetDeleted())
         Check.Equal(focus, OrdName())
         Check.Equal(tally, RuntimeState.Tally)
         VAR bitmap := args[3] ASTYPE RecordBitmap
@@ -338,8 +345,9 @@ PUBLIC CLASS XBasePredicateTests
             Verify("items->id = 5 .AND. .F.", {|| items->id = 5 .AND. .F.})
             Verify(".T. .OR. items->id = 5", {|| .T. .OR. items->id = 5})
             Check.True(OrdCreate(path + ".cdx", "byid", "id", {|| FieldGet(1)}, FALSE))
-            Check.Null(Candidates(expression))
+            Check.NotNull(Candidates(expression))
             OrdScope(0, 7)
+            Check.Null(Candidates(expression))
             OrdSetFocus(0)
             Check.Null(Candidates(expression))
             OrdSetFocus("byid")
@@ -357,9 +365,28 @@ PUBLIC CLASS XBasePredicateTests
                 Check.Null(Candidates(Parse("items->id >= (-0)")))
                 Check.Null(Candidates(Parse(".NOT. items->id = 0")))
             ENDIF
-            SetDeleted(TRUE)
+            VAR physical := Candidates(expression):CountMatches()
+            DbGoTo(55)
+            DbDelete()
             Check.Null(Candidates(expression))
+            DbGoTo(1)
+            DbDelete()
+            DbGoTop()
+            SetDeleted(TRUE)
+            DbGoTop()
+            DbSkip(-1)
+            Check.True(Bof())
+            Check.Equal(physical, Candidates(expression):CountMatches())
+            DbGoBottom()
+            DbSkip()
+            Check.True(Eof())
+            Check.Equal(physical, Candidates(expression):CountMatches())
             SetDeleted(FALSE)
+            DbGoTo(55)
+            DbRecall()
+            DbGoTo(1)
+            DbRecall()
+            DbGoTop()
             Check.True(DbSetFilter({|| FALSE}, "items->id = 5"))
             Check.Null(Candidates(expression))
             Check.Equal("items->id = 5", DbFilter())
@@ -419,6 +446,13 @@ PUBLIC CLASS XBasePredicateTests
             Check.True(OrdCreate(path + ".cdx", "byday", "dayval", {|| FieldGet(5)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "byactive", "active", {|| FieldGet(6)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "bylabel", "label", {|| FieldGet(3)}, FALSE))
+            Check.True(DbSeek("AB"))
+            Check.NotNull(Candidates(Parse("active")))
+            Check.NotNull(Candidates(Parse("dayval = {^2024-02-29}")))
+            Check.NotNull(Candidates(Parse("items.id >= 5 AND items.id < 8")))
+            OrdScope(1, "B")
+            Check.Null(Candidates(expression))
+            OrdScope(1, NIL)
             OrdSetFocus(0)
             Verify("active", {|| FIELD->active})
             OrdDescend("byactive",, TRUE)

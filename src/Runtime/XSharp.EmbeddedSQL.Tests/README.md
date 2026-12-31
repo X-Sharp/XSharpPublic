@@ -181,9 +181,11 @@ Earlier X# versions applied `SET FILTER` to some SQL sources. **Move any restric
 
 An active filter can still restrict which optimizations are available. Ordinary xBase navigation honors the filter during SQL callbacks and after the statement, including after an error. Restoring a source that started at BOF can evaluate its filter to find the first visible record.
 
-Use [`XSharp.Parsers.ExpressionParser.TryParse(source, OUT VAR expression)`](../XSharp.Data/EmbeddedSql/Architecture.md#standalone-xbase-predicates) to parse a complete expression without executing it. SQL and standalone expressions share arithmetic, comparisons, calls, literals and logical precedence. Both accept dotted and bare logical operators. SQL rejects XOR during binding. The standalone planner binds signed decimal integer keys without compiling macros. X# hexadecimal and binary integer literals, including bare `0x` and `0b`, parse successfully but remain ineligible for index probes.
+Use [`XSharp.Parsers.ExpressionParser.TryParse(source, OUT VAR expression)`](../XSharp.Data/EmbeddedSql/Architecture.md#standalone-xbase-predicates) to parse a complete expression without executing it. SQL and standalone expressions share arithmetic, comparisons, calls, literals and logical precedence. Both accept dotted and bare logical operators. SQL rejects XOR during binding. The standalone planner binds typed keys without compiling macros. X# hexadecimal and binary integer literals, including bare `0x` and `0b`, parse successfully but remain ineligible for index probes.
 
-When `items` is current, the standalone planner treats `id`, `items.id`, `items->id`, `FIELD->id` and `_FIELD->id` as the same field, even when a memory variable named `id` exists. Explicit memory variables such as `m.id` and other work areas are ineligible. The standalone parser does not accept three-part names such as `FIELD->items->id`. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
+When `items` is current, the standalone planner treats `id`, `items.id`, `items->id`, `FIELD->id` and `_FIELD->id` as the same field, even when a memory variable named `id` exists. Explicit memory variables such as `m.id` can supply comparison values. References to other work areas decline optimization. The standalone parser does not accept three-part names such as `FIELD->items->id`.
+
+The planner can use Integer, Numeric and Date comparisons, logical fields and fixed-width Character equality on eligible CDX tags. An indexed part of an AND can narrow the records to recheck. The caller still applies deletion visibility and the original predicate. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
 
 ## Record position after UPDATE and DELETE
 

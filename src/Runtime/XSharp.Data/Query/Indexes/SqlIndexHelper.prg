@@ -127,6 +127,17 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         NEXT
         RETURN NULL
 
+    INTERNAL STATIC METHOD HasSimpleActiveOrder(rdd AS IRdd) AS LOGIC
+        VAR order := SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER)
+        IF order == 0
+            RETURN TRUE
+        ENDIF
+        IF !TryValidateOrderBase(order, FALSE, OUT VAR expression, OUT VAR _)
+            RETURN FALSE
+        ENDIF
+        VAR pos := rdd:FieldIndex(expression)
+        RETURN pos > 0 .AND. String.Equals(rdd:GetField(pos):Name, expression, StringComparison.OrdinalIgnoreCase)
+
     PRIVATE STATIC METHOD IsSimpleFieldOrderNumber(orderNumber AS LONG, fieldName AS STRING) AS LOGIC
         IF !TryValidateOrderBase(orderNumber, FALSE, OUT VAR keyExpression, OUT VAR _)
             RETURN FALSE

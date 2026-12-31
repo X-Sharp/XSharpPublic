@@ -221,6 +221,9 @@ CLASS DbTableFileSwap
 
     PUBLIC STATIC METHOD CaptureArea(rdd AS IRdd, fault AS Action<STRING,STRING>, restoreCursor := NULL AS Action<IRdd>, ;
         restoreNames := NULL AS Action<IRdd>, candidateTags := NULL AS HashSet<STRING>) AS Action
+        IF rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+            THROW Error{"Disable buffering before changing the schema of " + rdd:Alias}
+        ENDIF
         // The recovery action cannot reopen attached aliases as independent exclusive files.
         IF CoreDb.HasAttachedStorage(rdd)
             THROW DbTransactionManager.CreateError(1708u, "File is open in another work area.")

@@ -28,6 +28,13 @@ CLASS SqlBufferingTests
             SELECT qty FROM edits WITH (BUFFERING = .T.) ORDER BY id INTO CURSOR got
             Check.Equal(3, (INT)RecCount())
             Check.Equal(92, (INT)FieldGet(1))
+            SELECT q.qty FROM (SELECT qty FROM edits WITH (BUFFERING = .T.) WHERE id = 1) q ;
+                UNION ALL SELECT qty FROM edits WITH (BUFFERING = .F.) WHERE id = 1 ;
+                ORDER BY qty INTO CURSOR got
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(11, (INT)FieldGet(1))
+            SKIP
+            Check.Equal(92, (INT)FieldGet(1))
             SELECT a.qty AS stored, b.qty AS pending FROM edits a WITH (BUFFERING = .F.) ;
                 JOIN edits b WITH (BUFFERING = .T.) ON a.id = b.id ORDER BY a.id INTO CURSOR got
             Check.Equal(2, (INT)RecCount())
@@ -62,6 +69,31 @@ CLASS SqlBufferingTests
             SELECT qty FROM edits WITH (BUFFERING = .T.) INTO CURSOR got
             Check.Equal(99, (INT)FieldGet(1))
             Check.Equal(99, (INT)CurVal("qty", "edits"))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingDeleteAndSchema() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            SET MULTILOCKS ON
+            SET DELETED ON
+            SET SQLBUFFERING OFF
+            Check.True(CursorSetProp("Buffering", 5))
+            DELETE FROM edits WHERE id = 1
+            Check.Equal(1, (INT)_TALLY)
+            SELECT id FROM edits WHERE id IN (SELECT id FROM edits WITH (BUFFERING = .T.)) INTO CURSOR got
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(2, (INT)FieldGet(1))
+            SELECT id FROM edits INTO CURSOR got
+            Check.Equal(2, (INT)RecCount())
+            DbSelectArea("edits")
+            Check.Throws<Error>((System.Action){ =>
+                ALTER TABLE edits ADD COLUMN extra I
+            })
+            Check.Equal(2, (INT)FCount())
+            Check.Equal(1, TableRevert(TRUE))
         }, FALSE)
 END CLASS
 END NAMESPACE

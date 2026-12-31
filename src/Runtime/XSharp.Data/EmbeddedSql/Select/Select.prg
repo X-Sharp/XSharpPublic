@@ -34,6 +34,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
         RETURN selectCtx
 
     STATIC METHOD ExecuteSelect(selectCtx AS FoxSelectContext) AS VOID
+        USING VAR statement := SqlCommandPolicy.EnterStatement()
         // A parsed SELECT without a destination exposes the same cursor as the command.
         IF String.IsNullOrEmpty(selectCtx:TargetCursor) .AND. String.IsNullOrEmpty(selectCtx:TargetArray) .AND. ;
             String.IsNullOrEmpty(selectCtx:TargetTable)

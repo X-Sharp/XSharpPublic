@@ -181,7 +181,9 @@ Earlier X# versions applied `SET FILTER` to some SQL sources. **Move any restric
 
 An active filter can still restrict which optimizations are available. Ordinary xBase navigation honors the filter during SQL callbacks and after the statement, including after an error. Restoring a source that started at BOF can evaluate its filter to find the first visible record.
 
-Use [`XSharp.Parsers.ExpressionParser.TryParse(source, OUT VAR expression)`](../XSharp.Data/EmbeddedSql/Architecture.md#standalone-xbase-predicates) to parse a complete expression without executing it. SQL and standalone expressions share arithmetic, comparisons, calls, literals and logical precedence. Both accept dotted and bare logical operators. SQL rejects XOR during binding. The standalone planner binds signed decimal integer keys without compiling macros. X# hexadecimal and binary integer literals, including bare `0x` and `0b`, parse successfully but remain ineligible for index probes. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
+Use [`XSharp.Parsers.ExpressionParser.TryParse(source, OUT VAR expression)`](../XSharp.Data/EmbeddedSql/Architecture.md#standalone-xbase-predicates) to parse a complete expression without executing it. SQL and standalone expressions share arithmetic, comparisons, calls, literals and logical precedence. Both accept dotted and bare logical operators. SQL rejects XOR during binding. The standalone planner binds signed decimal integer keys without compiling macros. X# hexadecimal and binary integer literals, including bare `0x` and `0b`, parse successfully but remain ineligible for index probes.
+
+When `items` is current, the standalone planner treats `id`, `items.id`, `items->id`, `FIELD->id` and `_FIELD->id` as the same field, even when a memory variable named `id` exists. Explicit memory variables such as `m.id` and other work areas are ineligible. The standalone parser does not accept three-part names such as `FIELD->items->id`. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
 
 ## Record position after UPDATE and DELETE
 

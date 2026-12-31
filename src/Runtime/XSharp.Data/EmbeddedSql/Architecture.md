@@ -535,7 +535,9 @@ The [common grammar](../Parser/ExpressionParser.Grammar.prg) covers names, quali
 
 [`SQLParser`](../Parser/Sql/SQLParser.prg) extends the grammar with SQL clauses, subqueries, aggregate calls, casts and predicates such as IN, LIKE and BETWEEN. SQL binding rejects XOR. The [dialect evaluator](Expressions/DialectEvaluator.prg) resolves logical constant abbreviations after field and variable lookup and selects the power operation for AUTOINC.
 
-[`XBasePredicateBinder.Bind`](../Query/XBasePredicateBinder.prg) checks index eligibility separately. It accepts logical constants and combinations of integer comparisons using `=`, `==`, `<`, `<=`, `>` and `>=`. Bare names may refer to locals. The binder requires an explicit `FIELD->` or current alias with `->` and a nonnullable four-byte Integer or zero-decimal Numeric of at most nine digits. Numeric keys require zero FloatDelta and exclude zero bounds. [`XBasePredicateOptimizer.TryGetCandidates`](../Query/XBasePredicateOptimizer.prg) can use a single bounded probe for `FIELD->Id >= 5 .AND. items->Id < 12` when `items` is current.
+[`XBasePredicateBinder.Bind`](../Query/XBasePredicateBinder.prg) resolves bare names as fields of the current work area. It accepts the current alias with `.` or `->` and the explicit prefixes `FIELD->` and `_FIELD->`. It strips identifier escapes for lookup and maps alternate field names to the physical name only when both resolve to the same ordinal. Each call binds against the current schema without changing the parsed tree. Explicit memory variables, missing fields and other work areas decline optimization.
+
+The binder accepts logical constants and combinations of integer comparisons using `=`, `==`, `<`, `<=`, `>` and `>=`. Fields must be nonnullable four-byte Integer or zero-decimal Numeric of at most nine digits. Numeric keys require zero FloatDelta and exclude zero bounds. [`XBasePredicateOptimizer.TryGetCandidates`](../Query/XBasePredicateOptimizer.prg) can use a single bounded probe for `id >= 5 .AND. items.id < 12` when `items` is current.
 
 [`ExpressionAnalysis`](../Parser/ExpressionAnalysis.prg) recognizes signed integer literals and normalizes operators for both SQL and standalone predicates. Standalone probes use `SqlIndexBinding.IntegerLiterals` throughout term selection. They convert decimal integer literals directly to Integer or Numeric keys without invoking the macro compiler. The parser accepts X# hexadecimal and binary prefixes, including bare `0x` and `0b`, but these forms decline index optimization.
 
@@ -543,7 +545,7 @@ The binder validates both operands before folding constants. A constant predicat
 
 The optimizer shares [candidate probes](../Query/Candidates/BitmapAccess.prg) with SQL. It requires optimization enabled, a stable exclusive DBFCDX or DBFVFP area with at least 1,024 records, no transaction, active order, filter or relations, and SET DELETED OFF. A declined plan leaves the caller's scan intact. A successful bitmap holds physical record numbers and can be empty. Propagate read errors and recheck the original block on candidates.
 
-Only use trusted predicate source for a stable operation. A filter description can differ from its block, and a DbEval action can change later rows. Neither consumer uses this internal path yet. [Shared tests](../../TestSupport/XBasePredicateTests.prg) compare bitmaps with codeblocks compiled in each dialect.
+Only use trusted predicates with field-first semantics for a stable operation. A compiled block can capture a local called `id` or read an object member called `items.id`. If its binding differs, scanning only the candidates could omit matching records. A filter description can also differ from its block, and a DbEval action can change later rows. Neither consumer uses this internal path yet. [Shared tests](../../TestSupport/XBasePredicateTests.prg) compare bitmaps with codeblocks compiled in each dialect.
 
 ### Index access contracts
 

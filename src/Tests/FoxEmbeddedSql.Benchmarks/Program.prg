@@ -456,6 +456,9 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
     TRY
         RuntimeState.Optimize := TRUE
         measure("items->id=5", 64)
+        measure("id=5", 64)
+        measure("items.id=5", 64)
+        measure("id>=5 .AND. items.id<8", 192)
         measure("items->id=(-5)", 0)
         measure(".NOT..N. .AND. items->id=5 .OR. .F.", 64)
         measure("items->id=5 .AND. .F.", 0)

@@ -9,6 +9,7 @@ USING System.Reflection
 USING XSharp
 USING XSharp.Data
 USING XSharp.Parsers
+USING XSharp.RDD.Enums
 USING Xunit
 USING Check := Xunit.Assert
 
@@ -212,6 +213,60 @@ PUBLIC CLASS XBasePredicateTests
         Check.Equal(original, expression:ToString())
         RETURN
 
+    PRIVATE STATIC METHOD VerifyFieldNames(path AS STRING, driver AS STRING, kind AS STRING, width AS INT) AS VOID
+        PRIVATE id := 999
+        Check.Equal(999, (INT)MemVarGet("id"))
+        Verify("Id = 5", {|| __VarGet("id") = 5})
+        Verify("5 == (ItEmS . Id)", {|| 5 == items->id})
+        Verify("(-7) < (@@id) .AND. @@items.@@id <= 9", {|| -7 < FIELD->id .AND. FIELD->id <= 9})
+        Verify("id=1.OR.FIELD->id=3.OR.items.id=1", {|| FIELD->id = 1 .OR. FIELD->id = 3})
+        Verify(".NOT. (id=5 .XOR. items.other=1)", {|| .NOT. (FIELD->id = 5 .XOR. FIELD->other = 1)})
+
+        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+        VAR alternate := Parse("items.alternate_name = 1")
+        Check.Null(Candidates(alternate))
+        TRY
+            rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, "alternate_name")
+            Check.Equal(Candidates(Parse("id = 1")):CountMatches(), Candidates(alternate):CountMatches())
+            Verify("alternate_name > -7 AND id <= 9", {|| FIELD->id > -7 .AND. FIELD->id <= 9})
+            rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, "and")
+            Check.Null(Candidates(alternate))
+            Verify("items.@@and = 5", {|| FIELD->id = 5})
+            rdd:FieldInfo(2, DbFieldInfo.DBS_ALIAS, "alternate_name")
+            Check.Equal(Candidates(Parse("other = 1")):CountMatches(), Candidates(alternate):CountMatches())
+        FINALLY
+            rdd:FieldInfo(1, DbFieldInfo.DBS_ALIAS, String.Empty)
+            rdd:FieldInfo(2, DbFieldInfo.DBS_ALIAS, String.Empty)
+        END TRY
+
+        // Rebind the same syntax in another area, even when its alias is a memory qualifier.
+        VAR bare := Parse("id = 1")
+        VAR dotted := Parse("items.id = 1")
+        VAR count := Candidates(bare):CountMatches()
+        Check.Equal(count, Candidates(dotted):CountMatches())
+        VAR previous := Select()
+        VAR second := System.IO.Path.ChangeExtension(path, "second.dbf")
+        Check.True(DbCreate(second, {{"id", kind, width, 0}}, driver, TRUE, "MEMV"))
+        TRY
+            FOR VAR i := 1 TO 1024
+                DbAppend()
+                FieldPut(1, i)
+            NEXT
+            Check.True(OrdCreate(second + ".cdx", "byid", "id", {|| FieldGet(1)}, FALSE))
+            OrdSetFocus(0)
+            Check.Equal(1, Candidates(bare):CountMatches())
+            Check.Null(Candidates(dotted))
+            Check.Null(Candidates(Parse("items->id = 1")))
+            Check.Null(Candidates(Parse("memv->id = 1")))
+            Check.Null(Candidates(Parse("@@MEMV.id = 1")))
+        FINALLY
+            DbCloseArea()
+            DbSelectArea(previous)
+        END TRY
+        Check.Equal(count, Candidates(bare):CountMatches())
+        Check.Equal(count, Candidates(dotted):CountMatches())
+        RETURN
+
     PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID
         VAR previous := RuntimeState.Optimize
         VAR previousDelta := RuntimeState.FloatDelta
@@ -230,6 +285,8 @@ PUBLIC CLASS XBasePredicateTests
             DbGoTop()
             VAR expression := Parse("items->id = 5")
             Check.Null(Candidates(expression))
+            Check.Null(Candidates(Parse("id = 5")))
+            Check.Null(Candidates(Parse("items.id = 5")))
             IF driver == "DBF" .OR. driver == "DBFNTX"
                 Check.Null(Candidates(Parse(".T.")))
                 RETURN
@@ -268,6 +325,8 @@ PUBLIC CLASS XBasePredicateTests
             Check.Equal("items->id = 5", DbFilter())
             DbClearFilter()
             FOREACH VAR source IN <STRING>{"missing = 5", "m->id = 5", "otherarea->id = 5", "items->missing = 5", ;
+                    "m.id = 5", "memvar->id = 5", "_memvar.id = 5", "FIELD.id = 5", "_FIELD.id = 5", ;
+                    "items.missing = 5", "label = 1", "other = 3", ".T. OR items.missing = 5", ;
                     "id", ".NULL.", "items->id = .T.", "items->id = 2147483648", "items->id=1.5.AND..T.", ;
                     "items->id = 0x", "items->id = 0b", "items->id = 0x0F", "items->id = 0b101", ;
                     "items->id = 0xU", "items->id = 0bU", "items->id = 0x1L", "items->id = 0b1U", ;
@@ -295,6 +354,8 @@ PUBLIC CLASS XBasePredicateTests
             FieldPut(1, 5)
             FieldPut(2, 1)
             Check.True(OrdCreate(path + ".cdx", "byother", "other", {|| FieldGet(2)}, FALSE))
+            OrdSetFocus(0)
+            VerifyFieldNames(path, driver, kind, width)
             FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
                 OrdDescend("byid",, descending)
                 OrdSetFocus(0)

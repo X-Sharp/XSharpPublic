@@ -235,6 +235,7 @@ PUBLIC CLASS XBasePredicateTests
                 RETURN
             ENDIF
             // These folds need no tags. Unsafe field bindings must still decline.
+            Verify(".F. .AND. id = 5", {|| .F. .AND. FIELD->id = 5})
             Verify(".T..AND..NOT..N.", {|| .T. .AND. .NOT. .N.})
             Verify(".y. .XOR. .T.", {|| .Y. .XOR. .T.})
             Verify("items->id = 5 .AND. .F.", {|| items->id = 5 .AND. .F.})
@@ -266,15 +267,15 @@ PUBLIC CLASS XBasePredicateTests
             Check.Null(Candidates(expression))
             Check.Equal("items->id = 5", DbFilter())
             DbClearFilter()
-            FOREACH VAR source IN <STRING>{"id = 5", "m->id = 5", "otherarea->id = 5", "items->missing = 5", ;
+            FOREACH VAR source IN <STRING>{"missing = 5", "m->id = 5", "otherarea->id = 5", "items->missing = 5", ;
                     "id", ".NULL.", "items->id = .T.", "items->id = 2147483648", "items->id=1.5.AND..T.", ;
                     "items->id = 0x", "items->id = 0b", "items->id = 0x0F", "items->id = 0b101", ;
                     "items->id = 0xU", "items->id = 0bU", "items->id = 0x1L", "items->id = 0b1U", ;
-                    "items->id = 1.5", "items->id = SomeCall()", "items->id + 1 = 2", "items.id = 5", ;
+                    "items->id = 1.5", "items->id = SomeCall()", "items->id + 1 = 2", "otherarea.id = 5", ;
                     "items->id != 5", "items->id # 5", "items->id <> 5", "'x' $ items->label", ;
                     ".F. .AND. SomeCall()", ".T. OR items->id != 5", "SomeCall() XOR .T.", ;
                     "items->label = 1", "items->other = 3", "items->id = 5 .OR. items->other = 3", ;
-                    ".F. .AND. id = 5", "items->missing = 5 .OR. .T.", ".T. .OR. items->label = 1", ;
+                    ".F. .AND. missing = 5", "items->missing = 5 .OR. .T.", ".T. .OR. items->label = 1", ;
                     ".NOT. (items->id = 5 .AND. items->other = 1)", "items->id = 5 .XOR. items->other = 1"}
                 VAR unsupported := Parse(source)
                 Check.NotNull(unsupported)
@@ -301,6 +302,10 @@ PUBLIC CLASS XBasePredicateTests
                 DbSkip(-1)
                 Check.NotNull(Candidates(expression))
                 DbGoTo(42)
+                Verify("id = 1", {|| FIELD->id = 1})
+                Verify("items.id = 1", {|| items->id = 1})
+                Verify("_FIELD->id = 1", {|| _FIELD->id = 1})
+                Verify("id >= 5 .AND. items.id < 12", {|| FIELD->id >= 5 .AND. items->id < 12})
                 Verify("items->id = (+5)", {|| items->id = 5})
                 Verify("(-7) < items->id .AND. items->id <= (+9)", {|| -7 < items->id .AND. items->id <= 9})
                 Verify("items->id = -5 .OR. (+7) == items->id", {|| items->id = -5 .OR. 7 == items->id})

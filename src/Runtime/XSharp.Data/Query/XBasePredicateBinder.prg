@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Generic
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
@@ -12,6 +13,11 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL STATIC CLASS XBasePredicateBinder
+    // The compiler recognizes abbreviated memory-variable qualifiers in several dialects.
+    PRIVATE STATIC INITONLY ReservedAliases := HashSet<STRING>{<STRING>{ ;
+        "M", "MEMV", "MEMVA", "MEMVAR", "_MEM", "_MEMV", "_MEMVA", "_MEMVAR", "_UNKNOWN"}, ;
+        StringComparer.OrdinalIgnoreCase} AS HashSet<STRING>
+
     // Validate both sides before folding. A constant must never hide an unsafe binding.
     INTERNAL STATIC METHOD Bind(expression AS SqlExpressionContext, rdd AS IRdd) AS SqlExpressionContext
         expression := SqlExpressionContext.Unwrap(expression)
@@ -41,7 +47,10 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             ENDIF
             RETURN pair
         ENDIF
-        RETURN IIF(CanBindField(ComparisonField(expression), rdd), expression, NULL)
+        IF expression IS SqlCompareExpressionContext VAR cmp
+            RETURN BindComparison(cmp, rdd)
+        ENDIF
+        RETURN NULL
 
     PRIVATE STATIC METHOD Fold(op AS XTokenType, literal AS SqlLiteralExpressionContext, ;
         other AS SqlExpressionContext) AS SqlExpressionContext
@@ -67,47 +76,79 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         ENDIF
         RETURN SqlPrefixExpressionContext{}{Op := XToken{NULL, XTokenType.NOT, 0, 0, NULL, XChannel.Default}, Expr := expression}
 
-    PRIVATE STATIC METHOD ComparisonField(expression AS SqlExpressionContext) AS SqlNameExpressionContext
-        IF expression IS SqlCompareExpressionContext VAR cmp
-            SWITCH cmp:Op:Type
-            CASE XTokenType.EQ
-            CASE XTokenType.EEQ
-            CASE XTokenType.LT
-            CASE XTokenType.LTE
-            CASE XTokenType.GT
-            CASE XTokenType.GTE
-                NOP
-            OTHERWISE
-                RETURN NULL
-            END SWITCH
-            IF ExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)
-                RETURN SqlExpressionContext.Unwrap(cmp:Left) ASTYPE SqlNameExpressionContext
-            ENDIF
-            IF ExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _)
-                RETURN SqlExpressionContext.Unwrap(cmp:Right) ASTYPE SqlNameExpressionContext
-            ENDIF
+    PRIVATE STATIC METHOD BindComparison(cmp AS SqlCompareExpressionContext, rdd AS IRdd) AS SqlExpressionContext
+        VAR op := cmp:Op:Type
+        IF op != XTokenType.EQ .AND. op != XTokenType.EEQ .AND. !QueryOptimizer.IsRangeOperator(op)
+            RETURN NULL
         ENDIF
-        RETURN NULL
+        VAR fieldOnLeft := ExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)
+        IF !fieldOnLeft .AND. !ExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _)
+            RETURN NULL
+        ENDIF
+        VAR operand := SqlExpressionContext.Unwrap(IIF(fieldOnLeft, cmp:Left, cmp:Right))
+        IF !(operand IS SqlNameExpressionContext VAR name)
+            RETURN NULL
+        ENDIF
+        VAR bound := BindField(name, rdd)
+        IF bound == NULL
+            RETURN NULL
+        ENDIF
+        IF bound == name
+            RETURN cmp
+        ENDIF
+        RETURN SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, cmp:Left), Op := cmp:Op, ;
+            Right := IIF(fieldOnLeft, cmp:Right, bound)}
 
-    // A bare identifier may refer to a captured local even when a field exists.
-    PRIVATE STATIC METHOD CanBindField(name AS SqlNameExpressionContext, rdd AS IRdd) AS LOGIC
-        IF name == NULL .OR. name:Tokens == NULL .OR. name:Tokens:Count != 3 .OR. name:Tokens[1]:Type != XTokenType.ALIAS .OR. ;
-           (!String.Equals(name:Table, "FIELD", StringComparison.OrdinalIgnoreCase) .AND. ;
-            !String.Equals(name:Table, rdd:Alias, StringComparison.OrdinalIgnoreCase)) .OR. ;
-           String.Equals(name:Table, "MEMVAR", StringComparison.OrdinalIgnoreCase) .OR. ;
-           String.Equals(name:Table, "_MEMVAR", StringComparison.OrdinalIgnoreCase)
-            RETURN FALSE
+    PRIVATE STATIC METHOD BindField(name AS SqlNameExpressionContext, rdd AS IRdd) AS SqlExpressionContext
+        IF !TargetsCurrentArea(name, rdd:Alias)
+            RETURN NULL
         ENDIF
-        VAR pos := rdd:FieldIndex(name:Name)
+        VAR pos := rdd:FieldIndex(Identifier(name:Name))
         IF pos <= 0
-            RETURN FALSE
+            RETURN NULL
         ENDIF
         VAR field := rdd:GetField(pos)
         // Classic DBFCDX stores integral values in Numeric columns. The
         // shared key binder also rejects signed-zero boundaries for these.
-        RETURN !field:IsNullable .AND. ((field:FieldType == DbFieldType.Integer .AND. field:Length == 4) .OR. ;
-            (field:FieldType == DbFieldType.Number .AND. field:Decimals == 0 .AND. field:Length <= 9 .AND. ;
-             RuntimeState.FloatDelta == 0))
+        VAR integral := field:FieldType == DbFieldType.Integer .AND. field:Length == 4
+        VAR numericKey := field:FieldType == DbFieldType.Number .AND. field:Decimals == 0 .AND. ;
+            field:Length <= 9 .AND. RuntimeState.FloatDelta == 0
+        IF field:IsNullable .OR. !(integral .OR. numericKey)
+            RETURN NULL
+        ENDIF
+
+        // Give the index planner one physical field identity without changing the parsed tree.
+        VAR physical := String.Equals(name:Name, field:Name, StringComparison.OrdinalIgnoreCase)
+        IF physical .AND. String.Equals(name:Table, rdd:Alias, StringComparison.OrdinalIgnoreCase)
+            RETURN name
+        ENDIF
+        IF !physical .AND. rdd:FieldIndex(field:Name) != pos
+            RETURN NULL
+        ENDIF
+        RETURN SqlNameExpressionContext{}{Table := rdd:Alias, Name := field:Name, Tokens := name:Tokens}
+
+    PRIVATE STATIC METHOD Identifier(text AS STRING) AS STRING
+        RETURN IIF(text:StartsWith("@@", StringComparison.Ordinal), text:Substring(2), text)
+
+    PRIVATE STATIC METHOD TargetsCurrentArea(name AS SqlNameExpressionContext, current AS STRING) AS LOGIC
+        IF name:Tokens == NULL
+            RETURN FALSE
+        ENDIF
+        IF name:Tokens:Count == 1
+            RETURN String.IsNullOrEmpty(name:Table)
+        ENDIF
+        IF name:Tokens:Count != 3
+            RETURN FALSE
+        ENDIF
+        VAR separator := name:Tokens[1]:Type
+        VAR qualifier := Identifier(name:Table)
+        IF separator == XTokenType.ALIAS .AND. ;
+           (String.Equals(qualifier, "FIELD", StringComparison.OrdinalIgnoreCase) .OR. ;
+            String.Equals(qualifier, "_FIELD", StringComparison.OrdinalIgnoreCase))
+            RETURN TRUE
+        ENDIF
+        RETURN (separator == XTokenType.ALIAS .OR. separator == XTokenType.DOT) .AND. ;
+            String.Equals(qualifier, current, StringComparison.OrdinalIgnoreCase) .AND. !ReservedAliases:Contains(qualifier)
 END CLASS
 
 END NAMESPACE

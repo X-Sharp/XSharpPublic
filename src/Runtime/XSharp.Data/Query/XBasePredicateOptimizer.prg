@@ -13,8 +13,8 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Query
 
-// The caller must own the predicate's source and keep the work area stable
-// until it has rechecked the original block on all candidate records.
+// The caller must supply trusted source with field-first semantics and keep
+// the work area stable until it has rechecked the original block on candidates.
 INTERNAL STATIC CLASS XBasePredicateOptimizer
     INTERNAL STATIC METHOD TryGetCandidates(rdd AS IRdd, predicate AS SqlExpressionContext, ;
         candidates OUT RecordBitmap) AS LOGIC
@@ -42,7 +42,6 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             RETURN TRUE
         ENDIF
         VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
-        aliases["FIELD"] := rdd:Alias
         aliases[rdd:Alias] := rdd:Alias
         VAR remaining := SqlCdxProbe.SmallCandidateLimit
         candidates := Probe(bound, rdd, records, aliases, REF remaining)

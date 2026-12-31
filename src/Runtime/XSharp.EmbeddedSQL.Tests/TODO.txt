@@ -66,7 +66,7 @@
 [P2][BUFFERING] Support CursorAdapter update commands, callbacks and batch submission.
 [P2][BUFFERING] Extend AERROR() to multirow diagnostics and provider-specific error details.
 [P2][BUFFERING] Verify DBC trigger execution order and GETNEXTMODIFIED() trigger suppression beyond built-in rules.
-[P2][BUFFERING] Verify buffered relation movement and traversal when CDX scopes change during a scan.
+[P2][BUFFERING] Verify buffered traversal when CDX scopes change during a scan.
 [P2][BUFFERING] Verify buffered bulk commands, raw record writes and memo imports against VFP.
 [P2][BUFFERING] Measure large SELECT snapshots and evaluate shared submitted readers with per-source edits.
 [P2][BUFFERING] Merge sparse buffered key changes with CDX traversal for large ordered tables.

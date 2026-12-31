@@ -747,6 +747,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                     IF column:IsMemo
                         SELF:StageRuleValue(column, SELF:_submittingAppend:Memos[index])
                     ENDIF
+                    // Buffered fields were checked on assignment or when leaving the row.
+                    LOOP
                 ELSEIF SELF:_appendValueAt != NULL .AND. supplied:Invoke(index)
                     SELF:StageRuleValue(column, SELF:_appendValueAt:Invoke(index))
                 ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT VAR value)

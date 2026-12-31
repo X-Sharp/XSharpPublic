@@ -1019,5 +1019,54 @@ CLASS BufferingTests
             Check.Equal(1, (INT)ALen(rejected, 2))
             Check.Equal(7, (INT)CurVal("id", "edits"))
         }, FALSE)
+
+    [Theory];
+    [InlineData(3)];
+    [InlineData(5)];
+    METHOD BufferingMemoAssignment(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, notes M NOT NULL, remarks M NULL)
+            INSERT INTO edits VALUES (1, "keep", "done")
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.Equal(9u, Check.ThrowsAny<Error>((Action){ => FieldPut(2, 123) }):SubCode)
+            Check.Equal(1581u, Check.ThrowsAny<Error>((Action){ => FieldPut(2, DBNull.Value) }):SubCode)
+            Check.Equal("1111", (STRING)GetFldState(-1))
+            Check.Equal("keep", (STRING)FieldGet(2))
+            FieldPut(3, DBNull.Value)
+            Check.True(IsNull(FieldGet(3)))
+            Check.Equal("1112", (STRING)GetFldState(-1))
+            Check.True(TableUpdate())
+            Check.True(IsNull(FieldGet(3)))
+            DbAppend()
+            Check.Equal(9u, Check.ThrowsAny<Error>((Action){ => FieldPut(2, FALSE) }):SubCode)
+            Check.Equal("3333", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert())
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingAcceptedFieldRules() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (qty I CHECK qty <= ceilingval ERROR "too much", ceilingval I)
+            INSERT INTO edits VALUES (0, 10)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(1, 9)
+            FieldPut(2, 5)
+            Check.True(TableUpdate())
+            Check.Equal(9, (INT)CurVal("qty"))
+            DbAppend()
+            FieldPut(2, 20)
+            FieldPut(1, 12)
+            FieldPut(2, 10)
+            Check.True(TableUpdate())
+            Check.Equal(12, (INT)CurVal("qty"))
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => FieldPut(1, 30) }):SubCode)
+            Check.False(TableUpdate())
+            FieldPut(2, 35)
+            Check.Equal(2, (INT)GetNextModified(0))
+            FieldPut(2, 20)
+            Check.True(TableUpdate())
+        }, FALSE)
 END CLASS
 END NAMESPACE

@@ -277,6 +277,9 @@ FUNCTION SetFldState(uField, nFieldState, uArea) AS LOGIC CLIPPER
             RETURN FALSE
         ENDIF
         VAR buffer := _RequireBuffer(nArea)
+        IF (nState >= 3) != (buffer:FieldState(0, 0) >= 3)
+            THROW DbTransactionManager.CreateError(11u, "Function argument value, type, or count is invalid.")
+        ENDIF
         LOCAL nCount := (int)FCount() AS INT
         IF IsString(uField)
             VAR nFld := CoreDb.CWA(__FUNCTION__):FieldIndex((STRING) uField)

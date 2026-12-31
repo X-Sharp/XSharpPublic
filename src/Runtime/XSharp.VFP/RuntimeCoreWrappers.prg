@@ -389,6 +389,15 @@ FUNCTION Set(cSETCommand, newValue) AS USUAL CLIPPER
         IF IsString(cSETCommand) .AND. IsNumeric(newValue) .AND. __VfpSetMode((STRING) cSETCommand, (LONG) newValue, OUT uResult)
             RETURN uResult
         ENDIF
+        IF ((IsNumeric(cSETCommand) .AND. (INT)cSETCommand == (INT)Set.MultiLocks) .OR. ;
+                (IsString(cSETCommand) .AND. VfpSettings.FullName((STRING)cSETCommand) == "MULTILOCKS")) .AND. ;
+                ((IsLogic(newValue) .AND. !(LOGIC)newValue) .OR. (IsString(newValue) .AND. String.Equals((STRING)newValue, "OFF", StringComparison.OrdinalIgnoreCase)))
+            FOREACH VAR number IN RuntimeState.Workareas:OpenAliases:Values
+                IF RuntimeState.Workareas:GetRDD(number) IS XSharp.RDD.IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+                    THROW XSharp.RDD.DbTransactionManager.CreateError(1589u, "Table or row buffering requires SET MULTILOCKS ON.")
+                ENDIF
+            NEXT
+        ENDIF
         RETURN XSharp.RT.Functions.Set(cSETCommand, newValue)
     ENDIF
     IF IsString(cSETCommand)

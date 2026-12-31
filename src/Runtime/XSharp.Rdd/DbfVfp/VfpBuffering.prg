@@ -351,7 +351,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
     END PROPERTY
 
     PUBLIC METHOD SetBufferMode(mode AS INT) AS LOGIC
-        IF mode == SELF:BufferMode
+        IF mode == 1 .AND. SELF:_edits == NULL
             RETURN TRUE
         ENDIF
         IF mode < 1 .OR. mode > 5 .OR. SELF:GetType() != TYPEOF(DBFVFP) .OR. SELF:IsAttachedReader
@@ -362,6 +362,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         ENDIF
         IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
             RETURN FALSE
+        ENDIF
+        IF mode >= 4 .AND. SELF:BufferMode >= 4
+            SELF:_edits:Mode := mode
+            RETURN TRUE
         ENDIF
         IF SELF:RejectPendingEdits("CURSORSETPROP") .OR. !SELF:GoCold()
             RETURN FALSE
@@ -708,9 +712,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             RETURN FALSE
         ENDIF
         LOCAL failure := NULL AS Exception
-        VAR start := SELF:_RecNo
-        VAR records := IIF(rows == 0, <DWORD>{start}, edits:Rows:Keys:ToArray())
-        LOCAL failed := NULL AS VfpEdit
+        VAR records := IIF(rows == 0, <DWORD>{SELF:_RecNo}, edits:Rows:Keys:ToArray())
+        LOCAL rejected := NULL AS VfpEdit
+        LOCAL failed := FALSE AS LOGIC
         FOREACH VAR record IN records
             IF !edits:Rows:TryGetValue(record, OUT VAR row)
                 LOOP
@@ -724,11 +728,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
                     edits:Rows:Remove(record)
                     IF append
                         edits:Appended--
-                        IF start == record
-                            start := SELF:_RecNo
-                        ENDIF
                     ENDIF
+                    rejected := NULL
                     IF !ok
+                        failed := TRUE
                         failure := RuntimeState.LastRddError
                         EXIT
                     ENDIF
@@ -738,25 +741,29 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
                 SELF:_edits := edits
                 SELF:_BufferValid := FALSE
             END TRY
-            failed ??= row
+            failed := TRUE
+            rejected := row
             failure := RuntimeState.LastRddError
             failures?:Add(row:Identity)
             IF rows != 2 .OR. SELF:_appendUncertain
                 EXIT
             ENDIF
         NEXT
+        VAR position := SELF:_RecNo
         SELF:RefreshBufferCount()
-        IF failed != NULL
-            VAR rejected := edits:Rows:First({ item => item:Value == failed })
-            SUPER:GoTo(rejected:Key)
+        // Mode 1 stops at the first rejection, mode 2 stays on the last attempt.
+        // A rejected append may have moved when earlier rows were accepted.
+        IF rejected != NULL
+            SUPER:GoTo(edits:Rows:First({ item => item:Value == rejected }):Key)
+        ELSEIF position != SELF:_RecNo .AND. !SUPER:GoTo(position)
+            // Appends can occupy the former virtual slot of an unsubmitted row.
+            RETURN FALSE
+        ENDIF
+        IF failed
             RuntimeState.LastRddError := failure
             RETURN FALSE
         ENDIF
-        IF failure != NULL
-            RuntimeState.LastRddError := failure
-            RETURN FALSE
-        ENDIF
-        RETURN SELF:_RecNo == start .OR. SUPER:GoTo(start)
+        RETURN TRUE
 
     PRIVATE METHOD LockBufferRecord() AS LOGIC
         VAR info := DbLockInfo{}

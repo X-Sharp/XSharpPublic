@@ -57,6 +57,7 @@ FUNCTION TableRevert(lAllRows, uArea) AS LONG CLIPPER
     ENDIF
     RETURN buffer:RevertRows(!IsNil(lAllRows) .AND. (LOGIC)lAllRows)
 
+[NeedsAccessToLocals(TRUE)];
 [FoxProFunction("TABLEUPDATE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
     VAR number := _ResolveTransactionArea(uArea, __FUNCTION__)
@@ -68,13 +69,21 @@ FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
     IF rows < 0 .OR. rows > 2
         THROW Error.ArgumentError(__FUNCTION__, nameof(nRows), 1, {nRows})
     ENDIF
-    VAR failures := IIF(rows == 2 .AND. IsString(cErrorArray), List<INT>{}, NULL)
+    VAR failures := IIF(IsString(cErrorArray) .AND. !String.IsNullOrWhiteSpace((STRING)cErrorArray), List<INT>{}, NULL)
     VAR previous := RuntimeState.CurrentWorkarea
     TRY
         RuntimeState.CurrentWorkarea := number
         RuntimeState.LastRddError := NULL
         VAR ok := buffer:SubmitRows(rows, !IsNil(lForce) .AND. (LOGIC)lForce, failures)
-        IF failures != NULL .AND. failures:Count > 0
+        IF !ok .AND. RuntimeState.LastRddError IS Error VAR failure
+            failure:Data["TABLEUPDATE.Area"] := number
+            failure:Data["TABLEUPDATE.Alias"] := RuntimeState.Workareas:GetRDD(number):Alias:ToUpperInvariant()
+        ENDIF
+        IF failures != NULL
+            IF rows != 2 .OR. failures:Count == 0
+                failures:Clear()
+                failures:Add(-1)
+            ENDIF
             VAR name := (STRING)cErrorArray
             VAR count := (DWORD)failures:Count
             LOCAL target AS __FoxArray
@@ -106,4 +115,15 @@ FUNCTION AError(arrayName) AS USUAL CLIPPER
     FOR VAR i := 3 TO 7
         target[i] := DBNull.Value
     NEXT
+    IF failure:Data["TABLEUPDATE.Area"] IS DWORD VAR area
+        target[4] := area
+        IF failure:SubCode == 1585u
+            VAR name := (STRING)failure:Data["TABLEUPDATE.Alias"]
+            target[2] := "Update conflict in cursor '" + name + "'."
+            target[3] := name
+        ELSEIF failure:SubCode == 1582u .OR. failure:SubCode == 1583u
+            target[2] := failure:Description
+            target[3] := failure:Description
+        ENDIF
+    ENDIF
     RETURN 1

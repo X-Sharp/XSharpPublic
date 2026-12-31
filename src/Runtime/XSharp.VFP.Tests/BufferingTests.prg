@@ -70,6 +70,10 @@ CLASS BufferingTests
             LOCAL ARRAY errors[1]
             Check.Equal(1, (INT)AError(errors))
             Check.Equal(1585, (INT)errors[1])
+            Check.Equal("Update conflict in cursor 'EDITS'.", (STRING)errors[2])
+            Check.Equal("EDITS", (STRING)errors[3])
+            Check.Equal((INT)Select("edits"), (INT)errors[4])
+            Check.True(IsNull(errors[5]))
             Check.Equal(33, (INT)FieldGet(2))
             Check.True(TableUpdate(0, TRUE))
             DbSelectArea("other")
@@ -196,6 +200,7 @@ CLASS BufferingTests
             INSERT INTO edits VALUES (1, 11)
             INSERT INTO edits VALUES (2, 22)
             INSERT INTO edits VALUES (3, 33)
+            INSERT INTO edits VALUES (4, 44)
             VAR path := (STRING)DbInfo(DBI_FULLPATH)
             DbCloseArea()
             DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
@@ -203,9 +208,9 @@ CLASS BufferingTests
             SET MULTILOCKS ON
             DbSelectArea("edits")
             Check.True(CursorSetProp("Buffering", 5))
-            FOR VAR number := 1 TO 3
+            FOR VAR number := 1 TO 4
                 DbGoTo(number)
-                FieldPut(2, 40 + number)
+                FieldPut(2, 50 + number)
             NEXT
             DbSelectArea("other")
             FOR VAR number := 1 TO 3 STEP 2
@@ -215,17 +220,22 @@ CLASS BufferingTests
                 DbUnlock()
             NEXT
             DbSelectArea("edits")
-            Check.False(TableUpdate(1))
+            LOCAL ARRAY rejected[1]
+            Check.False(TableUpdate(1, FALSE, "edits", "rejected"))
+            Check.Equal(-1, (INT)rejected[1])
             Check.Equal(1, FoxRecNo())
             Check.Equal(2, (INT)GetNextModified(1))
             PRIVATE failedRows := XSharp.__FoxArray{1}
             Check.False(TableUpdate(2, FALSE, "edits", "failedRows"))
+            Check.Equal(4, FoxRecNo())
             Check.Equal(1, (INT)failedRows[1])
             Check.Equal(3, (INT)failedRows[2])
             Check.Equal(3, (INT)GetNextModified(1))
             GO 2
-            Check.Equal(42, (INT)CurVal("qty"))
-            Check.Equal(2, TableRevert(TRUE))
+            Check.Equal(52, (INT)CurVal("qty"))
+            Check.True(TableUpdate(2, TRUE, "edits", "failedRows"))
+            Check.Equal(-1, (INT)failedRows[1])
+            Check.Equal(3, FoxRecNo())
             GO TOP
             DbDelete()
             Check.True(TableUpdate())
@@ -507,5 +517,56 @@ CLASS BufferingTests
             Check.Equal(1, FoxRecNo())
             DbClearFilter()
         }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3)];
+    METHOD BufferingModeTransitions(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.Equal(1589u, Check.Throws<Error>((Action){ =>
+                SET MULTILOCKS OFF
+            }):SubCode)
+            Check.Equal("ON", (STRING)Set("MULTILOCKS"))
+            FieldPut(1, 2)
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.Equal(2, (INT)CurVal("id"))
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(1, 3)
+            Check.Equal(11u, Check.Throws<Error>((Action){ => SetFldState(1, 3) }):SubCode)
+            Check.True(CursorSetProp("Buffering", 4))
+            Check.Equal(2, (INT)OldVal("id"))
+            DbAppend()
+            Check.Equal(11u, Check.Throws<Error>((Action){ => SetFldState(1, 2) }):SubCode)
+            Check.True(SetFldState(1, 4))
+            Check.True(CursorSetProp("Buffering", 5))
+            Check.Equal(-1, FoxRecNo())
+            Check.Equal(1545u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", mode) }):SubCode)
+            Check.Equal(2, TableRevert(TRUE))
+            Check.True(CursorSetProp("Buffering", 1))
+            SET MULTILOCKS OFF
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingErrorContext() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, CHECK id > 0 ERROR "too low")
+            INSERT INTO edits VALUES (1)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(1, -1)
+            CREATE CURSOR other (id I)
+            LOCAL ARRAY rejected[1], errors[1]
+            Check.False(TableUpdate(2, FALSE, "edits", "rejected"))
+            Check.Equal(-1, (INT)rejected[1])
+            Check.Equal(1, (INT)AError(errors))
+            Check.Equal(1583, (INT)errors[1])
+            Check.Equal("too low", (STRING)errors[2])
+            Check.Equal("too low", (STRING)errors[3])
+            Check.Equal((INT)Select("edits"), (INT)errors[4])
+            Check.Equal(1, TableRevert(TRUE, "edits"))
+        }, FALSE)
+
 END CLASS
 END NAMESPACE

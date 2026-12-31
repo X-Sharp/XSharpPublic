@@ -191,7 +191,8 @@ INTERNAL STATIC CLASS SqlColumnValidation
         ENDIF
         VAR emptyContext := SqlExpressionEvaluationContext{NULL}
         FOREACH VAR bufferingExpr IN query:SourceBufferingExpressions
-            IF bufferingExpr == NULL
+            IF bufferingExpr == NULL .OR. (!SqlCommandPolicy.IsCommon .AND. SqlCommandPolicy.BufferHints != NULL .AND. ;
+                    SqlCommandPolicy.BufferHints:ContainsKey(bufferingExpr))
                 LOOP
             ENDIF
             IF SqlExpressionAnalysis.Analyze(bufferingExpr):ContainsSubquery

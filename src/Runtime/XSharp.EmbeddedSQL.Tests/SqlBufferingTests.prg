@@ -171,5 +171,54 @@ CLASS SqlBufferingTests
             Check.Equal(13, (INT)FieldGet(1))
         }, disabled)
 
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingDmlSources(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR dest (id I, qty I)
+            INSERT INTO dest VALUES (1, 10)
+            INSERT INTO dest VALUES (2, 20)
+            INSERT INTO dest VALUES (3, 30)
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            SET MULTILOCKS ON
+            SET SQLBUFFERING OFF
+            Check.True(CursorSetProp("Buffering", 5))
+            UPDATE edits SET qty = 91 WHERE id = 1
+            INSERT INTO edits VALUES (3, 33)
+            UPDATE dest SET qty = edits.qty FROM edits WHERE dest.id = edits.id
+            Check.Equal(2, (INT)_TALLY)
+            DbSelectArea("dest")
+            GO TOP
+            Check.Equal(11, (INT)FieldGet(2))
+            GO BOTTOM
+            Check.Equal(30, (INT)FieldGet(2))
+            SET SQLBUFFERING ON
+            UPDATE dest SET qty = edits.qty FROM edits WHERE dest.id = edits.id
+            Check.Equal(3, (INT)_TALLY)
+            GO BOTTOM
+            Check.Equal(33, (INT)FieldGet(2))
+            SET SQLBUFFERING OFF
+            DELETE dest FROM edits WHERE dest.id = edits.id AND edits.qty <> 11
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, TableRevert(TRUE, "edits"))
+        }, disabled)
+
+    [Theory, InlineData(2), InlineData(3)];
+    METHOD BufferingMixedRowReaders(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 99)
+            SELECT a.qty AS stored, b.qty AS changed FROM edits a WITH (BUFFERING = .F.) ;
+                JOIN edits b WITH (BUFFERING = .T.) ON a.id = b.id INTO CURSOR got
+            Check.Equal(99, (INT)FieldGet(1))
+            Check.Equal(99, (INT)FieldGet(2))
+            Check.Equal(0, TableRevert(FALSE, "edits"))
+        }, FALSE)
+
 END CLASS
 END NAMESPACE

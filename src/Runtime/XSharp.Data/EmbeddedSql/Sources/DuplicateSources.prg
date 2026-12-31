@@ -74,18 +74,18 @@ INTERNAL CLASS SqlSourceWorkAreaScope
 
         IF preferredOriginalIndex >= 0 .AND. preferredOriginalIndex < tableCount
             // The DML target keeps its statement position, even when it also appears in FROM.
-            SELF:ProcessSourceIndex(preferredOriginalIndex, claimedNames, claimedAreas, FALSE)
+            SELF:ProcessSourceIndex(preferredOriginalIndex, claimedNames, claimedAreas, TRUE)
         ENDIF
         FOR LOCAL sourceIndex := 0 AS INT TO tableCount - 1
             IF sourceIndex == preferredOriginalIndex
                 LOOP
             ENDIF
-            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas, TRUE, allowReaders, updateStorage)
+            SELF:ProcessSourceIndex(sourceIndex, claimedNames, claimedAreas, FALSE, allowReaders, updateStorage)
         NEXT
         RETURN
 
     PRIVATE METHOD ProcessSourceIndex(sourceIndex AS INT, claimedNames AS HashSet<STRING>, ;
-        claimedAreas AS HashSet<DWORD>, preservePosition AS LOGIC, ;
+        claimedAreas AS HashSet<DWORD>, isTarget AS LOGIC, ;
         allowReaders := FALSE AS LOGIC, updateStorage := NULL AS OBJECT) AS VOID
         VAR tableName := (STRING)SELF:_owner:TableList[sourceIndex]
         IF SELF:_owner:DerivedTables != NULL .AND. SELF:_owner:DerivedTables:ContainsKey(tableName)
@@ -98,7 +98,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         // A separate USE AGAIN alias can still read the rows being updated.
         VAR snapshot := updateStorage != NULL .AND. Object.ReferenceEquals(updateStorage, SqlCursor.GetStorage(existingRdd))
         VAR sequential := existingRdd != NULL .AND. SqlRddDrivers.Capabilities(existingRdd):HasFlag(SqlRddCapabilities.Sequential)
-        VAR buffered := SELF:DmlTarget == NULL .AND. !SqlCommandPolicy.IsCommon .AND. ;
+        VAR buffered := !isTarget .AND. !SqlCommandPolicy.IsCommon .AND. ;
             existingRdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
         LOCAL collides := buffered .OR. sequential .OR. snapshot .OR. requiresAliasRewrite .OR. claimedNames:Contains(tableName) .OR. ;
             (existingRdd != NULL .AND. existingRdd:Area > 0 .AND. claimedAreas:Contains(existingRdd:Area)) AS LOGIC
@@ -107,7 +107,7 @@ INTERNAL CLASS SqlSourceWorkAreaScope
             claimedNames:Add(tableName)
             IF existingRdd != NULL .AND. existingRdd:Area > 0
                 claimedAreas:Add(existingRdd:Area)
-                IF preservePosition
+                IF !isTarget
                     SELF:_positions?:Add(SqlRecordPosition{existingRdd})
                 ENDIF
             ENDIF
@@ -116,13 +116,12 @@ INTERNAL CLASS SqlSourceWorkAreaScope
 
         VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
         IF buffered
-            VAR hints := SELF:_owner:SourceBufferingExpressions
-            VAR hint := IIF(sourceIndex < hints:Count, hints[sourceIndex], NULL)
-            VAR includeEdits := RuntimeState.GetValue<LOGIC>(Set.SqlBuffering)
-            IF hint != NULL .AND. SqlCommandPolicy.BufferHints != NULL .AND. SqlCommandPolicy.BufferHints:TryGetValue(hint, OUT VAR requested)
-                includeEdits := requested
-            ENDIF
-            IF !((IVfpBuffering)existingRdd):ReadBufferView(includeEdits, ;
+            VAR includeEdits := SELF:RequestedBuffering(sourceIndex)
+            VAR source := (IVfpBuffering)existingRdd
+            // A true row-mode occurrence submits the row before either reader takes its copy.
+            VAR submit := includeEdits .OR. (source:BufferMode < 4 .AND. SELF:LaterBufferedReader(sourceIndex, existingRdd))
+            RuntimeState.LastRddError := NULL
+            IF !source:ReadBufferView(submit, ;
                     { => SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, TRUE, FALSE, FALSE, includeEdits) })
                 SqlWorkarea.ThrowRddError("Read buffered SQL source", tableName)
             ENDIF
@@ -142,6 +141,24 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         claimedNames:Add(cloneAlias)
         claimedAreas:Add(entry:Cursor:Rdd:Area)
         RETURN
+
+    PRIVATE METHOD RequestedBuffering(index AS INT) AS LOGIC
+        VAR hints := SELF:_owner:SourceBufferingExpressions
+        VAR hint := IIF(index < hints:Count, hints[index], NULL)
+        IF hint != NULL .AND. SqlCommandPolicy.BufferHints != NULL .AND. SqlCommandPolicy.BufferHints:TryGetValue(hint, OUT VAR requested)
+            RETURN requested
+        ENDIF
+        RETURN RuntimeState.GetValue<LOGIC>(Set.SqlBuffering)
+
+    PRIVATE METHOD LaterBufferedReader(index AS INT, source AS IRdd) AS LOGIC
+        FOR VAR i := index + 1 TO SELF:_owner:TableList:Count - 1
+            VAR name := (STRING)SELF:_owner:TableList[i]
+            IF (SELF:_owner:DerivedTables == NULL .OR. !SELF:_owner:DerivedTables:ContainsKey(name)) .AND. ;
+                    SELF:RequestedBuffering(i) .AND. Object.ReferenceEquals(source, SqlWorkarea.TryGetRdd(name))
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
 
     PRIVATE METHOD BindAliases() AS VOID
         IF SELF:_originalAliases == NULL

@@ -785,6 +785,8 @@ Use `SET MULTILOCKS ON` before `CURSORSETPROP("Buffering", mode, alias)`. Use `C
 
 Keep `SET MULTILOCKS ON` while any work area uses buffering (1589). Reapplying a row mode submits the current edit. Switching between modes 4 and 5 preserves pending changes. Submit or revert them before leaving table buffering (1545). Calling `CURSORSETPROP("Buffering")` restores mode 1 on the current alias, even when the session default differs. View-only properties such as `SendUpdates` and `WhereType` raise 1468 on local tables and cursors.
 
+With row buffering, `PACK`, `ZAP`, `INDEX ON` and `REINDEX` submit the current row first. With table buffering, only `REINDEX` is allowed, and only after all edits have been submitted or reverted (1579). `PACK` on a cursor raises 1115 outside table buffering. Removing an ordinary tag leaves pending edits intact.
+
 An explicit `RLOCK()` survives submission or revert, including when the edit already acquired a lock. Buffered aliases can use record and file locks held on the same table in their data session. Releasing a covering lock with `UNLOCK` on its owner submits pending row edits. In mode 4 the edit stays pending and requires a new lock before submission (1502), even for a forced update. Under a file lock, mode 2 submits successful changes to existing rows immediately. Appends remain pending.
 
 Keep the locking alias open and release its locks there. VFP can retain locks after closing that alias and can release them through a sibling. X# ties the physical lock to the owning handle, subject to transaction retention.

@@ -1018,7 +1018,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:PutValueFile(nFldPos, fileName)
 
     OVERRIDE METHOD OrderListRebuild() AS LOGIC
-        IF SELF:RejectPendingEdits("REINDEX")
+        IF !SELF:PrepareMaintenance("REINDEX", TRUE)
             RETURN FALSE
         ENDIF
         IF SELF:_storageContext != NULL .OR. !SELF:IsParticipatingInTransaction .OR. SELF:Shared .OR. SELF:ReadOnly

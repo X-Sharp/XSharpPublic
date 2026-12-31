@@ -1088,20 +1088,42 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             SELF:oDbcTable:Indexes:Any({entry => String.Equals(entry:ObjectName, tag, StringComparison.OrdinalIgnoreCase) .AND. ;
                 entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
 
+    PRIVATE METHOD PrepareMaintenance(operation AS STRING, reindex := FALSE AS LOGIC) AS LOGIC
+        IF SELF:BufferMode >= 4
+            IF reindex
+                IF !SELF:TryValidatePendingRow()
+                    RETURN FALSE
+                ENDIF
+                IF SELF:_edits:Rows:Count == 0
+                    RETURN TRUE
+                ENDIF
+            ENDIF
+            SELF:_dbfError(1579u, Gencode.EG_UNSUPPORTED, operation, FALSE)
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:LeaveBufferRow()
+
     OVERRIDE METHOD Pack() AS LOGIC
-        IF SELF:RejectPendingEdits("DBFVFP.Pack") .OR. SELF:RejectTransactionCommand("DBFVFP.Pack")
+        IF SELF:RejectTransactionCommand("DBFVFP.Pack")
+            RETURN FALSE
+        ENDIF
+        IF SELF:DeleteOnClose .AND. SELF:BufferMode < 4
+            SELF:_dbfError(1115u, Gencode.EG_UNSUPPORTED, "DBFVFP.Pack", FALSE)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:PrepareMaintenance("DBFVFP.Pack")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Pack()
 
     OVERRIDE METHOD Zap() AS LOGIC
-        IF SELF:RejectPendingEdits("DBFVFP.Zap") .OR. SELF:RejectTransactionCommand("DBFVFP.Zap")
+        IF SELF:RejectTransactionCommand("DBFVFP.Zap") .OR. !SELF:PrepareMaintenance("DBFVFP.Zap")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Zap()
 
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
-        IF SELF:RejectPendingEdits("DBFVFP.OrderCreate") .OR. SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
+        IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate") .OR. !SELF:PrepareMaintenance("DBFVFP.OrderCreate")
             RETURN FALSE
         ENDIF
         VAR created := SUPER:OrderCreate(info)
@@ -1143,13 +1165,24 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN SELF:DestroyOrder(orderInfo)
 
     OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
-        IF SELF:RejectPendingEdits("DBFVFP.OrderDestroy") .OR. SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
+        IF SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
             RETURN FALSE
         ENDIF
-        IF SELF:_storageContext == NULL .AND. SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate
+        IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. SELF:_storageContext == NULL .AND. tag:Candidate
             THROW Error{"Cannot remove a key constraint with an index command"}
         ENDIF
-        RETURN SELF:DestroyOrder(orderInfo)
+        VAR destroyed := SELF:DestroyOrder(orderInfo)
+        IF destroyed .AND. SELF:_edits != NULL
+            SELF:_edits:Tag := NULL
+            SELF:_edits:Keys := NULL
+            SELF:_edits:Position := NULL
+            IF tag != NULL .AND. tag:Unique
+                FOREACH VAR row IN SELF:_edits:Rows:Values
+                    row:UniqueKeys?:Remove(tag)
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN destroyed
 
     PRIVATE METHOD DestroyOrder(orderInfo AS DbOrderInfo) AS LOGIC
         VAR destroyed := SUPER:OrderDestroy(orderInfo)

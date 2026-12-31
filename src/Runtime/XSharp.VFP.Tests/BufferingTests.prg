@@ -1369,5 +1369,81 @@ CLASS BufferingTests
                 Check.Equal(before, FoxRecNo())
             NEXT
         }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingMaintenance(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            INSERT INTO edits VALUES (2, 20)
+            DbDelete()
+            INDEX ON id TAG idx
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.True(DbReindex())
+            GO TOP
+            IF mode >= 4
+                FOR VAR pass := 1 TO 2
+                    Check.Equal(1579u, Check.ThrowsAny<Error>((Action){ => DbPack() }):SubCode)
+                    Check.Equal(1579u, Check.ThrowsAny<Error>((Action){ => DbZap() }):SubCode)
+                    Check.Equal(1579u, Check.ThrowsAny<Error>((Action){ =>
+                        INDEX ON qty TAG xqty
+                    }):SubCode)
+                    IF pass == 1
+                        FieldPut(2, 11)
+                    ENDIF
+                NEXT
+                Check.Equal(1579u, Check.ThrowsAny<Error>((Action){ => DbReindex() }):SubCode)
+                Check.Equal(2, (INT)RecCount())
+                Check.True(OrdDestroy("idx"))
+                Check.Equal(11, (INT)FieldGet(2))
+                Check.Equal(1, TableRevert())
+                Check.Equal(10, (INT)FieldGet(2))
+                Check.True(DbReindex())
+            ELSE
+                FieldPut(2, 11)
+                Check.True(DbPack())
+                Check.Equal(1, (INT)RecCount())
+                Check.Equal(11, (INT)CurVal("qty"))
+                FieldPut(2, 12)
+                INDEX ON qty TAG xqty
+                Check.Equal(12, (INT)CurVal("qty"))
+                FieldPut(2, 13)
+                Check.True(DbReindex())
+                Check.Equal(13, (INT)CurVal("qty"))
+                FieldPut(2, 14)
+                Check.True(OrdDestroy("xqty"))
+                Check.Equal(13, (INT)CurVal("qty"))
+                Check.Equal(14, (INT)FieldGet(2))
+                Check.True(DbZap())
+                Check.Equal(0, (INT)RecCount())
+            ENDIF
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "reopened", FALSE, FALSE)
+            Check.Equal(IIF(mode >= 4, 2, 0), (INT)RecCount())
+        }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingMaintenanceErrors(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, CHECK id > 0)
+            INSERT INTO edits VALUES (1)
+            INDEX ON id TAG idx
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(1, -1)
+            Check.Equal((DWORD)IIF(mode >= 4, 1579, 1115), Check.ThrowsAny<Error>((Action){ => DbPack() }):SubCode)
+            VAR expected := (DWORD)IIF(mode >= 4, 1579, 1583)
+            Check.Equal(expected, Check.ThrowsAny<Error>((Action){ => DbZap() }):SubCode)
+            Check.Equal(expected, Check.ThrowsAny<Error>((Action){ =>
+                INDEX ON id TAG other
+            }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((Action){ => DbReindex() }):SubCode)
+            Check.True(OrdDestroy("idx"))
+            Check.Equal(-1, (INT)FieldGet(1))
+            Check.Equal(1, TableRevert())
+            Check.Equal(1, (INT)FieldGet(1))
+        }, FALSE)
 END CLASS
 END NAMESPACE

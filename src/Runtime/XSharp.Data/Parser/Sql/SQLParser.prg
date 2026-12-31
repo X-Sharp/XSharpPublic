@@ -18,6 +18,7 @@ PARTIAL CLASS SQLParser
     PRIVATE _Error as STRING
     PRIVATE _parsingOrderBy AS LOGIC
     PRIVATE _parsingProjection AS LOGIC
+    PRIVATE _xbasePredicate AS LOGIC
     PROPERTY Error as STRING GET _Error
 
     METHOD SetError(message as STRING) AS VOID
@@ -91,8 +92,9 @@ PARTIAL CLASS SQLParser
     PUBLIC STATIC METHOD FromCommand(command AS STRING) AS SQLParser
         RETURN SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(command)}:AllTokens()}}
 
-    INTERNAL STATIC METHOD ParseCompleteExpression(tokens AS XTokenList) AS SqlExpressionContext
+    INTERNAL STATIC METHOD ParseCompleteExpression(tokens AS XTokenList, xbasePredicate := FALSE AS LOGIC) AS SqlExpressionContext
         VAR parser := SQLParser{tokens}
+        parser:_xbasePredicate := xbasePredicate
         VAR expression := parser:ParseExpressionContext()
         RETURN IIF(parser:Eoi() .AND. String.IsNullOrEmpty(parser:Error), expression, NULL)
 

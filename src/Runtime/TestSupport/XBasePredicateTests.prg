@@ -36,9 +36,35 @@ PUBLIC CLASS XBasePredicateTests
         Check.NotNull(Parse("  id == 0  "))
         RETURN
 
+    [Theory, InlineData(".t.", TRUE), InlineData(".Y.", TRUE), InlineData(".F.", FALSE), InlineData(".n.", FALSE)];
+    PUBLIC METHOD LogicalLiteral(source AS STRING, value AS LOGIC) AS VOID
+        VAR literal := (SqlLiteralExpressionContext)Parse(source)
+        Check.Equal(IIF(value, XTokenType.TRUE_CONST, XTokenType.FALSE_CONST), literal:Token:Type)
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD LogicalPrecedence() AS VOID
+        VAR tree := (SqlLogicExpressionContext)Parse(".F..oR..T..XoR..nOt.t->and=1.AnD.t->other<5")
+        Check.Equal(XTokenType.OR, tree:Op:Type)
+        VAR exclusive := (SqlLogicExpressionContext)tree:Right
+        Check.Equal(XTokenType.LOGIC_XOR, exclusive:Op:Type)
+        VAR conjunction := (SqlLogicExpressionContext)exclusive:Right
+        Check.Equal(XTokenType.AND, conjunction:Op:Type)
+        VAR negation := (SqlPrefixExpressionContext)conjunction:Left
+        Check.Equal(XTokenType.NOT, negation:Op:Type)
+        VAR cmp := (SqlCompareExpressionContext)negation:Expr
+        Check.Equal("and", ((SqlNameExpressionContext)cmp:Left):Name)
+        Check.Equal("1", ((SqlLiteralExpressionContext)cmp:Right):Token:Text)
+        Check.NotNull(Parse("id=-1.OR..NOT..NOT.(id=5)"))
+        Check.NotNull(Parse("(id=1).XOR.(id=2)"))
+        RETURN
+
     [Theory, InlineData(""), InlineData("id"), InlineData("id ="), InlineData("id = 1 extra"), ;
         InlineData("id=2; id=1"), InlineData("id=1 && comment"), InlineData("id=1 /*"), ;
         InlineData("id = 1 .OR."), InlineData("(id = 1"), InlineData("id = 1 = 2"), ;
+        InlineData(".NOT."), InlineData(".NOT. .OR. .F."), InlineData(".XOR. .T."), InlineData(".T. .XOR."), ;
+        InlineData(".T"), InlineData(".Y. .N."), InlineData(".NULL."), InlineData("id = .T."), ;
+        InlineData("id=1.XOR.id=2"), InlineData("id=1.5.AND..T."), InlineData(".F. .AND. SomeCall()"), ;
         InlineData("id = &variable"), InlineData("id = SomeCall()"), InlineData("id = (SELECT id FROM t)"), ;
         InlineData("id BETWEEN 1 AND 2"), InlineData("id = 1.5"), InlineData("id = 2147483648")];
     PUBLIC METHOD Unsupported(source AS STRING) AS VOID
@@ -49,6 +75,8 @@ PUBLIC CLASS XBasePredicateTests
     PUBLIC METHOD DepthLimits() AS VOID
         Check.Null(Parse(String{c'(', 129} + "id = 1" + String{c')', 129}))
         Check.Null(Parse("id = " + String{c'+', 130} + "1"))
+        Check.Null(Parse(String.Join("", System.Linq.Enumerable.Repeat(".NOT.", 129)) + ".T."))
+        Check.Null(Parse(String.Join(".XOR.", System.Linq.Enumerable.Repeat(".F.", 514))))
         RETURN
 
     PRIVATE STATIC METHOD Candidates(expression AS SqlExpressionContext) AS RecordBitmap

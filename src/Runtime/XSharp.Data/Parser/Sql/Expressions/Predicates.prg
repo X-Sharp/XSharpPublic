@@ -68,6 +68,8 @@ PARTIAL CLASS SQLParser
         CASE XTokenType.OR
         CASE XTokenType.AND
             RETURN TRUE
+        CASE XTokenType.LOGIC_XOR
+            RETURN SELF:_xbasePredicate
         OTHERWISE
             RETURN FALSE
         END SWITCH
@@ -92,12 +94,12 @@ PARTIAL CLASS SQLParser
         RETURN
 
     PRIVATE METHOD ParseCombineExpression() AS SqlExpressionContext
-        VAR e := SELF:ParseAndExpression()
+        VAR e := SELF:ParseOrOperand()
         LOCAL operators := 0 AS INT
         WHILE SELF:Matches(XTokenType.OR)
             CheckOperatorDepth(REF operators)
             VAR o := SELF:ConsumeAndGet()
-            VAR r := SELF:ParseAndExpression()
+            VAR r := SELF:ParseOrOperand()
             e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
         ENDDO
         // A trailing NOT can name a projection or start an AUTOINC column's NOT NULL.
@@ -108,6 +110,18 @@ PARTIAL CLASS SQLParser
         IF ! SELF:Eos() .AND. ( SELF:CompareOp() .OR. SELF:PrefixOp() )
             THROW ArgumentException{i"Unexpected operator: {SELF:La1}","SQLParser"}
         ENDIF
+        RETURN e
+
+    // The xBase grammar places XOR between AND and OR.
+    PRIVATE METHOD ParseOrOperand() AS SqlExpressionContext
+        VAR e := SELF:ParseAndExpression()
+        LOCAL operators := 0 AS INT
+        WHILE SELF:_xbasePredicate .AND. SELF:Matches(XTokenType.LOGIC_XOR)
+            CheckOperatorDepth(REF operators)
+            VAR o := SELF:ConsumeAndGet()
+            VAR r := SELF:ParseAndExpression()
+            e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
+        ENDDO
         RETURN e
 
     PRIVATE METHOD ParseAndExpression() AS SqlExpressionContext

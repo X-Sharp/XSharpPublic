@@ -31,11 +31,16 @@ INTERNAL STATIC CLASS XBasePredicateParser
                 token:Type := XTokenType.AND
             CASE XTokenType.LOGIC_OR
                 token:Type := XTokenType.OR
+            CASE XTokenType.LOGIC_NOT
+                token:Type := XTokenType.NOT
             CASE XTokenType.LPAREN
                 IF previous == XTokenType.ID
                     RETURN NULL
                 ENDIF
             CASE XTokenType.ID
+            CASE XTokenType.TRUE_CONST
+            CASE XTokenType.FALSE_CONST
+            CASE XTokenType.LOGIC_XOR
             CASE XTokenType.ALIAS
             CASE XTokenType.RPAREN
             CASE XTokenType.NUMERIC_CONST
@@ -57,7 +62,7 @@ INTERNAL STATIC CLASS XBasePredicateParser
             RETURN NULL
         ENDIF
         TRY
-            VAR expression := SQLParser.ParseCompleteExpression(XTokenList{tokens})
+            VAR expression := SQLParser.ParseCompleteExpression(XTokenList{tokens}, TRUE)
             RETURN IIF(IsPredicate(expression), expression, NULL)
         CATCH AS ArgumentException
             // Declining optimization leaves syntax errors to the host.
@@ -76,6 +81,12 @@ INTERNAL STATIC CLASS XBasePredicateParser
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLogicExpressionContext VAR pair
             RETURN IsPredicate(pair:Left) .AND. IsPredicate(pair:Right)
+        ENDIF
+        IF expression IS SqlPrefixExpressionContext VAR prefix
+            RETURN prefix:Op:Type == XTokenType.NOT .AND. IsPredicate(prefix:Expr)
+        ENDIF
+        IF expression IS SqlLiteralExpressionContext VAR literal
+            RETURN literal:Token:Type == XTokenType.TRUE_CONST .OR. literal:Token:Type == XTokenType.FALSE_CONST
         ENDIF
         RETURN ComparisonField(expression) != NULL
 

@@ -8,6 +8,15 @@ CLASS XBaseLexer INHERIT XLexer
     CONSTRUCTOR(source AS STRING )
         SUPER(source)
 
+    // Called after the opening dot, including when it immediately follows a number.
+    PRIVATE METHOD ScanAndOr() AS XTokenType
+        IF SELF:ExpectLower("and.")
+            RETURN XTokenType.LOGIC_AND
+        ELSEIF SELF:ExpectLower("or.")
+            RETURN XTokenType.LOGIC_OR
+        ENDIF
+        RETURN XTokenType.DOT
+
     OVERRIDE METHOD NextToken() AS XToken
         LOCAL start AS INT
         LOCAL t AS XTokenType
@@ -289,30 +298,12 @@ CLASS XBaseLexer INHERIT XLexer
                                 ENDIF
                             ENDIF
                         ENDIF
+                    ELSEIF SELF:ExpectLower("not.")
+                        t := XTokenType.LOGIC_NOT
+                    ELSEIF SELF:ExpectLower("xor.")
+                        t := XTokenType.LOGIC_XOR
                     ELSE
-                        IF SELF:La(3) == c'.'
-                            IF SELF:ExpectLower("or")
-                                SELF:Consume() // eat the closing dot
-                                t := XTokenType.LOGIC_OR
-                            ENDIF
-                        ELSE
-                            IF SELF:La(4) == c'.'
-                                IF SELF:ExpectLower("and")
-                                    SELF:Consume() // eat the closing dot
-                                    t := XTokenType.LOGIC_AND
-                                ELSE
-                                    IF SELF:ExpectLower("not")
-                                        SELF:Consume()// eat the closing dot
-                                        t := XTokenType.LOGIC_NOT
-                                    ELSE
-                                        IF SELF:ExpectLower("xor")
-                                            SELF:Consume() // eat the closing dot
-                                            t := XTokenType.LOGIC_XOR
-                                        ENDIF
-                                    ENDIF
-                                ENDIF
-                            ENDIF
-                        ENDIF
+                        t := SELF:ScanAndOr()
                     ENDIF
 
                 CASE XTokenType.DOLLAR
@@ -408,7 +399,15 @@ CLASS XBaseLexer INHERIT XLexer
                     ELSE
                         LOCAL hasExponent := FALSE AS LOGIC
                         DO WHILE TRUE
-                            IF SELF:ExpectRange(c'0', c'9') .OR. SELF:ExpectAny(c'_', c'.')
+                            IF SELF:ExpectRange(c'0', c'9') .OR. SELF:Expect(c'_')
+                                LOOP
+                            ENDIF
+                            IF SELF:Expect(c'.')
+                                VAR dot := SELF:_index - 1
+                                IF SELF:ScanAndOr() != XTokenType.DOT
+                                    SELF:Rewind(dot)
+                                    EXIT
+                                ENDIF
                                 LOOP
                             ENDIF
                             IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')

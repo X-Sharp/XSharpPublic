@@ -82,3 +82,17 @@ FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
     FINALLY
         RuntimeState.CurrentWorkarea := previous
     END TRY
+
+[FoxArrayInputParameter(1)];
+[FoxProFunction("AERROR", FoxFunctionCategory.EnvironmentAndSystem, FoxEngine.LanguageCore, FoxFunctionStatus.Partial, FoxCriticality.High)];
+FUNCTION AError(arrayName) AS USUAL CLIPPER
+    IF !(arrayName IS __FoxArray VAR target) .OR. !(RuntimeState.LastRddError IS Error VAR failure)
+        RETURN 0
+    ENDIF
+    target:ReDim(7)
+    target[1] := failure:SubCode
+    target[2] := failure:Message
+    FOR VAR i := 3 TO 7
+        target[i] := DBNull.Value
+    NEXT
+    RETURN 1

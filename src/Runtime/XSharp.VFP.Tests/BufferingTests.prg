@@ -159,5 +159,31 @@ CLASS BufferingTests
             Check.True(DbSeek(11))
             Check.False(DbSeek(44))
         }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingLocks(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 44)
+            Check.Equal(mode == 2 .OR. mode == 4, (LOGIC)DbRecordInfo(DBRI_LOCKED))
+            GO 2
+            GO TOP
+            Check.Equal(44, (INT)FieldGet(2))
+            Check.Equal(IIF(mode < 4, 44, 11), (INT)CurVal("qty"))
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE))
+            Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            Check.True(RLock())
+            FieldPut(2, 99)
+            Check.True(TableUpdate())
+            Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            DbUnlock()
+        }, FALSE)
 END CLASS
 END NAMESPACE

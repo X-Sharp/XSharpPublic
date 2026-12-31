@@ -404,6 +404,16 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:IsRiLookup
             RETURN SUPER:Close()
         ENDIF
+        IF SELF:_edits != NULL
+            SELF:ClosePending := TRUE
+            IF !SELF:LeaveBufferRow()
+                RETURN FALSE
+            ENDIF
+            SELF:ClosePending := FALSE
+            SELF:_edits := NULL
+            SELF:_RecCount := SELF:_calculateRecCount()
+            SELF:_BufferValid := FALSE
+        ENDIF
         LOCAL lOk AS LOGIC
         // This method deletes the temporary file after the file is closed
         LOCAL cFileName := SELF:_FileName AS STRING
@@ -498,6 +508,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     END PROPERTY
 
     OVERRIDE METHOD Skip(count AS INT) AS LOGIC
+        IF SELF:_edits != NULL .AND. count != 0 .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -805,6 +818,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             SELF:_indexList:FindOrderByName(bagName, tagName, OUT VAR tag) .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder)
 
     OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo) AS LOGIC
+        IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -815,6 +831,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:Seek(seekInfo)
 
     OVERRIDE METHOD GoTop() AS LOGIC
+        IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -825,6 +844,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:GoTop()
 
     OVERRIDE METHOD GoBottom() AS LOGIC
+        IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -835,6 +857,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:GoBottom()
 
     OVERRIDE METHOD GoTo(recordNumber AS DWORD) AS LOGIC
+        IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -842,6 +867,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:GoTo(recordNumber)
 
     OVERRIDE METHOD SkipRaw(count AS LONG) AS LOGIC
+        IF SELF:_edits != NULL .AND. count != 0 .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF

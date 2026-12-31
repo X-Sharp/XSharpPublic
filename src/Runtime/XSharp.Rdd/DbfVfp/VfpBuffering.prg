@@ -19,6 +19,7 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL OriginalMemos AS Dictionary<INT,OBJECT>
     INTERNAL Memos AS Dictionary<INT,OBJECT>
     INTERNAL Identity AS INT
+    INTERNAL OwnsLock AS LOGIC
 
     INTERNAL METHOD Copy() AS VfpEdit
         VAR copy := (VfpEdit)SELF:MemberwiseClone()
@@ -114,7 +115,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         ENDIF
         RETURN count + edits:Appended
 
+    PRIVATE METHOD LeaveBufferRow() AS LOGIC
+        RETURN SELF:_edits == NULL .OR. SELF:_edits:Mode >= 4 .OR. SELF:_edits:Rows:Count == 0 .OR. ;
+            SELF:SubmitRows(0, FALSE, NULL)
+
     PRIVATE METHOD BufferAppend(supplied AS Predicate<INT>) AS LOGIC
+        IF !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
@@ -158,7 +166,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         edits:Rows:Add(number, row)
         edits:Appended++
         SELF:_RecCount := number
-        RETURN SELF:GoTo(number)
+        RETURN SUPER:GoTo(number)
 
     PRIVATE METHOD SubmitAppend(row AS VfpEdit) AS LOGIC
         SELF:_submittingAppend := row
@@ -189,6 +197,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             RETURN FALSE
         ENDIF
         IF SELF:RejectTransactionCommand("CURSORSETPROP")
+            RETURN FALSE
+        ENDIF
+        IF !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
         IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
@@ -283,6 +294,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             RETURN TRUE
         CATCH
             IF prior == NULL
+                IF SELF:_edits:Rows:TryGetValue(record, OUT VAR rejected) .AND. rejected:OwnsLock
+                    SELF:UnLock(record)
+                ENDIF
                 SELF:_edits:Rows:Remove(record)
             ELSE
                 SELF:_edits:Rows[record] := prior
@@ -299,17 +313,28 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         IF SELF:_validatingRule .OR. SELF:EoF .OR. position < 0 .OR. position > SELF:FieldCount
             RETURN FALSE
         ENDIF
-        VAR row := IIF(SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR previous), previous:Copy(), SELF:CaptureEdit())
-        IF row == NULL
+        VAR record := SELF:_RecNo
+        VAR exists := SELF:_edits:Rows:TryGetValue(record, OUT VAR previous)
+        VAR acquire := !exists .AND. (SELF:_edits:Mode == 2 .OR. SELF:_edits:Mode == 4) .AND. ;
+            SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record)
+        IF acquire .AND. !SELF:LockBufferRecord()
             RETURN FALSE
         ENDIF
-        IF !SELF:ChangeImage(row, position, value)
-            RETURN FALSE
-        ENDIF
-        SELF:SaveBuffer()
-        SELF:_edits:Rows[SELF:_RecNo] := row
-        SELF:LoadRecordImage(row:Image)
-        RETURN TRUE
+        TRY
+            VAR row := IIF(exists, previous:Copy(), SELF:CaptureEdit())
+            IF row == NULL .OR. !SELF:ChangeImage(row, position, value)
+                RETURN FALSE
+            ENDIF
+            SELF:SaveBuffer()
+            row:OwnsLock := row:OwnsLock .OR. acquire
+            SELF:_edits:Rows[record] := row
+            SELF:LoadRecordImage(row:Image)
+            RETURN TRUE
+        FINALLY
+            IF acquire .AND. !SELF:_edits:Rows:ContainsKey(record)
+                SELF:UnLock(record)
+            ENDIF
+        END TRY
 
     PRIVATE METHOD ChangeImage(row AS VfpEdit, position AS INT, value AS OBJECT) AS LOGIC
         IF position == 0
@@ -388,6 +413,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
     PUBLIC METHOD RevertRows(allRows AS LOGIC) AS INT
         SELF:SaveBuffer()
         VAR count := SELF:_edits:Rows:Count
+        FOREACH VAR item IN SELF:_edits:Rows
+            IF item:Value:OwnsLock .AND. (allRows .OR. item:Key == SELF:_RecNo)
+                SELF:UnLock(item:Key)
+            ENDIF
+        NEXT
         IF allRows
             SELF:_edits:Rows:Clear()
             SELF:_edits:Appended := 0
@@ -451,21 +481,26 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         NEXT
         SELF:RefreshBufferCount()
         IF ok .AND. SELF:_RecNo != start
-            RETURN SELF:GoTo(start)
+            RETURN SUPER:GoTo(start)
         ENDIF
         RETURN ok
 
+    PRIVATE METHOD LockBufferRecord() AS LOGIC
+        VAR info := DbLockInfo{}
+        info:Method := DbLockInfo.LockMethod.Multiple
+        info:RecId := SELF:_RecNo
+        IF SELF:Lock(REF info)
+            RETURN TRUE
+        ENDIF
+        SELF:_dbfError(130u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
+        RETURN FALSE
+
     PRIVATE METHOD SubmitEdit(row AS VfpEdit, force AS LOGIC) AS LOGIC
         VAR acquire := SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(SELF:_RecNo)
-        IF acquire
-            VAR info := DbLockInfo{}
-            info:Method := DbLockInfo.LockMethod.Multiple
-            info:RecId := SELF:_RecNo
-            IF !SELF:Lock(REF info)
-                SELF:_dbfError(130u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
-                RETURN FALSE
-            ENDIF
+        IF acquire .AND. !SELF:LockBufferRecord()
+            RETURN FALSE
         ENDIF
+        LOCAL accepted := FALSE AS LOGIC
         VAR record := SELF:_RecNo
         TRY
             SELF:_BufferValid := FALSE
@@ -477,9 +512,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
                 SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
                 RETURN FALSE
             ENDIF
-            RETURN SELF:EditRecord({ => SELF:ApplyEdit(row) })
+            accepted := SELF:EditRecord({ => SELF:ApplyEdit(row) })
+            RETURN accepted
         FINALLY
-            IF acquire
+            IF acquire .OR. (accepted .AND. row:OwnsLock)
                 SELF:UnLock(record)
             ENDIF
         END TRY

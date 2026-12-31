@@ -264,7 +264,14 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         USING VAR transactionAccess := operationGuard
         TRY
-            RETURN SELF:OpenVfp(info)
+            VAR opened := SELF:OpenVfp(info)
+            IF opened .AND. info:CursorSource == NULL .AND. !info:CreateTemporary .AND. !SELF:ReadOnly .AND. ;
+                    SELF:GetType() == TYPEOF(DBFVFP) .AND. RuntimeState.GetValue<LOGIC>(Set.MultiLocks) .AND. ;
+                    RuntimeState.DataSession:TryGetCursorPropertyDefault(CursorProperty.Buffering, OUT VAR mode) .AND. ;
+                    Convert.ToInt32(mode) > 1
+                SELF:_edits := VfpEdits{}{Mode := Convert.ToInt32(mode)}
+            ENDIF
+            RETURN opened
         FINALLY
             SELF:_opening:Dispose()
             SELF:_opening := DbPublicationAccess{}
@@ -1088,18 +1095,30 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
 
     OVERRIDE METHOD Pack() AS LOGIC
+        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
+            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.Pack", FALSE)
+            RETURN FALSE
+        ENDIF
         IF SELF:RejectTransactionCommand("DBFVFP.Pack")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Pack()
 
     OVERRIDE METHOD Zap() AS LOGIC
+        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
+            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.Zap", FALSE)
+            RETURN FALSE
+        ENDIF
         IF SELF:RejectTransactionCommand("DBFVFP.Zap")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Zap()
 
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
+        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
+            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.OrderCreate", FALSE)
+            RETURN FALSE
+        ENDIF
         IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
             RETURN FALSE
         ENDIF
@@ -1142,6 +1161,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN SELF:DestroyOrder(orderInfo)
 
     OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
+        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
+            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.OrderDestroy", FALSE)
+            RETURN FALSE
+        ENDIF
         IF SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
             RETURN FALSE
         ENDIF

@@ -89,6 +89,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         ENDIF
 
         IF expression IS SqlLogicExpressionContext VAR logicExpr
+            IF logicExpr:Op:Type != XTokenType.AND .AND. logicExpr:Op:Type != XTokenType.OR
+                RETURN FALSE
+            ENDIF
             VAR leftOpt := IsOptimizable(logicExpr:Left, tableAliases)
             VAR rightOpt := IsOptimizable(logicExpr:Right, tableAliases)
 

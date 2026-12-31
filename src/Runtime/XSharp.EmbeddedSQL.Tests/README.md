@@ -181,7 +181,7 @@ Earlier X# versions applied `SET FILTER` to some SQL sources. **Move any restric
 
 An active filter can still restrict which optimizations are available. Ordinary xBase navigation honors the filter during SQL callbacks and after the statement, including after an error. Restoring a source that started at BOF can evaluate its filter to find the first visible record.
 
-The internal [standalone predicate planner](../XSharp.Data/EmbeddedSql/Architecture.md#standalone-xbase-predicates) accepts dotted xBase logical operators and literals alongside integer comparisons. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
+Use [`XSharp.Parsers.ExpressionParser.TryParse(source, OUT VAR expression)`](../XSharp.Data/EmbeddedSql/Architecture.md#standalone-xbase-predicates) to parse a complete expression without executing it. SQL and standalone expressions share arithmetic, comparisons, calls, literals and logical precedence. Both accept dotted and bare logical operators. SQL rejects XOR during binding. The standalone planner checks index eligibility separately and declines unsupported expressions. `DbEval` and `SET FILTER` still use their existing codeblocks and navigation rules.
 
 ## Record position after UPDATE and DELETE
 

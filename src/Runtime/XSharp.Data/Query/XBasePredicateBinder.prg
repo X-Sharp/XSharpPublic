@@ -42,7 +42,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             ENDIF
             RETURN pair
         ENDIF
-        RETURN IIF(CanBindField(XBasePredicateParser.ComparisonField(expression), rdd), expression, NULL)
+        RETURN IIF(CanBindField(ComparisonField(expression), rdd), expression, NULL)
 
     PRIVATE STATIC METHOD Fold(op AS XTokenType, literal AS SqlLiteralExpressionContext, ;
         other AS SqlExpressionContext) AS SqlExpressionContext
@@ -67,6 +67,28 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             RETURN SqlLiteralExpressionContext{}{Token := XToken{NULL, kind, 0, 0, NULL, XChannel.Default}}
         ENDIF
         RETURN SqlPrefixExpressionContext{}{Op := XToken{NULL, XTokenType.NOT, 0, 0, NULL, XChannel.Default}, Expr := expression}
+
+    PRIVATE STATIC METHOD ComparisonField(expression AS SqlExpressionContext) AS SqlNameExpressionContext
+        IF expression IS SqlCompareExpressionContext VAR cmp
+            SWITCH cmp:Op:Type
+            CASE XTokenType.EQ
+            CASE XTokenType.EEQ
+            CASE XTokenType.LT
+            CASE XTokenType.LTE
+            CASE XTokenType.GT
+            CASE XTokenType.GTE
+                NOP
+            OTHERWISE
+                RETURN NULL
+            END SWITCH
+            IF SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)
+                RETURN SqlExpressionContext.Unwrap(cmp:Left) ASTYPE SqlNameExpressionContext
+            ENDIF
+            IF SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _)
+                RETURN SqlExpressionContext.Unwrap(cmp:Right) ASTYPE SqlNameExpressionContext
+            ENDIF
+        ENDIF
+        RETURN NULL
 
     // A bare identifier may refer to a captured local even when a field exists.
     PRIVATE STATIC METHOD CanBindField(name AS SqlNameExpressionContext, rdd AS IRdd) AS LOGIC

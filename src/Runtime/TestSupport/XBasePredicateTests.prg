@@ -16,9 +16,8 @@ BEGIN NAMESPACE XSharp.TestSupport
 
 PUBLIC CLASS XBasePredicateTests
     PRIVATE STATIC METHOD Parse(source AS STRING) AS SqlExpressionContext
-        VAR parser := TYPEOF(SQLParser):Assembly:GetType("XSharp.Parsers.XBasePredicateParser", TRUE)
-        VAR methodInfo := parser:GetMethod("TryParse", BindingFlags.Static | BindingFlags.NonPublic)
-        RETURN (SqlExpressionContext)methodInfo:Invoke(NULL, <OBJECT>{source})
+        ExpressionParser.TryParse(source, OUT VAR expression)
+        RETURN expression
 
     [Fact];
     PUBLIC METHOD CompactTokens() AS VOID
@@ -118,14 +117,12 @@ PUBLIC CLASS XBasePredicateTests
         Check.NotNull(Parse("(id=1).XOR.(id=2)"))
         RETURN
 
-    [Theory, InlineData(""), InlineData("id"), InlineData("id ="), InlineData("id = 1 extra"), ;
+    [Theory, InlineData(""), InlineData("id ="), InlineData("id = 1 extra"), ;
         InlineData("id=2; id=1"), InlineData("id=1 && comment"), InlineData("id=1 /*"), ;
         InlineData("id = 1 .OR."), InlineData("(id = 1"), InlineData("id = 1 = 2"), ;
         InlineData(".NOT."), InlineData(".NOT. .OR. .F."), InlineData(".XOR. .T."), InlineData(".T. .XOR."), ;
-        InlineData(".T"), InlineData(".Y. .N."), InlineData(".NULL."), InlineData("id = .T."), ;
-        InlineData("id=1.XOR.id=2"), InlineData("id=1.5.AND..T."), InlineData(".F. .AND. SomeCall()"), ;
-        InlineData("id = &variable"), InlineData("id = SomeCall()"), InlineData("id = (SELECT id FROM t)"), ;
-        InlineData("id BETWEEN 1 AND 2"), InlineData("id = 1.5"), InlineData("id = 2147483648")];
+        InlineData(".T"), InlineData(".Y. .N."), InlineData("id=1.XOR.id=2"), ;
+        InlineData("id = &variable"), InlineData("id = (SELECT id FROM t)"), InlineData("id BETWEEN 1 AND 2")];
     PUBLIC METHOD Unsupported(source AS STRING) AS VOID
         Check.Null(Parse(source))
         RETURN
@@ -238,6 +235,10 @@ PUBLIC CLASS XBasePredicateTests
             Check.Equal("items->id = 5", DbFilter())
             DbClearFilter()
             FOREACH VAR source IN <STRING>{"id = 5", "m->id = 5", "otherarea->id = 5", "items->missing = 5", ;
+                    "id", ".NULL.", "items->id = .T.", "items->id = 2147483648", "items->id=1.5.AND..T.", ;
+                    "items->id = 1.5", "items->id = SomeCall()", "items->id + 1 = 2", "items.id = 5", ;
+                    "items->id != 5", "items->id # 5", "items->id <> 5", "'x' $ items->label", ;
+                    ".F. .AND. SomeCall()", ".T. OR items->id != 5", "SomeCall() XOR .T.", ;
                     "items->label = 1", "items->other = 3", "items->id = 5 .OR. items->other = 3", ;
                     ".F. .AND. id = 5", "items->missing = 5 .OR. .T.", ".T. .OR. items->label = 1", ;
                     ".NOT. (items->id = 5 .AND. items->other = 1)", "items->id = 5 .XOR. items->other = 1"}
@@ -279,6 +280,9 @@ PUBLIC CLASS XBasePredicateTests
                 Verify("items->id=5 .XOR. .T.", {|| items->id = 5 .XOR. .T.})
                 Verify(".F. .XOR. items->id=5", {|| .F. .XOR. items->id = 5})
                 Verify(".NOT..NOT.items->id=5", {|| .NOT. .NOT. items->id = 5})
+                Verify("!items->id=987", {|| !(items->id = 987)})
+                Verify("NOT (items->id=5 OR items->other=1)", {|| .NOT.(items->id=5 .OR. items->other=1)})
+                Verify("items->id=5 XOR items->other=1", {|| items->id=5 .XOR. items->other=1})
                 Verify(".NOT. items->id=987", {|| .NOT. items->id = 987})
                 Verify(".NOT.(items->id>=-50)", {|| .NOT. (items->id >= -50)})
                 Verify(".NOT.(items->id=3.OR.items->id=5)", {|| .NOT. (items->id = 3 .OR. items->id = 5)})

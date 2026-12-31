@@ -375,6 +375,7 @@ STATIC FUNCTION MacroOverloadsBenchmark(warmups AS INT, iterations AS INT) AS VO
 
 INTERNAL DELEGATE ProbePredicate(area AS XSharp.RDD.IRdd, expression AS XSharp.Parsers.SqlExpressionContext, ;
     rows OUT RecordBitmap) AS LOGIC
+INTERNAL DELEGATE BindPredicate(expression AS XSharp.Parsers.SqlExpressionContext, area AS XSharp.RDD.IRdd) AS XSharp.Parsers.SqlExpressionContext
 
 STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR path := System.IO.Path.Combine(SetDefault(), "items.dbf")
@@ -392,16 +393,38 @@ STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
     ENDIF
     OrdSetFocus(0)
     SetDeleted(FALSE)
-    // Resolve the internal entry points and parse once, outside the measured probes.
+    // Keep reflection outside all measurements.
     VAR assembly := TYPEOF(RecordBitmap):Assembly
     VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
-    VAR parser := assembly:GetType("XSharp.Parsers.XBasePredicateParser", TRUE):GetMethod("TryParse", flags)
+    VAR binder := assembly:GetType("XSharp.Data.Query.XBasePredicateBinder", TRUE):GetMethod("Bind", flags)
+    VAR bind := (BindPredicate)binder:CreateDelegate(TYPEOF(BindPredicate))
     VAR methodInfo := assembly:GetType("XSharp.Data.Query.XBasePredicateOptimizer", TRUE):GetMethod("TryGetCandidates", flags)
     VAR probe := (ProbePredicate)methodInfo:CreateDelegate(TYPEOF(ProbePredicate))
     VAR area := RuntimeState.DataSession:CurrentWorkarea
     LOCAL measure := { source, expected =>
         Console.WriteLine("  " + source)
-        VAR tree := (XSharp.Parsers.SqlExpressionContext)parser:Invoke(NULL, <OBJECT>{source})
+        LOCAL tree AS XSharp.Parsers.SqlExpressionContext
+        VAR parseTime := MeasureStatement({ =>
+            FOR VAR n := 1 TO 1000
+                XSharp.Parsers.ExpressionParser.TryParse(source, OUT tree)
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF tree == NULL
+                THROW Exception{"Expression parse failed"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  1000 parses median {parseTime:F3} ms")
+        LOCAL bound AS XSharp.Parsers.SqlExpressionContext
+        VAR bindTime := MeasureStatement({ =>
+            FOR VAR n := 1 TO 1000
+                bound := bind(tree, area)
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF bound == NULL
+                THROW Exception{"Predicate binding declined"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  1000 bindings median {bindTime:F3} ms")
         LOCAL bitmap AS RecordBitmap
         VAR elapsed := MeasureStatement({ =>
             FOR VAR n := 1 TO 20

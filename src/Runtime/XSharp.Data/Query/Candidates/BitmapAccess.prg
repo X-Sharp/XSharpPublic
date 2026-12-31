@@ -26,11 +26,20 @@ INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
     INTERNAL STATIC METHOD AdaptiveCandidates(query AS SqlExpressionContext, predicate AS SqlIndexBinding, ;
         aliases AS IDictionary<STRING,STRING>, rdd AS IRdd, records AS LONG, ;
         sourceTerms := NULL AS IList<SqlExpressionContext>) AS RecordBitmap
-        IF rdd == NULL .OR. !SupportsCdxProbes(rdd, records) .OR. SetDeleted() .OR. !SqlSourceStability.IsStableFieldSource(rdd) .OR. ;
-           SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) != 0
+        IF !CanProbe(rdd, records)
             RETURN NULL
         ENDIF
         VAR terms := SqlSelectIndexTerms.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms)
+        RETURN ProbeCandidates(rdd, records, terms, rangeCount)
+
+    INTERNAL STATIC METHOD CanProbe(rdd AS IRdd, records AS LONG) AS LOGIC
+        RETURN rdd != NULL .AND. SupportsCdxProbes(rdd, records) .AND. !SetDeleted() .AND. ;
+            SqlSourceStability.IsStableFieldSource(rdd) .AND. SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER) == 0
+
+    // Both SQL and xBase supply validated terms for one open work area.
+    // NULL declines the probe. An empty bitmap is a successful lookup.
+    INTERNAL STATIC METHOD ProbeCandidates(rdd AS IRdd, records AS LONG, terms AS List<SqlSelectIndexSlot>, ;
+        rangeCount AS INT) AS RecordBitmap
         IF !BindCandidateTerms(terms)
             RETURN NULL
         ENDIF

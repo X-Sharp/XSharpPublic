@@ -707,14 +707,12 @@ The following VFP 9.0.7423 observations held with `SET OPTIMIZE` both ON and OFF
 - With `SET DELETED ON`, the same query produced a copy. Adding an index on `DELETED()` allowed VFP to share the DBF again.
 - With `SET DELETED OFF` and an index on `amt`, `WHERE amt > 15` produced a filtered cursor containing only key 2. We changed the amounts to 99 for key 1 and 3 for key 2, then appended `(3, 30)`. A new scan returned keys 1 and 3. Without the index, VFP made a copy that still contained only key 2.
 
-## Unsupported SELECT output, display, and buffering options
+## SELECT output, display and buffering options
 
 In Visual FoxPro 9, `SELECT` supports interactive console/print output clauses (`TO FILE ... [ADDITIVE]`, `TO PRINTER [PROMPT]`, `TO SCREEN`), interactive display options (`PREFERENCE`, `NOCONSOLE`, `PLAIN`, `NOWAIT`), and per-table `WITH (BUFFERING = lExpr)` to read uncommitted buffered changes.
 
-X# explicitly rejects the following options with runtime/parser errors rather than ignoring them:
-
 - `TO FILE`, `TO PRINTER`, `TO SCREEN`, `PREFERENCE`, `NOCONSOLE`, `PLAIN`, and `NOWAIT` are rejected as unsupported interactive/output options. These words remain usable as ordinary column names, table names, and explicit `AS` aliases.
-- Per-table `WITH (BUFFERING = lExpr)` is accepted on `SELECT` `FROM`/`JOIN` table sources when `lExpr` evaluates to `.F.` (matching X#'s direct unbuffered work-area reads). Expressions evaluating to `.T.` are unconditionally rejected because RDD table and row buffering (`TABLEUPDATE`/`TABLEREVERT`) are not implemented. Non-logical values, non-`BUFFERING` `WITH (...)` hints, and `WITH (BUFFERING = ...)` on derived tables, join groups, `UPDATE`, or `DELETE` are also rejected.
+- FoxPro `SELECT` accepts `WITH (BUFFERING = lExpr)` on individual `FROM` and `JOIN` tables. Without a hint, `SET SQLBUFFERING` applies (default OFF). False reads submitted rows, including changes staged in the current transaction. True includes pending table edits and submits a pending row before reading. Two references to one alias can request different views. Nonlogical values, other hints and hints on derived tables, join groups, `UPDATE` or `DELETE` are rejected.
 
 ## AUTOINC seed and step
 
@@ -774,6 +772,24 @@ lock until the outermost commit or rollback.
 These locks coordinate writers. Readers can still access locked tables.
 Use FoxPro CDX locking when sharing indexes with VFP. The VFP runtime
 enables it by default.
+
+## DBFVFP row and table buffering
+
+Use `SET MULTILOCKS ON` before `CURSORSETPROP("Buffering", mode, alias)`. Each work area owns its pending changes. Modes 2 and 4 use pessimistic locking. Modes 3 and 5 use optimistic locking.
+
+| Mode | Lock an existing record | Submit changes |
+|---|---|---|
+| 1 (default) | Ordinary RDD locking | Ordinary RDD writes |
+| 2 / 3 | On edit / on submission | When leaving the row, on close or with `TABLEUPDATE()` |
+| 4 / 5 | On edit / on submission | Explicitly with `TABLEUPDATE()`. Closing discards pending changes. |
+
+`TABLEUPDATE(0)` submits the current row. `TABLEUPDATE(1)` submits all edits and stops at the first failure. `TABLEUPDATE(2)` continues and can populate a named error array with rejected record numbers. Successful rows stay submitted. Failed rows remain editable. On conflict (1585), inspect the original value with `OLDVAL("field")`, the current stored value with `CURVAL("field")` and the pending value with the field expression. A forced retry can overwrite another writer's changes. `TABLEREVERT()` discards the current edit and `TABLEREVERT(.T.)` discards all pending edits. AUTOINC reservations remain consumed.
+
+Use `GETFLDSTATE(-1)` for the deletion flag followed by the field states. With table buffering, start with `GETNEXTMODIFIED(0)` and pass each returned number back until it returns zero. Table-buffered appends have negative identifiers until submitted. Use `FoxRecNo()` or `FoxRecNo(alias)` and `DbGoTo(id)` for these identifiers. Existing `RecNo()` retains its unsigned return type for binary compatibility.
+
+For a free table or cursor, call `MAKETRANSACTABLE()` before enabling table buffering on any alias to avoid error 1579. Row buffering permits enrollment. On participating tables, `TABLEUPDATE()` inside a transaction stages the changes. `END TRANSACTION` leaves unsubmitted edits pending. `ROLLBACK` restores the edits at entry to that transaction level. Change buffering modes or revert table buffers outside the transaction (1593).
+
+Support covers local DBFVFP tables and cursors. `OLDVAL` and `CURVAL` accept field names. `AERROR` returns the last RDD error code and message. Remote updates and trigger control through `GETNEXTMODIFIED` are unsupported. Disable buffering before raw record writes, memo file imports or schema changes. Buffered SELECT sources use snapshots and pending ordered navigation can rebuild keys for the whole table.
 
 ## Transactions
 
@@ -901,7 +917,7 @@ If recovery is blocked, stop access, preserve all participating directories incl
 
 Unenrolled DML writes, SMB, storage devices that ignore flushes and media corruption require separate protection. AUTOINC reservations remain consumed. Unreachable memo blocks can remain until maintenance. Forced process termination tests exercise recovery, including interrupted recovery. They cannot establish hardware power-loss guarantees.
 
-Row and table buffering (`TABLEUPDATE`/`TABLEREVERT`) remain unimplemented (`Buffering = 1`), and `MAKETRANSACTABLE()` rejects cursors with buffering above 1 (error 1579). X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
+X# allows concurrent index writers. When the committed CDX root version changes, indexed access and commit rebuild the staged view from the current bag and the staged key changes. A candidate-key collision reports error 1884. The session can roll back after an indexed-access conflict. A conflict at outermost commit cancels that transaction.
 
 ### Table removal and companion files
 

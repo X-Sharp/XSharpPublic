@@ -127,7 +127,8 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         NEXT
         RETURN NULL
 
-    INTERNAL STATIC METHOD HasSimpleActiveOrder(rdd AS IRdd) AS LOGIC
+    INTERNAL STATIC METHOD HasEligibleActiveOrder(rdd AS IRdd, trusted OUT LOGIC) AS LOGIC
+        trusted := FALSE
         VAR order := SqlWorkarea.GetOrderIntDirect(rdd, DBOI_NUMBER)
         IF order == 0
             RETURN TRUE
@@ -136,7 +137,18 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
             RETURN FALSE
         ENDIF
         VAR pos := rdd:FieldIndex(expression)
-        RETURN pos > 0 .AND. String.Equals(rdd:GetField(pos):Name, expression, StringComparison.OrdinalIgnoreCase)
+        IF pos > 0 .AND. String.Equals(rdd:GetField(pos):Name, expression, StringComparison.OrdinalIgnoreCase)
+            RETURN TRUE
+        ENDIF
+        // Check the controlling tag itself, even when a different tag supplies the bitmap.
+        IF !RuntimeState.SqlOptimizeExpressionIndexes .OR. !ExpressionParser.TryParse(expression, OUT VAR parsed) .OR. ;
+           !ExpressionIndexKey.TryBind(parsed, rdd, NULL, OUT VAR source, OUT VAR shape)
+            RETURN FALSE
+        ENDIF
+        VAR key := SqlIndexExpression.ExpressionKey(source, rdd:Alias)
+        trusted := shape:Kind == NULL
+        RETURN TryMatchOrderCandidate(order, rdd:Alias, key, FALSE, shape:Width, FALSE, FALSE, TRUE, OUT VAR tag, OUT VAR _) .AND. ;
+            tag:MatchKind == SqlIndexMatchKind.Expression .AND. (trusted .OR. shape:Kind == tag:ExpressionType)
 
     PRIVATE STATIC METHOD IsSimpleFieldOrderNumber(orderNumber AS LONG, fieldName AS STRING) AS LOGIC
         IF !TryValidateOrderBase(orderNumber, FALSE, OUT VAR keyExpression, OUT VAR _)

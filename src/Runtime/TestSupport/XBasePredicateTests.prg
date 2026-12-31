@@ -527,6 +527,10 @@ PUBLIC CLASS XBasePredicateTests
             Check.True(DbEval({|| !EvalActive()}, {|| XBaseTagUdf(items->label) == "AB        "}))
             Check.Equal(256, RuntimeState.Tally)
             RuntimeState.SqlTrustExpressionIndexes := TRUE
+            OrdSetFocus("udf")
+            Check.True(DbEval({|| EvalActive()}, {|| items->id = 5}))
+            Check.Equal(11, RuntimeState.Tally)
+            OrdSetFocus(0)
             Verify("XBaseTagUdf(label) == 'AB        '", {|| XBaseTagUdf((STRING)FieldGet(3)) == "AB        "})
             Check.True(DbEval({|| EvalActive()}, {|| XBaseTagUdf(items->label) == "AB        "}))
             Check.Equal(256, RuntimeState.Tally)
@@ -538,11 +542,48 @@ PUBLIC CLASS XBasePredicateTests
         END TRY
         RETURN
 
+    PRIVATE STATIC METHOD VerifyProductOrder() AS VOID
+        LOCAL predicate := {|| items->id * items->other > 100} AS CODEBLOCK
+        FOREACH VAR reverse IN <LOGIC>{FALSE, TRUE}
+            OrdDescend("product",, reverse)
+            FOREACH VAR start IN <INT>{0, 95, 96}
+                VAR expected := List<INT>{}
+                VAR actual := List<INT>{}
+                DbGoTo(start)
+                Check.True(DbEval({|| expected:Add((INT)RecNo()), TRUE}, predicate, NIL, NIL, NIL, start != 0, TRUE))
+                DbGoTo(start)
+                Check.True(DbEval({|| actual:Add((INT)RecNo()), EvalActive()}, predicate, NIL, NIL, NIL, start != 0))
+                Check.Equal(expected:Count, RuntimeState.Tally)
+                Check.Equal(expected:Count, actual:Count)
+                FOR VAR i := 0 TO expected:Count - 1
+                    Check.Equal(expected[i], actual[i])
+                NEXT
+                Check.True(Eof())
+            NEXT
+        NEXT
+        OrdDescend("product",, FALSE)
+        Check.True(DbEval({|| EvalActive()}, {|| items->id = 5}))
+        Check.Equal(11, RuntimeState.Tally)
+        VAR cutoff := 100
+        Check.True(DbEval({|| cutoff := 200}, {|| items->id * items->other > cutoff}))
+        Check.Equal(1, RuntimeState.Tally)
+        VAR before := 0
+        Check.True(DbEval({|| before += 1}, predicate))
+        Check.True(before > 1)
+        VAR active := 0
+        Check.True(DbEval({|| active += IIF(EvalActive(), 1, 0), FieldPut(2, 0)}, predicate))
+        Check.Equal(before, active)
+        OrdSetFocus(0)
+        Check.True(DbEval({|| FieldPut(2, 3)}, {|| RecNo() % 4 == 3 .AND. items->id > 33}))
+        RETURN
+
     PRIVATE STATIC METHOD VerifyExpressionTags(path AS STRING) AS VOID
         VAR enabled := RuntimeState.SqlOptimizeExpressionIndexes
         VAR delta := RuntimeState.FloatDelta
         TRY
+            RuntimeState.SqlOptimizeExpressionIndexes := TRUE
             Check.True(OrdCreate(path + ".cdx", "product", "id * other", {|| FieldGet(1) * FieldGet(2)}, FALSE))
+            VerifyProductOrder()
             Check.True(OrdCreate(path + ".cdx", "total", "qty * id", {|| FieldGet(4) * FieldGet(1)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "nested", "(id + 1) * other", {|| (FieldGet(1) + 1) * FieldGet(2)}, FALSE))
             OrdSetFocus(0)

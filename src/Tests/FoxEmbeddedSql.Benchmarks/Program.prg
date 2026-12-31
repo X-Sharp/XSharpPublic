@@ -510,6 +510,7 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
                 THROW Exception{"Cannot create product tag"}
             ENDIF
             RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+            MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
             OrdSetFocus(0)
             MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
         FINALLY

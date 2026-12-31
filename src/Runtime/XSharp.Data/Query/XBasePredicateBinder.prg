@@ -25,6 +25,7 @@ END CLASS
 INTERNAL SEALED CLASS XBasePredicateBindings
     INTERNAL Block AS ICodeblock
     INTERNAL Filter AS LOGIC
+    INTERNAL TrustedOrder AS LOGIC
     INTERNAL Values AS IReadOnlyDictionary<STRING, OBJECT>
     PRIVATE memory AS Dictionary<STRING, USUAL>
     PRIVATE checks AS List<Func<LOGIC>>
@@ -145,6 +146,17 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             IF lhs == NULL .OR. rhs == NULL .OR. ;
                (op != XTokenType.AND .AND. op != XTokenType.OR .AND. op != XTokenType.LOGIC_XOR)
                 RETURN NULL
+            ENDIF
+            IF op == XTokenType.AND .AND. lhs IS SqlCompareExpressionContext VAR a .AND. rhs IS SqlCompareExpressionContext VAR b .AND. ;
+               a:Right IS XBaseBoundValue VAR first .AND. b:Right IS XBaseBoundValue VAR second .AND. ;
+               first:Range != NULL .AND. second:Range != NULL .AND. first:Range:FieldName == second:Range:FieldName
+                VAR bounds := second:Range
+                IF (!bounds:HasLower .OR. QueryOptimizer.MergeRangeBound(first:Range, ;
+                    IIF(bounds:LowerInclusive, XTokenType.GTE, XTokenType.GT), bounds:LowerValue)) .AND. ;
+                   (!bounds:HasUpper .OR. QueryOptimizer.MergeRangeBound(first:Range, ;
+                    IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT), bounds:UpperValue))
+                    RETURN lhs
+                ENDIF
             ENDIF
             IF lhs IS SqlLiteralExpressionContext VAR leftValue
                 RETURN Fold(op, leftValue, rhs)

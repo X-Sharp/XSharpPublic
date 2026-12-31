@@ -70,6 +70,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
                     RETURN NULL
                 ENDIF
                 bitmap := PlanCore(area, condition, fields):Bitmap
+                bindings:TrustedOrder := fields:TrustedOrder
             ENDIF
             IF expression != NULL
                 VAR candidates := PlanCore(area, expression, bindings):Bitmap
@@ -97,6 +98,12 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         VAR mode := RuntimeState.CollationMode
         VAR collation := RuntimeState.GetValue<STRING>(Set.CollateFox)
         VAR delta := RuntimeState.FloatDelta
+        VAR expressions := RuntimeState.SqlOptimizeExpressionIndexes
+        VAR trust := RuntimeState.SqlTrustExpressionIndexes
+        VAR vo4 := RuntimeState.CompilerOptionVO4
+        VAR vo7 := RuntimeState.CompilerOptionVO7
+        VAR vo11 := RuntimeState.CompilerOptionVO11
+        VAR vo12 := RuntimeState.CompilerOptionVO12
         VAR vo13 := RuntimeState.CompilerOptionVO13
         VAR vo14 := RuntimeState.CompilerOptionVO14
         VAR ordered := SqlWorkarea.GetOrderIntDirect(area, DBOI_NUMBER) != 0
@@ -111,11 +118,14 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             Object.ReferenceEquals(area:EvalFilterBlock, filter) .AND. area:HasRelations == relations .AND. ;
             DbTransactionManager.CurrentLevel == 0 .AND. ;
             RuntimeState.Optimize .AND. RuntimeState.Deleted == deleted .AND. RuntimeState.Dialect == dialect .AND. ;
+            RuntimeState.SqlOptimizeExpressionIndexes == expressions .AND. RuntimeState.SqlTrustExpressionIndexes == trust .AND. ;
+            RuntimeState.CompilerOptionVO4 == vo4 .AND. RuntimeState.CompilerOptionVO7 == vo7 .AND. ;
+            RuntimeState.CompilerOptionVO11 == vo11 .AND. RuntimeState.CompilerOptionVO12 == vo12 .AND. ;
             RuntimeState.CompilerOptionVO13 == vo13 .AND. RuntimeState.CompilerOptionVO14 == vo14 .AND. ;
             RuntimeState.Exact == exact .AND. RuntimeState.FloatDelta == delta .AND. RuntimeState.CollationMode == mode .AND. ;
             RuntimeState.GetValue<STRING>(Set.CollateFox) == collation }
         plan:Contains := { rec => bitmap:GetMatchState(rec) == RecordBitmap.RecordMatchState.Match }
-        IF jump .AND. !relations
+        IF jump .AND. !relations .AND. !bindings:TrustedOrder
             LOCAL following := { rec => bitmap:NextMatch(rec + 1) } AS Func<INT, INT>
             IF !ordered
                 plan:Advance := following
@@ -123,12 +133,19 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
                 VAR saved := SqlRecordPosition{area}
                 VAR top := area:Top
                 VAR bottom := area:Bottom
+                LOCAL failure := NULL AS Exception
                 TRY
                     plan:Advance := area:DbEvalOrder(following)
+                CATCH ex AS Exception
+                    failure := ex
+                    THROW
                 FINALLY
-                    SqlOrderScope{}:RestoreProbe(saved, NULL)
-                    area:Top := top
-                    area:Bottom := bottom
+                    TRY
+                        SqlOrderScope{}:RestoreProbe(saved, failure)
+                    FINALLY
+                        area:Top := top
+                        area:Bottom := bottom
+                    END TRY
                 END TRY
             ENDIF
         ENDIF
@@ -152,7 +169,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             RETURN SqlPredicateResult{}
         ENDIF
         VAR records := (LONG)rdd:RecCount
-        IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlIndexHelper.HasSimpleActiveOrder(rdd)
+        IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlIndexHelper.HasEligibleActiveOrder(rdd, OUT bindings:TrustedOrder)
             RETURN SqlPredicateResult{}
         ENDIF
         VAR bound := XBasePredicateBinder.BindPredicate(predicate, rdd, bindings)

@@ -6,6 +6,31 @@ USING System.Collections.Generic
 USING XSharp.RDD
 USING XSharp.Internal
 
+INTERNAL FUNCTION _BufferArgumentError() AS Error
+    RETURN DbTransactionManager.CreateError(11u, "Function argument value, type, or count is invalid.")
+
+INTERNAL FUNCTION _BufferFlag(value AS USUAL) AS LOGIC
+    IF IsNil(value)
+        RETURN FALSE
+    ENDIF
+    IF !IsLogic(value)
+        THROW _BufferArgumentError()
+    ENDIF
+    RETURN (LOGIC)value
+
+INTERNAL FUNCTION _BufferArea(value AS USUAL, propertyAccess := FALSE AS LOGIC) AS DWORD
+    IF !IsNil(value) .AND. !IsString(value) .AND. (!IsNumeric(value) .OR. value < 1 .OR. value >= 32768)
+        THROW DbTransactionManager.CreateError(17u, "Table number is invalid.")
+    ENDIF
+    VAR area := _AreaFromParam(value)
+    IF area == 0 .OR. RuntimeState.Workareas:GetRDD(area) == NULL
+        IF propertyAccess
+            THROW DbTransactionManager.CreateError(52u, "No table is open in the current work area.")
+        ENDIF
+        THROW DbTransactionManager.CreateError(13u, "Alias is not found.")
+    ENDIF
+    RETURN area
+
 INTERNAL FUNCTION _RequireBuffer(area AS DWORD, tableOnly := FALSE AS LOGIC) AS IVfpBuffering
     VAR buffer := RuntimeState.Workareas:GetRDD(area) ASTYPE IVfpBuffering
     IF tableOnly .AND. (buffer == NULL .OR. buffer:BufferMode < 4)
@@ -17,7 +42,16 @@ INTERNAL FUNCTION _RequireBuffer(area AS DWORD, tableOnly := FALSE AS LOGIC) AS 
     RETURN buffer
 
 INTERNAL FUNCTION _BufferValue(field AS USUAL, area AS USUAL, original AS LOGIC) AS USUAL
-    VAR number := _ResolveTransactionArea(area, __FUNCTION__)
+    IF IsNil(field)
+        THROW DbTransactionManager.CreateError(1229u, "Too few arguments.")
+    ENDIF
+    IF !IsString(field)
+        THROW _BufferArgumentError()
+    ENDIF
+    IF String.IsNullOrWhiteSpace((STRING)field)
+        THROW DbTransactionManager.CreateError(152u, "Missing expression.")
+    ENDIF
+    VAR number := _BufferArea(area)
     VAR buffer := RuntimeState.Workareas:GetRDD(number) ASTYPE IVfpBuffering
     VAR validation := buffer ASTYPE IVfpBufferAccess
     IF buffer == NULL .OR. (buffer:BufferMode == 1 .AND. (validation == NULL .OR. !validation:HasValidationRules))
@@ -25,7 +59,11 @@ INTERNAL FUNCTION _BufferValue(field AS USUAL, area AS USUAL, original AS LOGIC)
     ENDIF
     VAR position := RuntimeState.Workareas:GetRDD(number):FieldIndex((STRING)field)
     IF validation != NULL .AND. (position == 0 .OR. buffer:BufferMode == 1)
-        RETURN USUAL{validation:EvaluateBuffer((STRING)field, original)}
+        TRY
+            RETURN USUAL{validation:EvaluateBuffer((STRING)field, original)}
+        CATCH ex AS Error WHEN ex:SubCode == 1022u
+            THROW DbTransactionManager.CreateError(12u, ex:Description)
+        END TRY
     ENDIF
     IF position == 0
         THROW DbTransactionManager.CreateError(12u, "Field not found.")
@@ -42,57 +80,69 @@ FUNCTION CurVal(cExpression, uArea) AS USUAL CLIPPER
 
 [FoxProFunction("GETNEXTMODIFIED", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION GetNextModified(nRecordNumber, uArea, lNoFire) AS USUAL CLIPPER
-    VAR buffer := _RequireBuffer(_ResolveTransactionArea(uArea, __FUNCTION__), TRUE)
+    IF IsNil(nRecordNumber)
+        THROW DbTransactionManager.CreateError(1229u, "Too few arguments.")
+    ENDIF
+    IF !IsNumeric(nRecordNumber)
+        THROW _BufferArgumentError()
+    ENDIF
+    VAR noFire := _BufferFlag(lNoFire)
+    VAR buffer := _RequireBuffer(_BufferArea(uArea), TRUE)
     IF buffer IS IVfpBufferAccess VAR validation
-        RETURN validation:NextModified((INT)nRecordNumber, !IsNil(lNoFire) .AND. (LOGIC)lNoFire)
+        RETURN validation:NextModified((INT)nRecordNumber, noFire)
     ENDIF
     RETURN buffer:NextModified((INT)nRecordNumber)
 
 [FoxProFunction("TABLEREVERT", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION TableRevert(lAllRows, uArea) AS LONG CLIPPER
-    VAR number := _ResolveTransactionArea(uArea, __FUNCTION__)
+    VAR number := _BufferArea(uArea)
     VAR buffer := _RequireBuffer(number)
     IF buffer:BufferMode >= 4 .AND. TxnLevel() > 0 .AND. IsTransactable(number)
         THROW DbTransactionManager.CreateError(1593u, "Command cannot be issued within a transaction.")
     ENDIF
-    RETURN buffer:RevertRows(!IsNil(lAllRows) .AND. (LOGIC)lAllRows)
+    RETURN buffer:RevertRows(_BufferFlag(lAllRows))
 
 [NeedsAccessToLocals(TRUE)];
 [FoxProFunction("TABLEUPDATE", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
-    VAR number := _ResolveTransactionArea(uArea, __FUNCTION__)
-    VAR buffer := _RequireBuffer(number)
     LOCAL rows := 0 AS INT
-    IF !IsNil(nRows)
-        rows := IIF(IsLogic(nRows), IIF((LOGIC)nRows, 1, 0), (INT)nRows)
+    IF IsLogic(nRows)
+        rows := IIF((LOGIC)nRows, 1, 0)
+    ELSEIF !IsNil(nRows)
+        IF !IsNumeric(nRows) .OR. nRows < 0 .OR. nRows > 2
+            THROW _BufferArgumentError()
+        ENDIF
+        rows := (INT)Math.Truncate((REAL8)nRows)
     ENDIF
-    IF rows < 0 .OR. rows > 2
-        THROW Error.ArgumentError(__FUNCTION__, nameof(nRows), 1, {nRows})
+    VAR force := _BufferFlag(lForce)
+    VAR number := _BufferArea(uArea)
+    VAR buffer := _RequireBuffer(number)
+    LOCAL target := NULL AS __FoxArray
+    IF !IsNil(cErrorArray)
+        IF !IsString(cErrorArray)
+            THROW _BufferArgumentError()
+        ENDIF
+        IF String.IsNullOrWhiteSpace((STRING)cErrorArray) .OR. !XSharp.MemVar.TryGet((STRING)cErrorArray, OUT VAR current) .OR. !(current IS __FoxArray VAR existing)
+            THROW DbTransactionManager.CreateError(232u, "Array is not defined.")
+        ENDIF
+        target := existing
     ENDIF
-    VAR failures := IIF(IsString(cErrorArray) .AND. !String.IsNullOrWhiteSpace((STRING)cErrorArray), List<INT>{}, NULL)
+    VAR failures := IIF(target != NULL .AND. rows == 2, List<INT>{}, NULL)
     VAR previous := RuntimeState.CurrentWorkarea
     TRY
         RuntimeState.CurrentWorkarea := number
         RuntimeState.LastRddError := NULL
-        VAR ok := buffer:SubmitRows(rows, !IsNil(lForce) .AND. (LOGIC)lForce, failures)
-        IF failures != NULL
-            IF rows != 2 .OR. failures:Count == 0
-                failures:Clear()
-                failures:Add(-1)
-            ENDIF
-            VAR name := (STRING)cErrorArray
-            VAR count := (DWORD)failures:Count
-            LOCAL target AS __FoxArray
-            IF XSharp.MemVar.TryGet(name, OUT VAR current) .AND. current IS __FoxArray VAR existing
-                target := existing
-                target:ReDim(count)
+        VAR ok := buffer:SubmitRows(rows, force, failures)
+        IF target != NULL
+            IF failures == NULL .OR. failures:Count == 0
+                target:ReDim(1, 1)
+                target[1] := -1
             ELSE
-                target := __FoxArray{count}
-                XSharp.MemVar.Put(name, target)
+                target:ReDim((DWORD)failures:Count, 1)
+                FOR VAR i := 1 TO failures:Count
+                    target[i] := failures[i - 1]
+                NEXT
             ENDIF
-            FOR VAR i := 1 TO failures:Count
-                target[i] := failures[i - 1]
-            NEXT
         ENDIF
         RETURN ok
     FINALLY

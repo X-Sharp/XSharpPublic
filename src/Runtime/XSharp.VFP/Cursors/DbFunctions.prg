@@ -211,47 +211,45 @@ FUNCTION Unique(uArea ) AS LOGIC CLIPPER
     RETURN _DoInArea(uArea, { => (LOGIC) DbOrderInfo(DBOI_UNIQUE , NIL, NIL) } , FALSE,__FUNCTION__,1)
 
 
+INTERNAL FUNCTION _BufferField(rdd AS IRdd, field AS USUAL) AS INT
+    IF IsNil(field)
+        THROW DbTransactionManager.CreateError(1229u, "Too few arguments.")
+    ENDIF
+    IF IsString(field)
+        VAR position := rdd:FieldIndex((STRING)field)
+        IF position > 0
+            RETURN position
+        ENDIF
+    ELSEIF IsNumeric(field)
+        VAR position := (INT)Math.Truncate((REAL8)field)
+        IF position >= -1 .AND. position <= rdd:FieldCount
+            RETURN position
+        ENDIF
+    ENDIF
+    THROW _BufferArgumentError()
+
 /// <include file="VFPDocs.xml" path="Runtimefunctions/getfldstate/*" />
 [FoxProFunction("GETFLDSTATE", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION GetFldState(uField, uArea) AS USUAL CLIPPER
-    LOCAL nArea := _AreaFromParam(uArea) AS DWORD
-    IF nArea == 0
-        RETURN NIL
-    ENDIF
+    VAR nArea := _BufferArea(uArea)
     VAR nOldArea := RuntimeState.CurrentWorkarea
     RuntimeState.CurrentWorkarea := nArea
     TRY
-        IF !Used()
-            RETURN NIL
-        ENDIF
+        VAR rdd := RuntimeState.Workareas:GetRDD(nArea)
+        VAR position := _BufferField(rdd, uField)
         IF Eof()
             RETURN DBNull.Value
         ENDIF
         VAR buffer := _RequireBuffer(nArea)
-        LOCAL nCount := (int)FCount() AS INT
-        IF IsString(uField)
-            VAR nFld := CoreDb.CWA(__FUNCTION__):FieldIndex((STRING) uField)
-            IF nFld == 0
-                RETURN NIL
-            ENDIF
-            RETURN (INT) buffer:FieldState(nFld, 0)
-        ELSEIF IsNumeric(uField)
-            LOCAL nFldNum := (INT) uField AS INT
-            DO CASE
-            CASE nFldNum == -1
-                VAR sb := System.Text.StringBuilder{}
-                sb:Append(buffer:FieldState(0, 0):ToString())
-                FOR VAR j := 1 TO nCount
-                    sb:Append(buffer:FieldState(j, 0):ToString())
-                NEXT
-                RETURN sb:ToString()
-            CASE nFldNum == 0
-                RETURN (INT) buffer:FieldState(0, 0)
-            CASE nFldNum >= 1 .AND. nFldNum <= nCount
-                RETURN (INT) buffer:FieldState(nFldNum, 0)
-            ENDCASE
+        IF position != -1
+            RETURN buffer:FieldState(position, 0)
         ENDIF
-        RETURN NIL
+        VAR count := rdd:FieldCount
+        VAR sb := StringBuilder{count + 1}
+        FOR VAR j := 0 TO count
+            sb:Append(buffer:FieldState(j, 0))
+        NEXT
+        RETURN sb:ToString()
     FINALLY
         RuntimeState.CurrentWorkarea := nOldArea
     END TRY
@@ -260,42 +258,25 @@ FUNCTION GetFldState(uField, uArea) AS USUAL CLIPPER
 [FoxProFunction("SETFLDSTATE", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION SetFldState(uField, nFieldState, uArea) AS LOGIC CLIPPER
     IF IsNil(nFieldState)
-        RETURN FALSE
+        THROW DbTransactionManager.CreateError(1229u, "Too few arguments.")
     ENDIF
-    LOCAL nState := (INT) nFieldState AS INT
-    IF nState < 1 .OR. nState > 4
-        RETURN FALSE
+    IF !IsNumeric(nFieldState) .OR. nFieldState < 1 .OR. nFieldState >= 5
+        THROW _BufferArgumentError()
     ENDIF
-    LOCAL nArea := _AreaFromParam(uArea) AS DWORD
-    IF nArea == 0
-        RETURN FALSE
-    ENDIF
+    VAR nState := (INT)Math.Truncate((REAL8)nFieldState)
+    VAR nArea := _BufferArea(uArea)
     VAR nOldArea := RuntimeState.CurrentWorkarea
     RuntimeState.CurrentWorkarea := nArea
     TRY
-        IF !Used()
-            RETURN FALSE
-        ENDIF
+        VAR position := _BufferField(RuntimeState.Workareas:GetRDD(nArea), uField)
         VAR buffer := _RequireBuffer(nArea)
+        IF Eof()
+            RETURN TRUE
+        ENDIF
         IF (nState >= 3) != (buffer:FieldState(0, 0) >= 3)
-            THROW DbTransactionManager.CreateError(11u, "Function argument value, type, or count is invalid.")
+            THROW _BufferArgumentError()
         ENDIF
-        LOCAL nCount := (int)FCount() AS INT
-        IF IsString(uField)
-            VAR nFld := CoreDb.CWA(__FUNCTION__):FieldIndex((STRING) uField)
-            IF nFld == 0
-                RETURN FALSE
-            ENDIF
-            RETURN buffer:FieldState(nFld, nState) == nState
-        ELSEIF IsNumeric(uField)
-            LOCAL nFldNum := (INT) uField AS INT
-            IF nFldNum == 0
-                RETURN buffer:FieldState(0, nState) == nState
-            ELSEIF nFldNum >= 1 .AND. nFldNum <= nCount
-                RETURN buffer:FieldState(nFldNum, nState) == nState
-            ENDIF
-        ENDIF
-        RETURN FALSE
+        RETURN buffer:FieldState(position, nState) == nState
     FINALLY
         RuntimeState.CurrentWorkarea := nOldArea
     END TRY
@@ -471,21 +452,19 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
     VAR nProp := GetCursorProperty(cProp)
     VAR prop := (CursorProperty) nProp
     VAR lSessionDefault := IsNumeric(uArea) .AND. (INT) uArea == 0
-    IF lSessionDefault
-        IF nProp == (LONG) CursorProperty.Buffering
-            IF IsNumeric(eExpression)
-                VAR nVal := (INT) eExpression
-                IF nVal < 1 .OR. nVal > 5
-                    RETURN FALSE
-                ENDIF
-            ELSE
-                RETURN FALSE
-            ENDIF
+    LOCAL nBuff := 0 AS INT
+    IF prop == CursorProperty.Buffering
+        IF !IsNumeric(eExpression) .OR. eExpression < 1 .OR. eExpression >= 6
+            THROW DbTransactionManager.CreateError(1469u, "Property value is out of bounds.")
         ENDIF
+        nBuff := (INT)Math.Truncate((REAL8)eExpression)
+        eExpression := nBuff
+    ENDIF
+    IF lSessionDefault
         _CursorPropDefaults.SetDefault(prop, eExpression)
         RETURN TRUE
     ENDIF
-    VAR nArea := _AreaFromParam(uArea)
+    VAR nArea := IIF(prop == CursorProperty.Buffering, _BufferArea(uArea, TRUE), _AreaFromParam(uArea))
     IF nArea == 0
         RETURN FALSE
     ENDIF
@@ -497,13 +476,6 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
         ENDIF
         SWITCH prop
         CASE CursorProperty.Buffering
-            IF !IsNumeric(eExpression)
-                RETURN FALSE
-            ENDIF
-            LOCAL nBuff := (INT) eExpression AS INT
-            IF nBuff < 1 .OR. nBuff > 5
-                RETURN FALSE
-            ENDIF
             IF !(RuntimeState.Workareas:GetRDD(nArea) IS IVfpBuffering VAR buffer)
                 RETURN FALSE
             ENDIF
@@ -551,7 +523,7 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
     IF lSessionDefault
         RETURN _CursorPropDefaults.GetDefault(prop)
     ENDIF
-    VAR nArea := _AreaFromParam(uArea)
+    VAR nArea := IIF(prop == CursorProperty.Buffering, _BufferArea(uArea, TRUE), _AreaFromParam(uArea))
     IF nArea == 0
         RETURN FALSE
     ENDIF

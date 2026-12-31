@@ -313,9 +313,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(2, (INT) GetFldState(2, "FldTest"))
                 Assert.Equal(2, (INT) GetFldState(2, Select()))
 
-                // Invalid state value -> FALSE
-                Assert.False(SetFldState(1, 5))
-                Assert.False(SetFldState(1, 0))
+                Assert.Equal(11u, Assert.ThrowsAny<Error>((Action){ => SetFldState(1, 5) }):SubCode)
+                Assert.Equal(11u, Assert.ThrowsAny<Error>((Action){ => SetFldState(1, 0) }):SubCode)
 
                 // EOF -> .NULL.  (verify as non-NIL, non-numeric — exact NULL type per runtime)
                 GO BOTTOM
@@ -324,8 +323,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 VAR vNull := GetFldState(1)
                 Assert.True((OBJECT) vNull IS System.DBNull)
 
-                // Non-existent alias -> NIL
-                Assert.True(GetFldState(1, "NoSuchAlias") == NIL)
+                Assert.Equal(13u, Assert.ThrowsAny<Error>((Action){ => GetFldState(1, "NoSuchAlias") }):SubCode)
 
             FINALLY
                 XSharp.CoreDb.CloseAll()
@@ -367,14 +365,12 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.True(CursorSetProp("Buffering", 3, Select()))
                 Assert.Equal(3, (INT) CursorGetProp("Buffering"))
 
-                // Invalid buffering value -> FALSE
-                Assert.False(CursorSetProp("Buffering", 0))
-                Assert.False(CursorSetProp("Buffering", 6))
-                Assert.False(CursorSetProp("Buffering", "abc"))
+                Assert.Equal(1469u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 0) }):SubCode)
+                Assert.Equal(1469u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 6) }):SubCode)
+                Assert.Equal(1469u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", "abc") }):SubCode)
 
-                // Invalid alias -> FALSE for SET, NIL for GET
-                Assert.False(CursorSetProp("Buffering", 2, "NoSuchAlias"))
-                Assert.False(CursorGetProp("Buffering", "NoSuchAlias"))
+                Assert.Equal(52u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 2, "NoSuchAlias") }):SubCode)
+                Assert.Equal(52u, Assert.ThrowsAny<Error>((Action){ => CursorGetProp("Buffering", "NoSuchAlias") }):SubCode)
 
                 // Read-only properties
                 VAR cSrc := CursorGetProp("SourceName")

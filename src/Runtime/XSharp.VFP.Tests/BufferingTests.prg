@@ -65,6 +65,8 @@ CLASS BufferingTests
             DbSelectArea("edits")
             Check.Equal(4, (INT)CurVal("id"))
             Check.Equal(1, (INT)OldVal("id"))
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => TableUpdate(0, 1) }):SubCode)
+            Check.Equal(4, (INT)CurVal("id"))
             Check.False(TableUpdate())
             Check.Equal(1585u, ((Error)RuntimeState.LastRddError):SubCode)
             LOCAL ARRAY errors[1]
@@ -931,7 +933,7 @@ CLASS BufferingTests
             Check.True(Eof())
             Check.True(SetFldState(1, 2))
             Check.True(SetFldState(0, 1))
-            Check.False(SetFldState(2, 2))
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => SetFldState(2, 2) }):SubCode)
             Check.True(IsNull(GetFldState(1)))
             Check.Equal(0, (INT)GetNextModified(0))
         }, FALSE)
@@ -976,6 +978,46 @@ CLASS BufferingTests
             END TRY
             Check.Equal(1, (INT)AError(errors))
             Check.Equal(1582, (INT)errors[1])
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingArgumentErrors() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            Check.Equal(1229u, Check.ThrowsAny<Error>((Action){ => GetNextModified() }):SubCode)
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => GetNextModified(0, "edits", 1) }):SubCode)
+            Check.Equal(17u, Check.ThrowsAny<Error>((Action){ => TableRevert(FALSE, 0) }):SubCode)
+            Check.Equal(17u, Check.ThrowsAny<Error>((Action){ => GetFldState(1, TRUE) }):SubCode)
+            Check.Equal(152u, Check.ThrowsAny<Error>((Action){ => OldVal("") }):SubCode)
+            Check.Equal(1229u, Check.ThrowsAny<Error>((Action){ => SetFldState(1) }):SubCode)
+            Check.True(CursorSetProp("Buffering", 5.5))
+            Check.Equal(5, (INT)CursorGetProp("Buffering"))
+            Check.Equal(13u, Check.ThrowsAny<Error>((Action){ => CurVal("id", 999) }):SubCode)
+            Check.Equal(12u, Check.ThrowsAny<Error>((Action){ => OldVal("badfield") }):SubCode)
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => OldVal(1) }):SubCode)
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => GetFldState("badfield") }):SubCode)
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => SetFldState(2, 2) }):SubCode)
+            Check.Equal(1469u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 6, 0) }):SubCode)
+            Check.Equal(232u, Check.ThrowsAny<Error>((Action){ => TableUpdate(2, FALSE, "edits", "missing") }):SubCode)
+            FieldPut(1, 7)
+            PRIVATE scalarName := 3
+            CREATE CURSOR activearea (id I)
+            Check.Equal(232u, Check.ThrowsAny<Error>((Action){ => TableUpdate(0, FALSE, "edits", "scalarName") }):SubCode)
+            Check.Equal(232u, Check.ThrowsAny<Error>((Action){ => TableUpdate(2, FALSE, "edits", "") }):SubCode)
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => TableUpdate(2, FALSE, "edits", 1) }):SubCode)
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => TableUpdate(3, FALSE, "edits") }):SubCode)
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => TableRevert(1, "edits") }):SubCode)
+            Check.Equal(1, (INT)CurVal("id", "edits"))
+            Check.Equal(1, (INT)GetNextModified(0, "edits"))
+            Check.Equal((INT)Select("activearea"), (INT)Select())
+            LOCAL ARRAY rejected[2,2]
+            Check.True(TableUpdate(TRUE, FALSE, "edits", "rejected"))
+            Check.Equal(-1, (INT)rejected[1])
+            Check.Equal(1, (INT)ALen(rejected, 2))
+            Check.Equal(7, (INT)CurVal("id", "edits"))
         }, FALSE)
 END CLASS
 END NAMESPACE

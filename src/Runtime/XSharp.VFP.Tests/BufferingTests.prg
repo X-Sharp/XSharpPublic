@@ -474,8 +474,11 @@ CLASS BufferingTests
             GO TOP
             SET MULTILOCKS ON
             Check.True(CursorSetProp("Buffering", mode))
+            SKIP -1
+            Check.True(Bof())
             FieldPut(2, 77)
             Check.True(IndexSeek(2, FALSE, "edits", "idx"))
+            Check.False(Bof())
             Check.False(IndexSeek(9, FALSE, "edits", "idx"))
             Check.Equal(1, FoxRecNo())
             Check.Equal("112", (STRING)GetFldState(-1))
@@ -775,6 +778,41 @@ CLASS BufferingTests
             DbAppend()
             Check.Equal(10, (INT)FieldGet(1))
             Check.True(TableUpdate())
+        }, FALSE)
+
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingResumeScan(descending AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            INSERT INTO edits VALUES (2, 20)
+            INSERT INTO edits VALUES (3, 30)
+            INSERT INTO edits VALUES (4, 40)
+            INSERT INTO edits VALUES (5, 50)
+            IF descending
+                INDEX ON qty TAG idx FOR id > 0 DESCENDING
+            ELSE
+                INDEX ON qty TAG idx FOR id > 0
+            ENDIF
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            VAR count := 0
+            GO TOP
+            SCAN
+                count++
+                Check.Equal(IIF(descending, 6 - count, count), FoxRecNo())
+                IF FoxRecNo() == 3
+                    FieldPut(1, 0)
+                ENDIF
+            ENDSCAN
+            Check.Equal(5, count)
+            GO 3
+            SKIP -1
+            Check.Equal(IIF(descending, 4, 2), FoxRecNo())
+            GO 3
+            SKIP 2
+            Check.Equal(IIF(descending, 1, 5), FoxRecNo())
         }, FALSE)
 
 END CLASS

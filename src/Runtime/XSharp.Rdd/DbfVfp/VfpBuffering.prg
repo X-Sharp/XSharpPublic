@@ -235,6 +235,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             SELF:_probingIndex := probing
             SELF:_RestoreRecordBufferAfterReplay(saved)
             SELF:_isValid := valid
+            IF found
+                SELF:_SetBOF(FALSE)
+            ENDIF
             SELF:Found := found
         END TRY
 
@@ -505,6 +508,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         ELSE
             IF index < 0 .OR. index >= keys:Count .OR. keys[index]:Recno != start
                 index := IIF(SELF:EoF, keys:Count, keys:FindIndex({ item => item:Recno == start }))
+                IF index < 0
+                    index := tag:BufferedInsertionPoint(keys, start) - IIF(move > 0, 1, 0)
+                ENDIF
             ENDIF
             index += move
         ENDIF

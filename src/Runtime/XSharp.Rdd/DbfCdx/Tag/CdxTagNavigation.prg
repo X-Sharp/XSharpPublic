@@ -178,6 +178,25 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN keys
 
+        // The current row can fall out of a conditional tag or scope during SCAN.
+        // Locate its key and record-number tie breaker in the remaining order.
+        INTERNAL METHOD BufferedInsertionPoint(keys AS List<RddKeyData>, record AS DWORD) AS INT
+            VAR current := RddKeyData{SELF:_keySize}
+            SELF:EvaluateKey(record, current)
+            VAR low := 0
+            VAR high := keys:Count
+            DO WHILE low < high
+                VAR mid := low + ((high - low) >> 1)
+                VAR item := keys[mid]
+                VAR comparison := SELF:__Compare(item:Key, current:Key, SELF:_keySize, item:Recno, record)
+                IF IIF(SELF:Descending, comparison > 0, comparison < 0)
+                    low := mid + 1
+                ELSE
+                    high := mid
+                ENDIF
+            ENDDO
+            RETURN low
+
         INTERNAL METHOD BufferedSeek(keys AS List<RddKeyData>, info AS DbSeekInfo, visible AS Func<DWORD,LOGIC>, found OUT LOGIC) AS INT
             VAR bytes := BYTE[]{SELF:_keySize}
             LOCAL length := 0 AS INT

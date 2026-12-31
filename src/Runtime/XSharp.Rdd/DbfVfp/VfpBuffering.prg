@@ -182,17 +182,21 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         RETURN count + edits:Appended
 
+    PUBLIC METHOD PrepareBufferedWrite() AS LOGIC
+        SELF:ResolveBufferRelation()
+        RETURN SELF:FinishAppendUnlock() .AND. SELF:LeaveBufferRow(FALSE)
+
     // A SQL source can request the submitted version even when positioned
     // on a provisional append. Restore the caller's exact position afterwards.
     PUBLIC METHOD ReadBufferView(includeEdits AS LOGIC, readRows AS Action) AS LOGIC
-        SELF:ResolveBufferRelation()
         IF includeEdits
-            IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow(FALSE)
+            IF !SELF:PrepareBufferedWrite()
                 RETURN FALSE
             ENDIF
             readRows()
             RETURN TRUE
         ENDIF
+        SELF:ResolveBufferRelation()
         VAR saved := SELF:_CaptureReplaySnapshot()
         VAR edits := SELF:_edits
         VAR found := SELF:_Found

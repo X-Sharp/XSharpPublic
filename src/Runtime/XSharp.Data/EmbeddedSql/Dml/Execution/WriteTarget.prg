@@ -35,7 +35,21 @@ INTERNAL STATIC CLASS SqlWriteTarget
                 THROW Error{"Read-only SQL target: " + name}
             ENDIF
         ENDIF
+        // VFP checks the preceding edit before binding columns or reading sources.
+        // Its failure must not trigger cleanup for a rejected INSERT.
+        PrepareBuffer(target)
         RETURN target
+
+    INTERNAL STATIC METHOD PrepareBuffer(target AS IRdd) AS VOID
+        VAR buffer := SqlDmlPredicate.BufferedTarget(target)
+        IF buffer != NULL
+            RuntimeState.LastRddError := NULL
+            IF !buffer:PrepareBufferedWrite()
+                SqlWorkarea.ThrowRddError("Prepare buffered SQL target", target:Alias)
+            ENDIF
+            Check(target)
+        ENDIF
+        RETURN
 
     // SQL acquires only the current row. An exclusive record lock would
     // release other locks that belong to the caller.

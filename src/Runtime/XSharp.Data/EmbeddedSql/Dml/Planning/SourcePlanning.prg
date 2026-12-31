@@ -71,8 +71,6 @@ INTERNAL STATIC CLASS SqlDmlSourcePlanner
         targetInfo:TargetArea := actualTarget
         aliases[targetInfo:TargetAlias] := actualTarget
 
-        // VFP submits the current row before validation and any source reads, including self-joins.
-        SqlDmlExecution.SubmitBufferedRow(targetInfo:Target)
         IF sourceContext == NULL
             IF hasVolatileExpressions .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. ;
                SqlExpressionReuse.HasStableDmlExpressions(NULL, NULL, update) .AND. SqlExpressionSafety.CanProbeExpression(whereClause, SqlAliasScope{aliases})

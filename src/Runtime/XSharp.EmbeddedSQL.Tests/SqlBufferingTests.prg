@@ -407,6 +407,105 @@ CLASS SqlBufferingTests
         })
 
     [Theory, InlineData(2, FALSE), InlineData(3, TRUE), InlineData(4, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingDmlPreflight(mode AS INT, disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I, qty I, CHECK qty <> 77 ERROR "bad")
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            GO 1
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 55)
+            Check.Equal(12u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits (id, missing) VALUES (3, 33)
+            }):SubCode)
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE))
+            FieldPut(2, 66)
+            Check.Equal(94u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits (id, qty) VALUES (3)
+            }):SubCode)
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE))
+            Check.Equal(IIF(mode < 4, 66, 11), (INT)FieldGet(2))
+
+            // The previous edit fails first, including before binding errors.
+            FieldPut(2, 77)
+            CREATE CURSOR caller (marker I)
+            LOCAL oneRow := {3, 33} AS ARRAY
+            VAR item := CreateObject("Empty")
+            AddProperty(item, "id", 3)
+            _TALLY := 7
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits VALUES (3, 33)
+            }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits FROM ARRAY oneRow
+            }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits FROM NAME item
+            }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits FROM MEMVAR
+            }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits (id, missing) SELECT id, qty FROM edits
+            }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                UPDATE edits SET qty = 22 WHERE missing = 1
+            }):SubCode)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                DELETE FROM edits WHERE missing = 1
+            }):SubCode)
+            Check.Equal(7, (INT)_TALLY)
+            Check.Equal("CALLER", Alias())
+            DbSelectArea("edits")
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(77, (INT)FieldGet(2))
+            Check.Equal("112", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert(TRUE))
+        }, disabled)
+
+    [Theory, InlineData(2, FALSE), InlineData(3, TRUE), InlineData(4, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingBatchRejection(mode AS INT, disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR feed (id I, qty I)
+            INSERT INTO feed VALUES (3, 33)
+            INSERT INTO feed VALUES (4, 77)
+            CREATE CURSOR edits (id I UNIQUE, qty I, CHECK qty <> 77 ERROR "bad")
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            GO 1
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 15)
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits SELECT id, qty FROM feed ORDER BY id
+            }):SubCode)
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(IIF(mode < 4, 3, -1), FoxRecNo())
+            Check.Equal(33, (INT)FieldGet(2))
+            Check.Equal(IIF(mode < 4, 0, 2), TableRevert(TRUE))
+            Check.Equal(1884u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits SELECT 2, qty FROM feed WHERE id = 3
+            }):SubCode)
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(IIF(mode < 4, 3, 2), FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+
+            LOCAL batch := {{6, 66}, {7, 77}, {8, 88}} AS ARRAY
+            Check.Equal(1583u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO edits FROM ARRAY batch
+            }):SubCode)
+            Check.Equal(2, (INT)_TALLY)
+            Check.True(Eof())
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE))
+            LOCAL oneRow := {7, 77} AS ARRAY
+            INSERT INTO edits FROM ARRAY oneRow
+            Check.Equal(77, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert(TRUE))
+        }, disabled)
+
+    [Theory, InlineData(2, FALSE), InlineData(3, TRUE), InlineData(4, FALSE), InlineData(5, TRUE)];
     METHOD BufferingInsertSelect(mode AS INT, disabled AS LOGIC) AS VOID
         WithBufferedTarget(mode, disabled, { =>
             GO 2

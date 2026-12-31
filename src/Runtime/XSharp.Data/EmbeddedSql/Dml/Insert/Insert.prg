@@ -99,6 +99,10 @@ INTERNAL STATIC CLASS SqlInsertExecution
                     converted[col] := SqlAssignmentConversion.BatchValue(targetRdd:GetField(col), value)
                 NEXT
                 SqlInsertWriter.AppendArrayRow(targetRdd, converted, count)
+                // FROM ARRAY leaves its final row pending, like INSERT VALUES.
+                IF row < rows
+                    SqlInsertWriter.FinishBatchRow(targetRdd, FALSE)
+                ENDIF
             NEXT
         CATCH ex AS Exception
             // NULL rejection counts only completed rows. Key and CHECK failures count the attempt.
@@ -142,7 +146,6 @@ INTERNAL STATIC CLASS SqlInsertExecution
                 THROW Error{"Could not open INSERT target: " + sTable}
             ENDIF
             VAR targetAlias := targetRdd:Alias
-            SqlDmlExecution.SubmitBufferedRow(targetRdd)
             areaScope:Restore()
             VAR columns := SqlInsertColumn.Bind(targetRdd, fields, TRUE)
             ExecuteInsertSource(selectContext, REF sourceCursor)

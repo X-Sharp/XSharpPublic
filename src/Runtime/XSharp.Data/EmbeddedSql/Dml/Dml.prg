@@ -33,17 +33,6 @@ END CLASS
 
 INTERNAL STATIC CLASS SqlDmlExecution
 
-    INTERNAL STATIC METHOD SubmitBufferedRow(target AS IRdd) AS VOID
-        VAR buffer := SqlDmlPredicate.BufferedTarget(target)
-        IF buffer != NULL .AND. buffer:BufferMode < 4
-            RuntimeState.LastRddError := NULL
-            IF !buffer:SubmitRows(0, FALSE, NULL)
-                SqlWorkarea.ThrowRddError("Submit buffered SQL target", target:Alias)
-            ENDIF
-            SqlWriteTarget.Check(target)
-        ENDIF
-        RETURN
-
     INTERNAL STATIC METHOD Execute(updateContext AS FoxUpdateContext, deleteContext AS FoxDeleteContext) AS LOGIC
         USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
         VAR updating := updateContext != NULL

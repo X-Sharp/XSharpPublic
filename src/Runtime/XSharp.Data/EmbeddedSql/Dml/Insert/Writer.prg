@@ -45,10 +45,10 @@ INTERNAL STATIC CLASS SqlInsertWriter
         }, TRUE)
         RETURN
 
-    INTERNAL STATIC METHOD PositionRejectedInsert(rdd AS IRdd, failure AS Exception) AS VOID
+    INTERNAL STATIC METHOD PositionRejectedInsert(rdd AS IRdd, failure AS Exception, position := 0 AS DWORD) AS VOID
         TRY
             SqlWriteTarget.Check(rdd)
-            SqlWorkarea.GoToChecked(rdd, 0)
+            SqlWorkarea.GoToChecked(rdd, position)
         CATCH cleanup AS Exception
             THROW AggregateException{"INSERT rejection and positioning failed", failure, cleanup}
         END TRY
@@ -57,14 +57,34 @@ INTERNAL STATIC CLASS SqlInsertWriter
     PRIVATE STATIC METHOD IsInsertValueError(code AS SqlErrorCode) AS LOGIC
         RETURN code == SqlErrorCode.DataTypeMismatch .OR. code == SqlErrorCode.FieldDoesNotAcceptNull
 
+    PRIVATE STATIC METHOD IsConstraintError(code AS SqlErrorCode) AS LOGIC
+        RETURN code == SqlErrorCode.IndexUniquenessViolation .OR. code == SqlErrorCode.FieldRuleViolation .OR. ;
+            code == SqlErrorCode.RecordRuleViolation
+
+    INTERNAL STATIC METHOD FinishBatchRow(rdd AS IRdd, fromSelect AS LOGIC) AS VOID
+        TRY
+            SqlWriteTarget.PrepareBuffer(rdd)
+        CATCH failure AS Error WHEN IsConstraintError((SqlErrorCode)failure:SubCode)
+            // Discard only the rejected append. FROM ARRAY positions at EOF in its caller.
+            SqlWriteTarget.Check(rdd)
+            IF rdd IS IVfpBufferedDml VAR buffer .AND. buffer:FieldState(0, 0) >= 3
+                buffer:RevertRows(FALSE)
+                IF fromSelect .AND. rdd:RecCount > 0
+                    PositionRejectedInsert(rdd, failure, rdd:RecCount)
+                ENDIF
+                RuntimeState.LastRddError := failure
+            ENDIF
+            THROW
+        END TRY
+        RETURN
+
     PRIVATE STATIC METHOD FinishInsert(rdd AS IRdd, ok AS LOGIC, singleRow AS LOGIC) AS VOID
         IF !ok
             VAR failure := RuntimeState.LastRddError
             // A sibling can fail after this INSERT has been accepted and unlocked.
             IF singleRow .AND. failure IS Error VAR err .AND. !failure:Data:Contains("DBFVFP.AppendedRecord")
                 VAR code := (SqlErrorCode)err:SubCode
-                IF IsInsertValueError(code) .OR. code == SqlErrorCode.IndexUniquenessViolation .OR. ;
-                   code == SqlErrorCode.FieldRuleViolation .OR. code == SqlErrorCode.RecordRuleViolation
+                IF IsInsertValueError(code) .OR. IsConstraintError(code)
                     PositionRejectedInsert(rdd, failure)
                     RuntimeState.LastRddError := failure
                 ENDIF
@@ -158,8 +178,8 @@ INTERNAL STATIC CLASS SqlInsertWriter
                         SqlWorkarea.PutValueChecked(targetRdd, columns[columnIndex]:Position, values[columnIndex])
                     NEXT
                 })
-                // A later conversion failure must leave each completed row submitted.
-                SqlDmlExecution.SubmitBufferedRow(targetRdd)
+                // Each SELECT row is validated, and submitted in row buffering.
+                FinishBatchRow(targetRdd, TRUE)
                 tally++
 
                 IF rowIndex < rowCount

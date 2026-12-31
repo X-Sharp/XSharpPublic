@@ -42,6 +42,7 @@ BEGIN NAMESPACE XSharp.RDD
 
     INTERNAL INTERFACE IVfpBufferedDml INHERIT IVfpBuffering
         METHOD HasSiblingLock(record AS DWORD, fileLock AS LOGIC) AS LOGIC
+        METHOD PrepareBufferedWrite() AS LOGIC
         METHOD ReplaceRow(assignments AS Action) AS LOGIC
         METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
         METHOD KeyMatch(seek AS Func<LOGIC>) AS LOGIC

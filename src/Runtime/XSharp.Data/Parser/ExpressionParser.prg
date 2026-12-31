@@ -25,6 +25,12 @@ PUBLIC PARTIAL CLASS ExpressionParser
 
     /// <summary>Reads one complete expression. On invalid input the result is null.</summary>
     PUBLIC STATIC METHOD TryParse(source AS STRING, expression OUT SqlExpressionContext) AS LOGIC
+        RETURN TryParseSource(source, FALSE, OUT expression)
+
+    INTERNAL STATIC METHOD TryParseBlock(source AS STRING, expression OUT SqlExpressionContext) AS LOGIC
+        RETURN TryParseSource(source, TRUE, OUT expression)
+
+    PRIVATE STATIC METHOD TryParseSource(source AS STRING, block AS LOGIC, expression OUT SqlExpressionContext) AS LOGIC
         expression := NULL
         IF String.IsNullOrWhiteSpace(source)
             RETURN FALSE
@@ -54,8 +60,12 @@ PUBLIC PARTIAL CLASS ExpressionParser
         ENDIF
         TRY
             VAR parser := ExpressionParser{XTokenList{tokens}}
+            IF block .AND. !(parser:Expect(XTokenType.LCURLY) .AND. ;
+                (parser:Expect(XTokenType.PIPEPIPE) .OR. (parser:Expect(XTokenType.PIPE) .AND. parser:Expect(XTokenType.PIPE))))
+                RETURN FALSE
+            ENDIF
             VAR result := parser:ReadExpression()
-            IF !parser:Eoi()
+            IF (block .AND. !parser:Expect(XTokenType.RCURLY)) .OR. !parser:Eoi()
                 RETURN FALSE
             ENDIF
             expression := result

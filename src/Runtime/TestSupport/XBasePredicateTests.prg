@@ -30,6 +30,21 @@ PUBLIC CLASS XBasePredicateTests
         ExpressionParser.TryParse(source, OUT VAR expression)
         RETURN expression
 
+    [Theory, InlineData("{|| id = 1}", TRUE), InlineData("{ | | items.id=1 .AND. .T. }", TRUE), ;
+        InlineData("{|| dayval={^2025-01-01}}", TRUE), InlineData("{|| label='}'}", TRUE), ;
+        InlineData("id=1", FALSE), InlineData("{|id| id=1}", FALSE), InlineData("{||}", FALSE), ;
+        InlineData("{|| id=1, .T.}", FALSE), InlineData("{|| id=1} extra", FALSE), ;
+        InlineData("{|| id=1", FALSE), InlineData("{|| {|| .T.}}", FALSE)];
+    PUBLIC METHOD BlockExpression(source AS STRING, valid AS LOGIC) AS VOID
+        VAR parseBlock := TYPEOF(ExpressionParser):GetMethod("TryParseBlock", BindingFlags.Static | BindingFlags.NonPublic)
+        VAR args := <OBJECT>{source, NULL}
+        Check.Equal(valid, (LOGIC)parseBlock:Invoke(NULL, args))
+        Check.Equal(valid, args[2] IS SqlExpressionContext)
+        IF source:StartsWith("{")
+            Check.Null(Parse(source))
+        ENDIF
+        RETURN
+
     [Fact];
     PUBLIC METHOD CompactTokens() AS VOID
         VAR source := "1.aNd..5e+2.Or..nOt..F..XoR..Y."

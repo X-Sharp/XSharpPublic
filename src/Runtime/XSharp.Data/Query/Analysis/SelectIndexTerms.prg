@@ -120,8 +120,9 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
         ENDIF
         // WHERE leaves precede ON leaves. Multi-way joins collect candidates before WHERE is compiled.
         IF sourceTerms != NULL
+            VAR unbound := predicate:Unbound
             FOR VAR i := terms:Count TO sourceTerms:Count - 1
-                IF !AddSelectTerms(sourceTerms[i], SqlIndexBinding{}, aliases, rdd, terms, ranges, sourceTerms)
+                IF !AddSelectTerms(sourceTerms[i], unbound, aliases, rdd, terms, ranges, sourceTerms)
                     RETURN NULL
                 ENDIF
             NEXT

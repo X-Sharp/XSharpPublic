@@ -5,6 +5,11 @@ USING XSharp.Data.Sql
 USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
+[CollectionDefinition("Macro compiler", DisableParallelization := TRUE)];
+PUBLIC CLASS MacroCompilerCollection
+END CLASS
+
+[Collection("Macro compiler")];
 PUBLIC CLASS SelectTests
     [Theory, InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX")];
     PUBLIC METHOD XBaseCandidates(driver AS STRING) AS VOID

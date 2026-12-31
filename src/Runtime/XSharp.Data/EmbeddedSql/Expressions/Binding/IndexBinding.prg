@@ -14,12 +14,22 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // A default binding is syntax-only. Early probes may compile a checked literal,
 // but must never evaluate a row expression or read an unprepared subquery.
 INTERNAL STRUCTURE SqlIndexBinding
+    // Standalone predicates can only supply signed integer literals.
+    INTERNAL STATIC INITONLY IntegerLiterals := SqlIndexBinding{TRUE} AS SqlIndexBinding
+    INTERNAL INITONLY IntegersOnly AS LOGIC
     PRIVATE INITONLY _node AS SqlExpressionPlan
+
+    PRIVATE CONSTRUCTOR(integersOnly AS LOGIC)
+        SELF:_node := NULL
+        SELF:IntegersOnly := integersOnly
 
     INTERNAL CONSTRUCTOR(node AS SqlExpressionPlan)
         SELF:_node := node
+        SELF:IntegersOnly := FALSE
 
     INTERNAL PROPERTY IsBound AS LOGIC GET SELF:_node != NULL
+
+    INTERNAL PROPERTY Unbound AS SqlIndexBinding GET IIF(SELF:IsBound, SqlIndexBinding{}, SELF)
 
     INTERNAL METHOD Matches(expression AS SqlExpressionContext) AS LOGIC
         RETURN SELF:_node == NULL .OR. Object.ReferenceEquals(SELF:_node:Source, expression)
@@ -32,8 +42,8 @@ INTERNAL STRUCTURE SqlIndexBinding
 
     INTERNAL METHOD TrySplit(pair AS SqlLogicExpressionContext, lhs OUT SqlIndexBinding, rhs OUT SqlIndexBinding) AS LOGIC
         VAR node := SELF:_node
-        lhs := SqlIndexBinding{}
-        rhs := SqlIndexBinding{}
+        lhs := SELF:Unbound
+        rhs := lhs
         IF node == NULL
             RETURN pair:Op:Type == XTokenType.OR
         ENDIF
@@ -49,7 +59,7 @@ INTERNAL STRUCTURE SqlIndexBinding
     INTERNAL METHOD TryComparison(expression AS SqlCompareExpressionContext, fieldOnRight AS LOGIC, ;
         operand OUT SqlIndexBinding) AS LOGIC
         VAR node := SELF:_node
-        operand := SqlIndexBinding{}
+        operand := SELF:Unbound
         IF node == NULL
             RETURN TRUE
         ENDIF
@@ -70,7 +80,7 @@ INTERNAL STRUCTURE SqlIndexBinding
             SELF:Matches(expression) .AND. node:Items?:Count == expression:Items:Count)
 
     INTERNAL METHOD Item(index AS INT) AS SqlIndexBinding
-        RETURN IIF(SELF:IsBound, SqlIndexBinding{SELF:_node:Items[index]}, SqlIndexBinding{})
+        RETURN IIF(SELF:IsBound, SqlIndexBinding{SELF:_node:Items[index]}, SELF)
 
     INTERNAL METHOD TryStaticValues(expression AS SqlSubqueryExpressionContext, values OUT IEnumerable<USUAL>) AS LOGIC
         values := NULL

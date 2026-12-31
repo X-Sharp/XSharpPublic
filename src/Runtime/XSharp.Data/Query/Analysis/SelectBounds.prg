@@ -127,6 +127,10 @@ INTERNAL PARTIAL STATIC CLASS SqlSelectIndexTerms
     PRIVATE STATIC METHOD SelectBoundValue(field AS RddFieldInfo, expression AS SqlExpressionContext, ;
         operand AS SqlIndexBinding, value OUT OBJECT) AS LOGIC
         value := NULL
+        IF operand:IntegersOnly
+            RETURN ExpressionAnalysis.TryExtractIntLiteral(expression, OUT VAR number) .AND. ;
+                SelectKeyValue(field, number, OUT value)
+        ENDIF
         IF !SqlKeySemantics.IsBoundLiteral(field, expression)
             RETURN FALSE
         ENDIF

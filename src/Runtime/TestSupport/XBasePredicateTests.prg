@@ -14,6 +14,15 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.TestSupport
 
+INTERNAL CLASS PredicateMacroCompiler IMPLEMENTS IMacroCompiler
+    INTERNAL Calls AS INT
+
+    METHOD Compile(source AS STRING, quotes AS LOGIC, module AS System.Reflection.Module, ;
+        isBlock OUT LOGIC, addsMemVars OUT LOGIC) AS ICodeblock
+        SELF:Calls++
+        THROW InvalidOperationException{"Unexpected macro compilation during index planning: " + source}
+END CLASS
+
 PUBLIC CLASS XBasePredicateTests
     PRIVATE STATIC METHOD Parse(source AS STRING) AS SqlExpressionContext
         ExpressionParser.TryParse(source, OUT VAR expression)
@@ -160,7 +169,16 @@ PUBLIC CLASS XBasePredicateTests
         VAR wasFound := rdd:Found
         VAR focus := OrdName()
         VAR tally := RuntimeState.Tally
-        VAR success := (LOGIC)probe:Invoke(NULL, args)
+        VAR previous := RuntimeState.MacroCompiler
+        VAR counter := PredicateMacroCompiler{}
+        LOCAL success AS LOGIC
+        TRY
+            RuntimeState.MacroCompiler := counter
+            success := (LOGIC)probe:Invoke(NULL, args)
+        FINALLY
+            RuntimeState.MacroCompiler := previous
+        END TRY
+        Check.Equal(0, counter:Calls)
         Check.Same(rdd, RuntimeState.DataSession:CurrentWorkarea)
         Check.Equal(rec, rdd:RecNo)
         Check.Equal(wasBof, rdd:BoF)
@@ -238,6 +256,7 @@ PUBLIC CLASS XBasePredicateTests
                 Check.Null(Candidates(expression))
                 RuntimeState.FloatDelta := 0
                 Check.Null(Candidates(Parse("items->id = 0")))
+                Check.Null(Candidates(Parse("items->id >= (-0)")))
                 Check.Null(Candidates(Parse(".NOT. items->id = 0")))
             ENDIF
             SetDeleted(TRUE)
@@ -282,6 +301,9 @@ PUBLIC CLASS XBasePredicateTests
                 DbSkip(-1)
                 Check.NotNull(Candidates(expression))
                 DbGoTo(42)
+                Verify("items->id = (+5)", {|| items->id = 5})
+                Verify("(-7) < items->id .AND. items->id <= (+9)", {|| -7 < items->id .AND. items->id <= 9})
+                Verify("items->id = -5 .OR. (+7) == items->id", {|| items->id = -5 .OR. 7 == items->id})
                 Verify("FIELD->id = -5", {|| FIELD->id = -5})
                 Verify("items->id == 987", {|| items->id == 987})
                 Verify("items->other = 2", {|| items->other = 2})

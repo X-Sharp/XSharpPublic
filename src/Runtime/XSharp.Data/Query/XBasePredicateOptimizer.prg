@@ -61,7 +61,8 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             // Preserve merged ranges, multi-tag intersections and deduplicated point sets.
             VAR leaves := List<SqlExpressionContext>{}
             QueryOptimizer.FlattenLogicalTerms(expression, XTokenType.AND, leaves)
-            VAR terms := SqlSelectIndexTerms.SelectTerms(NULL, SqlIndexBinding{}, aliases, rdd, OUT VAR ranges, leaves)
+            VAR terms := SqlSelectIndexTerms.SelectTerms(NULL, SqlIndexBinding.IntegerLiterals, aliases, ;
+                rdd, OUT VAR ranges, leaves)
             IF terms != NULL
                 IF terms:Count != leaves:Count
                     RETURN NULL

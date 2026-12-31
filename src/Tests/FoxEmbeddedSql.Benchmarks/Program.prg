@@ -378,8 +378,22 @@ INTERNAL DELEGATE ProbePredicate(area AS XSharp.RDD.IRdd, expression AS XSharp.P
 INTERNAL DELEGATE BindPredicate(expression AS XSharp.Parsers.SqlExpressionContext, area AS XSharp.RDD.IRdd) AS XSharp.Parsers.SqlExpressionContext
 
 STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
-    VAR path := System.IO.Path.Combine(SetDefault(), "items.dbf")
-    IF !DbCreate(path, {{"id", "I", 4, 0}, {"grp", "I", 4, 0}}, "DBFVFP", TRUE, "items")
+    VAR previousDelta := RuntimeState.FloatDelta
+    VAR deletedSetting := SetDeleted(FALSE)
+    TRY
+        RuntimeState.FloatDelta := 0
+        MeasureXBaseLogical("DBFVFP", "I", 4, warmups, iterations)
+        MeasureXBaseLogical("DBFCDX", "N", 9, warmups, iterations)
+    FINALLY
+        RuntimeState.FloatDelta := previousDelta
+        SetDeleted(deletedSetting)
+    END TRY
+    RETURN
+
+STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS INT, warmups AS INT, iterations AS INT) AS VOID
+    Console.WriteLine("  " + driver)
+    VAR path := System.IO.Path.Combine(SetDefault(), driver + ".dbf")
+    IF !DbCreate(path, {{"id", kind, width, 0}, {"grp", kind, width, 0}}, driver, TRUE, "items")
         THROW Exception{"Cannot create predicate table"}
     ENDIF
     FOR VAR i := 1 TO 4096
@@ -392,7 +406,6 @@ STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
         THROW Exception{"Cannot create predicate tags"}
     ENDIF
     OrdSetFocus(0)
-    SetDeleted(FALSE)
     // Keep reflection outside all measurements.
     VAR assembly := TYPEOF(RecordBitmap):Assembly
     VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
@@ -443,11 +456,13 @@ STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
     TRY
         RuntimeState.Optimize := TRUE
         measure("items->id=5", 64)
+        measure("items->id=(-5)", 0)
         measure(".NOT..N. .AND. items->id=5 .OR. .F.", 64)
         measure("items->id=5 .AND. .F.", 0)
         measure("items->id=5 .XOR. items->grp=1", 960)
     FINALLY
         RuntimeState.Optimize := previous
+        DbCloseArea("items")
     END TRY
     RETURN
 

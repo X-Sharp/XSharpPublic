@@ -5,7 +5,6 @@
 //
 
 USING System
-USING XSharp.Data.Sql
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
@@ -20,7 +19,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             RETURN IIF(literal:Token:Type == XTokenType.TRUE_CONST .OR. literal:Token:Type == XTokenType.FALSE_CONST, literal, NULL)
         ENDIF
         IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
-           SqlExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
+           ExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
             RETURN Negate(Bind(prefix:Expr, rdd))
         ENDIF
         IF expression IS SqlLogicExpressionContext VAR pair
@@ -81,10 +80,10 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             OTHERWISE
                 RETURN NULL
             END SWITCH
-            IF SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)
+            IF ExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)
                 RETURN SqlExpressionContext.Unwrap(cmp:Left) ASTYPE SqlNameExpressionContext
             ENDIF
-            IF SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _)
+            IF ExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _)
                 RETURN SqlExpressionContext.Unwrap(cmp:Right) ASTYPE SqlNameExpressionContext
             ENDIF
         ENDIF

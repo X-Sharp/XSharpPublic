@@ -49,7 +49,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         IF fieldType == NULL
             RETURN FALSE
         ENDIF
-        VAR literal := SqlExpressionAnalysis.IndexLiteral(expression, fieldType != "D")
+        VAR literal := ExpressionAnalysis.IndexLiteral(expression, fieldType != "D")
         IF literal == NULL
             RETURN FALSE
         ENDIF

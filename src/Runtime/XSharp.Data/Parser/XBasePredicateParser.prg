@@ -77,13 +77,18 @@ INTERNAL STATIC CLASS XBasePredicateParser
         IF expression IS SqlLogicExpressionContext VAR pair
             RETURN IsPredicate(pair:Left) .AND. IsPredicate(pair:Right)
         ENDIF
+        RETURN ComparisonField(expression) != NULL
+
+    INTERNAL STATIC METHOD ComparisonField(expression AS SqlExpressionContext) AS SqlNameExpressionContext
         IF expression IS SqlCompareExpressionContext VAR cmp
-            RETURN (SqlExpressionContext.Unwrap(cmp:Left) IS SqlNameExpressionContext .AND. ;
-                    SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)) .OR. ;
-                   (SqlExpressionContext.Unwrap(cmp:Right) IS SqlNameExpressionContext .AND. ;
-                    SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _))
+            IF SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)
+                RETURN SqlExpressionContext.Unwrap(cmp:Left) ASTYPE SqlNameExpressionContext
+            ENDIF
+            IF SqlExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _)
+                RETURN SqlExpressionContext.Unwrap(cmp:Right) ASTYPE SqlNameExpressionContext
+            ENDIF
         ENDIF
-        RETURN FALSE
+        RETURN NULL
 END CLASS
 
 END NAMESPACE

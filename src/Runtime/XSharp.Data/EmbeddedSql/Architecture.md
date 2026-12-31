@@ -527,6 +527,16 @@ flowchart TD
     Exact --> Result
 ```
 
+### Standalone xBase predicates
+
+[`XBasePredicateParser.TryParse`](../Parser/XBasePredicateParser.prg) uses fresh xBase tokens and the same complete expression parser as stored rules. It accepts integer comparisons, parentheses, `.AND.` and `.OR.` without expanding command macros. Unsupported text returns a null tree and leaves evaluation and errors to the host.
+
+[`XBasePredicateOptimizer.TryGetCandidates`](../Query/XBasePredicateOptimizer.prg) binds that tree to the current open area. For example, `FIELD->Id >= 5 .AND. items->Id < 12` can use one bounded probe when `items` is current. Bare names may refer to locals. The binder requires an explicit field or current alias, nonnullable four-byte Integer or zero-decimal Numeric of at most nine digits, and complete single-field CDX tags. Numeric keys require zero FloatDelta and exclude zero bounds. OR requires equality alternatives on one field within the short probe limit.
+
+The optimizer shares [candidate probes](../Query/Candidates/BitmapAccess.prg) with SQL. It requires optimization enabled, a stable exclusive DBFCDX or DBFVFP area with at least 1,024 records, no transaction, active order, filter or relations, and SET DELETED OFF. A declined plan leaves the caller's scan intact. A successful bitmap holds physical record numbers and can be empty. Propagate read errors and recheck the original block on candidates.
+
+Only use trusted predicate source for a stable operation. A filter description can differ from its block, and a DbEval action can change later rows. Neither consumer uses this internal path yet. [Shared tests](../../TestSupport/XBasePredicateTests.prg) compare bitmaps with codeblocks compiled in each dialect.
+
 ### Index access contracts
 
 [Join candidate planning](Joins/Planning/CandidatePlanning.prg) checks which inputs can be restricted and when one input can probe another. SELECT keeps [independent OR planning](Select/Access/JoinCandidates.prg) and predicate coverage. DML decides when physical probes are safe and retains responsibility for target positioning and first-match updates.

@@ -6,6 +6,11 @@ USING Check := Xunit.Assert
 
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
     PUBLIC CLASS OptimizerContractTests
+        [Theory, InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX")];
+        PUBLIC METHOD XBaseCandidates(driver AS STRING) AS VOID
+            RunInEmbeddedSqlScope({ => XBasePredicateTests.CheckDriver(System.IO.Path.Combine(SetDefault(), "items.dbf"), driver) }, FALSE)
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD IndependentAccessAttempts(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

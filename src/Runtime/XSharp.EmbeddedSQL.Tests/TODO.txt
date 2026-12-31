@@ -1,3 +1,5 @@
+[P1][OPTIMIZER] Integrate shared predicate candidates with read-only DbEval commands, starting with COUNT FOR. Preserve scope, callbacks, positioning and NOOPTIMIZE.
+[P1][OPTIMIZER] Integrate shared predicate candidates with trusted work-area filters after verifying invalidation across writes, aliases, transactions and settings.
 [P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.
 [P2][SQL] Share CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC() across dialects. Verify nullable arguments.
 [P2][COMPILER] Decide whether strongly typed FoxPro INT arithmetic should widen at signed limits like USUAL and macros. Compiled INT32 locals currently wrap on +1, -1 and multiplication by -1.

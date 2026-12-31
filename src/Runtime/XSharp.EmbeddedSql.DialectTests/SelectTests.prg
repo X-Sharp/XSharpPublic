@@ -6,6 +6,11 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.EmbeddedSql.DialectTests
 PUBLIC CLASS SelectTests
+    [Theory, InlineData("DBFCDX"), InlineData("DBFVFP"), InlineData("DBF"), InlineData("DBFNTX")];
+    PUBLIC METHOD XBaseCandidates(driver AS STRING) AS VOID
+        SELF:RunWithDriver(driver, { path => XSharp.TestSupport.XBasePredicateTests.CheckDriver(path, driver) })
+        RETURN
+
     [Theory, InlineData("DBF"), InlineData("DBFNTX"), InlineData("DBFCDX"), InlineData("DBFVFP")];
     [InlineData("DBFDBT"), InlineData("DBFFPT"), InlineData("DBFMEMO"), InlineData("DBFMEMOCDX")];
     PUBLIC METHOD CursorResults(driver AS STRING) AS VOID

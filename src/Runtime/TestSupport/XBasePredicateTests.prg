@@ -6,6 +6,8 @@
 
 USING System
 USING System.Reflection
+USING XSharp
+USING XSharp.Data
 USING XSharp.Parsers
 USING Xunit
 USING Check := Xunit.Assert
@@ -47,6 +49,126 @@ PUBLIC CLASS XBasePredicateTests
     PUBLIC METHOD DepthLimits() AS VOID
         Check.Null(Parse(String{c'(', 129} + "id = 1" + String{c')', 129}))
         Check.Null(Parse("id = " + String{c'+', 130} + "1"))
+        RETURN
+
+    PRIVATE STATIC METHOD Candidates(expression AS SqlExpressionContext) AS RecordBitmap
+        VAR optimizer := TYPEOF(SQLParser):Assembly:GetType("XSharp.Data.Query.XBasePredicateOptimizer", TRUE)
+        VAR probe := optimizer:GetMethod("TryGetCandidates", BindingFlags.Static | BindingFlags.NonPublic)
+        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+        VAR args := <OBJECT>{rdd, expression, NULL}
+        VAR rec := rdd:RecNo
+        VAR wasBof := rdd:BoF
+        VAR wasEof := rdd:EoF
+        VAR wasFound := rdd:Found
+        VAR focus := OrdName()
+        VAR tally := RuntimeState.Tally
+        VAR success := (LOGIC)probe:Invoke(NULL, args)
+        Check.Same(rdd, RuntimeState.DataSession:CurrentWorkarea)
+        Check.Equal(rec, rdd:RecNo)
+        Check.Equal(wasBof, rdd:BoF)
+        Check.Equal(wasEof, rdd:EoF)
+        Check.Equal(wasFound, rdd:Found)
+        Check.Equal(focus, OrdName())
+        Check.Equal(tally, RuntimeState.Tally)
+        VAR bitmap := args[3] ASTYPE RecordBitmap
+        Check.Equal(success, bitmap != NULL)
+        RETURN bitmap
+
+    PRIVATE STATIC METHOD Verify(source AS STRING, block AS CODEBLOCK) AS VOID
+        VAR expression := Parse(source)
+        Check.NotNull(expression)
+        VAR rows := Candidates(expression)
+        Check.True(rows != NULL, source)
+        Check.Equal(1024, rows:Length)
+        DbGoTop()
+        DO WHILE !Eof()
+            VAR included := rows:GetMatchState((INT)RecNo()) == RecordBitmap.RecordMatchState.Match
+            Check.Equal((LOGIC)Eval(block), included)
+            DbSkip()
+        ENDDO
+        Check.Equal(rows:CountMatches(), Candidates(expression):CountMatches())
+        RETURN
+
+    PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID
+        VAR previous := RuntimeState.Optimize
+        VAR previousDelta := RuntimeState.FloatDelta
+        VAR deletedSetting := SetDeleted(FALSE)
+        TRY
+            RuntimeState.Optimize := TRUE
+            RuntimeState.FloatDelta := 0
+            VAR kind := IIF(driver == "DBFVFP", "I", "N")
+            VAR width := IIF(driver == "DBFVFP", 4, 9)
+            Check.True(DbCreate(path, {{"id", kind, width, 0}, {"other", kind, width, 0}, {"label", "C", 10, 0}}, driver, TRUE, "items"))
+            FOR VAR i := 1 TO 1024
+                DbAppend()
+                FieldPut(1, (i % 101) - 50)
+                FieldPut(2, i % 4)
+            NEXT
+            DbGoTop()
+            VAR expression := Parse("items->id = 5")
+            Check.Null(Candidates(expression))
+            IF driver == "DBF" .OR. driver == "DBFNTX"
+                RETURN
+            ENDIF
+            Check.True(OrdCreate(path + ".cdx", "byid", "id", {|| FieldGet(1)}, FALSE))
+            Check.Null(Candidates(expression))
+            OrdScope(0, 7)
+            OrdSetFocus(0)
+            Check.Null(Candidates(expression))
+            OrdSetFocus("byid")
+            OrdScope(0, NIL)
+            OrdSetFocus(0)
+            RuntimeState.Optimize := FALSE
+            Check.Null(Candidates(expression))
+            RuntimeState.Optimize := TRUE
+            IF driver == "DBFCDX"
+                RuntimeState.FloatDelta := 0.1
+                Check.Null(Candidates(expression))
+                RuntimeState.FloatDelta := 0
+                Check.Null(Candidates(Parse("items->id = 0")))
+            ENDIF
+            SetDeleted(TRUE)
+            Check.Null(Candidates(expression))
+            SetDeleted(FALSE)
+            Check.True(DbSetFilter({|| FALSE}, "items->id = 5"))
+            Check.Null(Candidates(expression))
+            Check.Equal("items->id = 5", DbFilter())
+            DbClearFilter()
+            FOREACH VAR source IN <STRING>{"id = 5", "m->id = 5", "otherarea->id = 5", "items->missing = 5", ;
+                    "items->label = 1", "items->other = 3", "items->id = 5 .OR. items->other = 3"}
+                VAR unsupported := Parse(source)
+                Check.NotNull(unsupported)
+                Check.Null(Candidates(unsupported))
+            NEXT
+            VAR many := System.Text.StringBuilder{"items->id = 1"}
+            FOR VAR n := 2 TO 65
+                many:Append(" .OR. items->id = "):Append(n)
+            NEXT
+            VAR longList := Parse(many:ToString())
+            Check.NotNull(longList)
+            Check.Null(Candidates(longList))
+            Check.True(OrdCreate(path + ".cdx", "byother", "other", {|| FieldGet(2)}, FALSE))
+            FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
+                OrdDescend("byid",, descending)
+                OrdSetFocus(0)
+                DbGoTop()
+                DbSkip(-1)
+                Check.NotNull(Candidates(expression))
+                DbGoTo(42)
+                Verify("FIELD->id = -5", {|| FIELD->id = -5})
+                Verify("items->id == 987", {|| items->id == 987})
+                Verify("items->other = 2", {|| items->other = 2})
+                Verify("items->id >= 25", {|| items->id >= 25})
+                Verify("7 > items->id", {|| 7 > items->id})
+                Verify("items->id = 3 .OR. items->id = 7", {|| items->id = 3 .OR. items->id = 7})
+                Verify("(-7 <= items->id) .AND. items->id < 9", {|| (-7 <= items->id) .AND. items->id < 9})
+                Verify("items->other = 1 .AND. items->id > 3", {|| items->other = 1 .AND. items->id > 3})
+            NEXT
+        FINALLY
+            SetDeleted(deletedSetting)
+            RuntimeState.FloatDelta := previousDelta
+            RuntimeState.Optimize := previous
+        END TRY
         RETURN
 END CLASS
 

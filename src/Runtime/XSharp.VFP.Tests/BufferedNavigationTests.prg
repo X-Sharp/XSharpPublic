@@ -219,5 +219,244 @@ CLASS BufferedNavigationTests
             Check.False(IndexSeek(60, FALSE, "edits", "idx"))
             Check.Equal(-1, FoxRecNo())
         }, FALSE)
+
+    [Theory, InlineData(TRUE), InlineData(FALSE)];
+    METHOD BufferingDirectGoRetainsOrderedKey(editFirst AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (10)
+            INSERT INTO edits VALUES (20)
+            INSERT INTO edits VALUES (30)
+            INSERT INTO edits VALUES (40)
+            INDEX ON id TAG idx
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO TOP
+            SKIP
+            IF editFirst
+                FieldPut(1, 35)
+            ENDIF
+            GO 1
+            GO 2
+            IF !editFirst
+                FieldPut(1, 35)
+            ENDIF
+            SKIP
+            Check.Equal(3, FoxRecNo())
+            Check.True(DbSeek(35))
+            SKIP
+            Check.Equal(4, FoxRecNo())
+        }, FALSE)
+
+    [Theory, InlineData(3), InlineData(5)];
+    METHOD BufferingFoundAtBoundaries(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (10)
+            INDEX ON id TAG idx FOR id > 0
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.True(DbSeek(10))
+            SKIP
+            Check.True(Eof())
+            Check.False(Found())
+            SKIP -1
+            Check.True(Found())
+            SKIP -1
+            Check.True(Bof())
+            Check.False(Found())
+            GO TOP
+            Check.True(Found())
+            FieldPut(1, 11)
+            Check.True(TableUpdate(TRUE))
+            Check.True(Found())
+            DbAppend()
+            Check.True(Found())
+            Check.Equal(1, TableRevert())
+            Check.False(Found())
+            GO TOP
+            Check.True(Found())
+            FieldPut(1, 0)
+            GO TOP
+            Check.True(Bof())
+            Check.True(Eof())
+            Check.False(DbSeek(11))
+            Check.False(Bof())
+            Check.True(Eof())
+            GO BOTTOM
+            Check.True(Bof())
+            Check.True(Eof())
+        }, FALSE)
+
+    [Theory, InlineData(3), InlineData(5)];
+    METHOD BufferingKeyMatchCurrentImage(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (10, 1)
+            INSERT INTO edits VALUES (20, 2)
+            INDEX ON qty TAG other
+            INDEX ON id TAG idx
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.True(DbSeek(10))
+            FieldPut(1, 25)
+            Check.False(KeyMatch(10, 2, "edits"))
+            Check.True(Found())
+            Check.Equal(IIF(mode == 3, 1, 2), (INT)GetFldState(1))
+            Check.True(KeyMatch(2, 1, "edits"))
+            Check.True(KeyMatch(25, 2, "edits"))
+            Check.Equal(1, FoxRecNo())
+            Check.Equal("IDX", Upper(OrdName()))
+            Check.False(DbSeek(99))
+            Check.True(KeyMatch(25))
+            Check.True(Eof())
+            Check.False(Found())
+            DbAppend()
+            FieldPut(1, 55)
+            Check.True(KeyMatch(55))
+            Check.Equal(IIF(mode == 3, 3, -1), FoxRecNo())
+            Check.Equal(IIF(mode == 3, 1, 4), (INT)GetFldState(1))
+            Check.False(Found())
+        }, FALSE)
+
+    [Theory, InlineData(1, TRUE), InlineData(1, FALSE), InlineData(5, TRUE), InlineData(5, FALSE)];
+    METHOD BufferingCharacterSeek(mode AS INT, exact AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (code C(8), nick C(8) NULL)
+            INSERT INTO edits VALUES ("abc", "abc")
+            INSERT INTO edits VALUES ("abcde", "abcde")
+            INDEX ON nick TAG nickidx
+            INDEX ON code TAG idx
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            IF exact
+                SET EXACT ON
+            ELSE
+                SET EXACT OFF
+            ENDIF
+            Check.Equal(!exact, DbSeek("ab"))
+            Check.False(Seek("abca", "edits", "nickidx"))
+            Check.True(DbSeek("abc  "))
+            FieldPut(1, "abba")
+            Check.Equal(!exact, DbSeek("ab"))
+            Check.Equal(!exact, IndexSeek("abc", FALSE))
+            Check.False(DbSeek("abcde   z"))
+            Check.True(Eof())
+            Check.False(IndexSeek("abcde    ", FALSE))
+            Check.True(DbSeek("abcde"))
+            Check.Equal(2, FoxRecNo())
+            Check.False(Seek("abca", "edits", "nickidx"))
+            Check.Equal(!exact, Seek("ab", "edits", "nickidx"))
+            Check.True(Seek("abcde", "edits", "nickidx"))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingUniqueDoesNotPromoteSuppressedRows() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (10, 1)
+            INSERT INTO edits VALUES (10, 2)
+            INSERT INTO edits VALUES (30, 3)
+            INDEX ON id TAG idx UNIQUE
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO TOP
+            FieldPut(1, 20)
+            GO TOP
+            Check.Equal(1, FoxRecNo())
+            SKIP
+            Check.Equal(3, FoxRecNo())
+            Check.False(DbSeek(10))
+            Check.True(TableUpdate(TRUE))
+            Check.False(DbSeek(10))
+            GO 2
+            FieldPut(2, 8)
+            Check.False(DbSeek(10))
+            GO 1
+            FieldPut(1, 30)
+            Check.True(DbSeek(30))
+            Check.Equal(3, FoxRecNo())
+            Check.True(TableUpdate(TRUE))
+            Check.True(DbSeek(30))
+            Check.Equal(3, FoxRecNo())
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingConditionalUniqueOwner() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (10, 1)
+            INSERT INTO edits VALUES (20, 2)
+            INDEX ON id TAG idx FOR qty > 0 UNIQUE
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO TOP
+            FieldPut(2, 0)
+            Check.False(DbSeek(10))
+            GO 2
+            FieldPut(1, 10)
+            GO 1
+            FieldPut(2, 1)
+            Check.True(DbSeek(10))
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(1, TableRevert())
+            Check.False(DbSeek(10))
+            DbAppend()
+            FieldPut(1, 50)
+            FieldPut(2, 5)
+            Check.False(IndexSeek(50, FALSE))
+            Check.True(DbSeek(50))
+            Check.Equal(-1, FoxRecNo())
+            FieldPut(1, 55)
+            Check.True(IndexSeek(50, FALSE))
+            Check.False(IndexSeek(55, FALSE))
+            Check.True(DbSeek(55))
+            Check.Equal(-1, FoxRecNo())
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingUniqueRespectsEditOrder(transactional AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (10)
+            INSERT INTO edits VALUES (20)
+            INSERT INTO edits VALUES (30)
+            INDEX ON id TAG idx UNIQUE
+            SET MULTILOCKS ON
+            IF transactional
+                Check.True(MakeTransactable())
+            ENDIF
+            Check.True(CursorSetProp("Buffering", 5))
+            GO 3
+            FieldPut(1, 50)
+            GO 1
+            FieldPut(1, 50)
+            Check.True(DbSeek(50))
+            Check.Equal(3, FoxRecNo())
+            IF transactional
+                BEGIN TRANSACTION
+                    Check.True(TableUpdate(TRUE))
+                    Check.True(DbSeek(50))
+                    Check.Equal(1, FoxRecNo())
+                ROLLBACK
+                Check.True(DbSeek(50))
+                Check.Equal(3, FoxRecNo())
+                BEGIN TRANSACTION
+            ENDIF
+            Check.True(TableUpdate(TRUE))
+            IF transactional
+                END TRANSACTION
+            ENDIF
+            Check.True(DbSeek(50))
+            Check.Equal(1, FoxRecNo())
+            GO 2
+            FieldPut(1, 50)
+            GO 1
+            FieldPut(1, 60)
+            Check.False(DbSeek(50))
+            Check.True(TableUpdate(TRUE))
+            Check.True(DbSeek(50))
+            Check.Equal(2, FoxRecNo())
+        }, FALSE)
 END CLASS
 END NAMESPACE

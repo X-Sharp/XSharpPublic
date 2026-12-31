@@ -1365,7 +1365,10 @@ CLASS XSharp.CoreDb
         info:SoftSeek 	:= lSoftSeek
         info:Last		:= lLast
         BEFOREMOVE
-        VAR result := oRdd:Seek(info)
+        // SET EXACT applies to FoxPro character searches. Catalog lookups
+        // and internal range readers need their original prefix semantics.
+        VAR result := IIF(oValue IS STRING .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+            !RuntimeState.DataSession:IsSystemSession .AND. oRdd IS IVfpBufferedDml VAR fox, fox:FoxSeek(info), oRdd:Seek(info))
         AFTERMOVE
         RETURN result
         })

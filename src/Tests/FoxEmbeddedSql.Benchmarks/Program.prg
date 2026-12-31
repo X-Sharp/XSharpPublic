@@ -2026,6 +2026,35 @@ FUNCTION BufferingBenchmark(warmups AS INT, iterations AS INT) AS VOID
         ENDIF
     NEXT
     Console.WriteLine(i"  Edit, submit and roll back 500 rows median {SampleMedian(samples):F3} ms")
+
+    CursorSetProp("Buffering", 1)
+    INDEX ON id TAG byid UNIQUE
+    CursorSetProp("Buffering", 5)
+    samples:Clear()
+    FOR VAR sample := -warmups TO iterations - 1
+        VAR timer := Stopwatch.StartNew()
+        FOR VAR number := 1 TO 20
+            DbGoTo(number)
+            FieldPut(1, 500)
+        NEXT
+        IF !DbSeek(500) .OR. FoxRecNo() != 500 .OR. DbSeek(1)
+            THROW InvalidOperationException{"Incorrect buffered UNIQUE owner"}
+        ENDIF
+        DbGoTop()
+        LOCAL count := 0 AS INT
+        DO WHILE !Eof()
+            count++
+            DbSkip()
+        ENDDO
+        timer:Stop()
+        IF count != 480 .OR. TableRevert(TRUE) != 20
+            THROW InvalidOperationException{"Incorrect buffered UNIQUE traversal"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Seek and scan a UNIQUE tag with 20 pending duplicates median {SampleMedian(samples):F3} ms")
     RETURN
 
 FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS VOID

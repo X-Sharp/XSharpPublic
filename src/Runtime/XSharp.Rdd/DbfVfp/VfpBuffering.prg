@@ -24,6 +24,7 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL Listed AS LOGIC
     INTERNAL PendingChecks AS HashSet<INT>
     INTERNAL ProbeRow AS VfpEdit
+    INTERNAL UniqueKeys AS Dictionary<CdxTag,RddKeyData>
 
     INTERNAL METHOD Copy(metadataOnly := FALSE AS LOGIC) AS VfpEdit
         VAR copy := (VfpEdit)SELF:MemberwiseClone()
@@ -194,7 +195,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         VAR saved := SELF:_CaptureReplaySnapshot()
         VAR edits := SELF:_edits
-        VAR found := SELF:Found
+        VAR found := SELF:_Found
         TRY
             SELF:_edits := NULL
             SELF:_RecCount := SELF:_calculateRecCount()
@@ -251,21 +252,34 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         RETURN row != NULL
 
     PUBLIC METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
+        RETURN SELF:ProbeIndex(seek, FALSE)
+
+    PUBLIC METHOD KeyMatch(seek AS Func<LOGIC>) AS LOGIC
+        RETURN SELF:ProbeIndex(seek, TRUE)
+
+    PRIVATE METHOD ProbeIndex(seek AS Func<LOGIC>, keyMatch AS LOGIC) AS LOGIC
         SELF:ResolveBufferRelation()
+        // KEYMATCH validates the current key (submitting row buffers), but
+        // unlike INDEXSEEK it preserves both FOUND and the record position.
+        IF keyMatch .AND. !SELF:LeaveBufferRow()
+            RETURN FALSE
+        ENDIF
         VAR saved := SELF:_CaptureReplaySnapshot()
         VAR probing := SELF:_probingIndex
         VAR evaluating := SELF:EvalProbe
-        VAR found := SELF:Found
+        VAR found := SELF:_Found
         VAR valid := SELF:_isValid
         TRY
             SELF:_probingIndex := TRUE
             SELF:EvalProbe := TRUE
             VAR hit := seek()
-            found := hit .AND. !saved:EoF
+            IF !keyMatch
+                found := hit
+            ENDIF
             RETURN hit
         FINALLY
             VAR tag := SELF:CurrentOrder
-            IF found .AND. SELF:_RecNo == saved:RecNo
+            IF !keyMatch .AND. found .AND. SELF:_RecNo == saved:RecNo
                 IF SELF:_edits:Rows:Count == 0 .AND. SELF:_edits:Mode >= 4
                     SELF:_edits:Tag := tag
                     SELF:_edits:Position := tag?:BufferedPosition(saved:RecNo)
@@ -278,7 +292,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:_probingIndex := probing
             SELF:_RestoreRecordBufferAfterReplay(saved)
             SELF:_isValid := valid
-            SELF:_SetBOF(FALSE)
+            IF !keyMatch
+                SELF:_SetBOF(FALSE)
+            ENDIF
             SELF:Found := found
         END TRY
 
@@ -352,6 +368,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 SELF:_edits:Rows[SELF:_RecNo] := row
             ENDIF
         ENDIF
+        IF SELF:_edits:Mode >= 4
+            row:UniqueKeys := SELF:ReadUniqueKeys(row)
+        ENDIF
         row:ProbeRow := NULL
         row:Validated := TRUE
         row:Listed := TRUE
@@ -359,7 +378,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         RETURN
 
     PRIVATE METHOD ReserveBufferedCounters(image AS BYTE[]) AS LOGIC
-        VAR acquire := SELF:Shared .AND. !SELF:_HeaderLocked
+        VAR acquire := SELF:Shared .AND. !SELF:_HeaderLocked .AND. !SELF:HasSiblingLock(0, TRUE)
         IF acquire .AND. !SELF:HeaderLock(DbLockMode.Lock)
             SELF:_dbfError(108u, Gencode.EG_LOCK_ERROR, "APPEND", FALSE)
             RETURN FALSE
@@ -434,7 +453,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         edits:Appended++
         edits:Baseline := NULL
-        RETURN SUPER:GoTo(number)
+        RETURN SELF:FinishBufferMove(SELF:_Found, SUPER:GoTo(number))
 
     PRIVATE METHOD CheckBufferedFields(row AS VfpEdit, defer AS LOGIC) AS VOID
         FOR VAR i := 1 TO SELF:FieldCount
@@ -529,6 +548,42 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PRIVATE PROPERTY BufferedOrder AS LOGIC GET SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0 .AND. SELF:CurrentOrder != NULL
 
+    // A UNIQUE key is claimed on validation, not in record-number order.
+    // Keep suppressed keys (Recno == 0) until the key itself changes. The
+    // dictionary is replaced, never mutated, so rollback can reuse it.
+    PRIVATE METHOD ReadUniqueKeys(row AS VfpEdit) AS Dictionary<CdxTag,RddKeyData>
+        LOCAL keys := NULL AS Dictionary<CdxTag,RddKeyData>
+        FOREACH VAR bag IN SELF:_indexList:Bags
+            FOREACH VAR tag IN bag:Tags
+                IF !tag:Unique .OR. tag:Candidate
+                    LOOP
+                ENDIF
+                VAR key := tag:BufferedKey(SELF:_RecNo)
+                IF row != NULL .AND. key:ForCond .AND. !SELF:OwnsUniqueKey(row, tag, key)
+                    key:Recno := 0
+                ENDIF
+                keys ??= Dictionary<CdxTag,RddKeyData>{}
+                keys:Add(tag, key)
+            NEXT
+        NEXT
+        RETURN keys
+
+    PRIVATE METHOD OwnsUniqueKey(row AS VfpEdit, tag AS CdxTag, key AS RddKeyData) AS LOGIC
+        IF row:UniqueKeys != NULL .AND. row:UniqueKeys:TryGetValue(tag, OUT VAR prior) .AND. prior:ForCond .AND. tag:SameBufferedKey(prior, key)
+            RETURN IIF(row:Listed, prior:Recno != 0, tag:UniqueOwner(key:Key) == SELF:_RecNo)
+        ENDIF
+        VAR owner := tag:UniqueOwner(key:Key)
+        IF owner != 0 .AND. owner != SELF:_RecNo .AND. (!SELF:_edits:Rows:TryGetValue(owner, OUT VAR current) .OR. !current:Listed)
+            RETURN FALSE
+        ENDIF
+        FOREACH VAR other IN SELF:_edits:Rows:Values
+            IF other != row .AND. other:Listed .AND. other:UniqueKeys != NULL .AND. other:UniqueKeys:TryGetValue(tag, OUT VAR held) .AND. ;
+                    held:Recno != 0 .AND. held:ForCond .AND. tag:SameBufferedKey(held, key)
+                RETURN FALSE
+            ENDIF
+        NEXT
+        RETURN TRUE
+
     PRIVATE METHOD VisibleKey(record AS DWORD) AS LOGIC
         IF !RuntimeState.Deleted .AND. !SELF:_FilterInfo:Active
             RETURN TRUE
@@ -572,7 +627,18 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             ENDIF
             VAR saved := SELF:_CaptureReplaySnapshot()
             TRY
-                keys := tag:BufferedKeys(omit)
+                IF tag:Unique .AND. !tag:Candidate
+                    VAR changes := Dictionary<DWORD,RddKeyData>{}
+                    FOREACH VAR item IN edits:Rows
+                        VAR pending := item:Value
+                        IF pending:Listed .AND. pending:UniqueKeys != NULL .AND. pending:UniqueKeys:TryGetValue(tag, OUT VAR key)
+                            changes:Add(item:Key, key)
+                        ENDIF
+                    NEXT
+                    keys := tag:BufferedUniqueKeys(changes)
+                ELSE
+                    keys := tag:BufferedKeys(omit)
+                ENDIF
             FINALLY
                 SELF:_RestoreRecordBufferAfterReplay(saved)
             END TRY
@@ -614,7 +680,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             edits:Cursor := cursor
             edits:Position := NULL
         ENDIF
-        IF index < 0 .OR. keys:Count == 0
+        IF index < 0 .OR. (keys:Count == 0 .AND. move != 0)
             SELF:_SetBOF(TRUE)
         ENDIF
         SELF:Found := found
@@ -748,6 +814,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     edits:Position := tag:BufferedPosition(record)
                 ENDIF
                 edits:Tag := tag
+            ENDIF
+            IF !exists .AND. SELF:_edits:Mode >= 4
+                row:UniqueKeys := SELF:ReadUniqueKeys(NULL)
             ENDIF
             SELF:SaveBuffer(SELF:_RecNo)
             IF position == -1
@@ -1004,6 +1073,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             RETURN FALSE
         ENDIF
         LOCAL failure := NULL AS Exception
+        VAR found := SELF:_Found
         VAR records := IIF(rows == 0, <DWORD>{SELF:_RecNo}, edits:Rows:Keys:ToArray())
         LOCAL rejected := NULL AS VfpEdit
         LOCAL failed := FALSE AS LOGIC
@@ -1039,6 +1109,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 ENDIF
             FINALLY
                 SELF:_edits := edits
+                SELF:_Found := found
                 SELF:_BufferValid := FALSE
             END TRY
             failed := TRUE
@@ -1059,6 +1130,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             // Appends can occupy the former virtual slot of an unsubmitted row.
             RETURN FALSE
         ENDIF
+        SELF:_Found := found
         IF failed
             SELF:RememberBufferError(failure)
             RuntimeState.LastRddError := failure

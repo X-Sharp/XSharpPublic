@@ -628,10 +628,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         END GET
     END PROPERTY
 
-    // DBF clears FOUND on every GO. VFP retains it until movement reaches BOF or EOF.
-    PRIVATE METHOD FinishBufferMove(found AS LOGIC, moved AS LOGIC) AS LOGIC
+    // At BOF and EOF VFP hides the last search result until we move back.
+    OVERRIDE PROPERTY Found AS LOGIC GET SUPER:Found .AND. (SELF:_edits == NULL .OR. (!SELF:_BoF .AND. !SELF:_EoF))
+
+    PRIVATE METHOD FinishBufferMove(found AS LOGIC, moved AS LOGIC, direct := FALSE AS LOGIC) AS LOGIC
         IF SELF:_edits != NULL .AND. moved
-            SELF:_Found := found .AND. !SELF:_BoF .AND. !SELF:_EoF
+            IF !direct .AND. !SELF:_probingIndex
+                SELF:_edits:Position := NULL
+            ENDIF
+            SELF:_Found := found
         ENDIF
         RETURN moved
 
@@ -1063,7 +1068,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN !SELF:_Hot .AND. SELF:CurrentOrder != NULL .AND. ;
             SELF:_indexList:FindOrderByName(bagName, tagName, OUT VAR tag) .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder)
 
+    PUBLIC METHOD FoxSeek(info AS DbSeekInfo) AS LOGIC
+        RETURN SELF:SeekCore(info, TRUE)
+
     OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo) AS LOGIC
+        RETURN SELF:SeekCore(seekInfo, FALSE)
+
+    PRIVATE METHOD SeekCore(seekInfo AS DbSeekInfo, fox AS LOGIC) AS LOGIC
         IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
@@ -1071,6 +1082,19 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
+        IF SELF:_edits != NULL .AND. !SELF:_probingIndex
+            SELF:_edits:Position := NULL
+        ENDIF
+        IF fox .AND. SELF:CurrentOrder != NULL
+            VAR width := SELF:CurrentOrder:RiWidth
+            VAR key := (STRING)seekInfo:Value
+            IF key:Length > width
+                RETURN SUPER:GoTo(0)
+            ENDIF
+            IF RuntimeState.Exact
+                seekInfo:Value := key:PadRight(width)
+            ENDIF
+        ENDIF
         IF SELF:BufferedOrder
             RETURN SELF:MoveBuffered(0, TRUE, seekInfo)
         ENDIF
@@ -1107,11 +1131,17 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        IF SELF:_edits != NULL
-            SELF:_edits:Position := NULL
-            SELF:_edits:Cursor := -1
+        // GO by record number leaves the last ordered key in place. Capture
+        // it before DBFCDX clears its stack, even if GO visits other rows.
+        VAR edits := SELF:_edits
+        IF edits != NULL .AND. edits:Mode >= 4 .AND. edits:Rows:Count == 0
+            VAR position := SELF:CurrentOrder?:BufferedPosition(SELF:_RecNo)
+            IF position != NULL
+                edits:Tag := SELF:CurrentOrder
+                edits:Position := position
+            ENDIF
         ENDIF
-        RETURN SELF:FinishBufferMove(found, SUPER:GoTo(recordNumber))
+        RETURN SELF:FinishBufferMove(found, SUPER:GoTo(recordNumber), TRUE)
 
     OVERRIDE METHOD SkipRaw(count AS LONG) AS LOGIC
         IF count == 0 .AND. SELF:_edits != NULL .AND. SELF:_edits:Rows:ContainsKey(SELF:_RecNo)

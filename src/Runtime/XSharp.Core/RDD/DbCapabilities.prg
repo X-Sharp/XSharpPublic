@@ -44,6 +44,8 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD HasSiblingLock(record AS DWORD, fileLock AS LOGIC) AS LOGIC
         METHOD ReplaceRow(assignments AS Action) AS LOGIC
         METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
+        METHOD KeyMatch(seek AS Func<LOGIC>) AS LOGIC
+        METHOD FoxSeek(info AS DbSeekInfo) AS LOGIC
     END INTERFACE
 
     INTERNAL INTERFACE IVfpBufferTransaction

@@ -589,6 +589,9 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
 [FoxProFunction("KEYMATCH", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.Medium)];
 FUNCTION KeyMatch(eIndexKey , nIndexNumber , uArea)  AS LOGIC CLIPPER
     RETURN _DoInArea(uArea, { =>
+        IF RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml VAR buffer .AND. buffer:BufferMode > 1
+            RETURN buffer:KeyMatch({ => DbSeekFox(eIndexKey, nIndexNumber) })
+        ENDIF
         VAR nOldRec := RecNo()
         VAR cOldOrder := ""
         VAR cOldBag := ""

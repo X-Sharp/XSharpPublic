@@ -21,6 +21,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         // Methods for walking indices, so GoTop, GoBottom, Skip and Seek
         PRIVATE _mustCheckEof AS LOGIC
+        PRIVATE PROPERTY IsBuffered AS LOGIC GET SELF:_oRdd IS DBFVFP VAR fox .AND. fox:BufferMode > 1
         INTERNAL PROPERTY EmptyResultSet AS LOGIC
             GET
                 IF !SELF:_Valid
@@ -80,7 +81,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
 
                     result := SELF:_oRdd:__Goto(recno)
-                    IF result
+                    IF recno == 0 .AND. SELF:IsBuffered
+                        SELF:_oRdd:_SetBOF(TRUE)
+                    ELSEIF result
                         result := SELF:_oRdd:SkipFilter(-1)
                     ENDIF
                 ENDIF
@@ -132,6 +135,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         ENDIF
                     ELSE
                         result := SELF:_oRdd:__Goto(0)
+                        IF SELF:IsBuffered
+                            SELF:_oRdd:_SetBOF(TRUE)
+                        ENDIF
                         SELF:_oRdd:_SetEOF(TRUE)
                         result := TRUE
                     ENDIF
@@ -150,6 +156,69 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN SELF:__Compare(bLhs, _Scopes[nScope]:Buffer, nLen , 0, 0)
 
+        PRIVATE METHOD BufferedInScope(item AS RddKeyData) AS LOGIC
+            RETURN item:ForCond .AND. (!SELF:_Scopes[TOPSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, TOPSCOPE) >= 0) .AND. ;
+                (!SELF:_Scopes[BOTTOMSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, BOTTOMSCOPE) <= 0)
+
+        INTERNAL METHOD BufferedKey(record AS DWORD) AS RddKeyData
+            VAR item := RddKeyData{SELF:_keySize}
+            SELF:EvaluateKey(record, item)
+            RETURN item
+
+        INTERNAL METHOD SameBufferedKey(left AS RddKeyData, right AS RddKeyData) AS LOGIC
+            RETURN SELF:__Compare(left:Key, right:Key, SELF:_keySize, 0, 0) == 0
+
+        // UNIQUE is a sparse index. Only the CDX knows which duplicates were
+        // omitted and which keys have since lost their owner.
+        INTERNAL METHOD UniqueOwner(key AS BYTE[], visit := NULL AS Action<DWORD,BYTE[]>) AS DWORD
+            VAR previous := SELF:SaveReplayKey()
+            IF !SELF:_bag:TryReadLock()
+                SELF:ThrowException(Subcodes.ERDD_READ, Gencode.EG_READ, SELF:FileName)
+                RETURN 0
+            ENDIF
+            TRY
+                SELF:Header:UpdateWhenNeeded()
+                SELF:ClearStack()
+                IF key != NULL
+                    RETURN SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0, FALSE)
+                ENDIF
+                VAR record := SELF:_locate(NULL, 0, SearchMode.Top, SELF:_rootPage, 0, FALSE)
+                DO WHILE record != 0
+                    VAR position := SELF:CurrentStack
+                    visit(record, position:Page[position:Pos]:KeyBytes)
+                    record := SELF:_getNextKey(SkipDirection.Forward, FALSE)
+                ENDDO
+                RETURN 0
+            FINALLY
+                SELF:RestoreReplayKey(previous)
+                SELF:UnLock()
+            END TRY
+
+        INTERNAL METHOD BufferedUniqueKeys(changes AS Dictionary<DWORD,RddKeyData>) AS List<RddKeyData>
+            VAR comparer := Comparer<RddKeyData>.Create({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, 0, 0)})
+            VAR owners := SortedSet<RddKeyData>{comparer}
+            SELF:UniqueOwner(NULL, {record, bytes =>
+                IF !changes:ContainsKey(record)
+                    VAR item := RddKeyData{SELF:_keySize}{Recno := record}
+                    Array.Copy(bytes, item:Key, SELF:_keySize)
+                    IF SELF:BufferedInScope(item)
+                        owners:Add(item)
+                    ENDIF
+                ENDIF
+            })
+            FOREACH VAR change IN changes
+                VAR item := change:Value
+                IF item:Recno != 0 .AND. SELF:BufferedInScope(item)
+                    // Appends may have changed slot since validation.
+                    owners:Add(IIF(item:Recno == change:Key, item, RddKeyData{0}{Key := item:Key, Recno := change:Key}))
+                ENDIF
+            NEXT
+            VAR keys := List<RddKeyData>{owners}
+            IF SELF:Descending
+                keys:Reverse()
+            ENDIF
+            RETURN keys
+
         // Local edits cannot be written into a transaction's shared CDX pages.
         // Reuse the tag encoder, scope comparison and record-number tie breaker.
         INTERNAL METHOD BufferedKeys(omit AS DWORD) AS List<RddKeyData>
@@ -163,39 +232,26 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF !SELF:_oRdd:__Goto(record) .OR. !SELF:EvaluateKey(record, item)
                     RETURN NULL
                 ENDIF
-                IF item:ForCond .AND. (!SELF:_Scopes[TOPSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, TOPSCOPE) >= 0) .AND. ;
-                        (!SELF:_Scopes[BOTTOMSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, BOTTOMSCOPE) <= 0)
+                IF SELF:BufferedInScope(item)
                     keys:Add(item)
                 ENDIF
             NEXT
             keys:Sort({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, a:Recno, b:Recno)})
-            IF SELF:Unique .AND. !SELF:Candidate
-                FOR VAR index := keys:Count - 1 DOWNTO 1
-                    IF SELF:__Compare(keys[index]:Key, keys[index-1]:Key, SELF:_keySize, 0, 0) == 0
-                        keys:RemoveAt(index)
-                    ENDIF
-                NEXT
-            ENDIF
             IF SELF:Descending
                 keys:Reverse()
             ENDIF
             RETURN keys
 
-        // A direct GO clears the stack and leaves no physical key to resume from.
         INTERNAL METHOD BufferedPosition(record AS DWORD) AS RddKeyData
             IF SELF:Stack:Empty .OR. SELF:_currentvalue:Recno != record
                 RETURN NULL
             ENDIF
-            VAR position := RddKeyData{SELF:_keySize}
-            SELF:_currentvalue:CopyTo(position)
-            RETURN position
+            RETURN SELF:SaveReplayKey()
 
         // The current row can fall out of a conditional tag or scope during SCAN.
         // Locate its key and record-number tie breaker in the remaining order.
         INTERNAL METHOD BufferedInsertionPoint(keys AS List<RddKeyData>, record AS DWORD) AS INT
-            VAR current := RddKeyData{SELF:_keySize}
-            SELF:EvaluateKey(record, current)
-            RETURN SELF:BufferedInsertionPoint(keys, current)
+            RETURN SELF:BufferedInsertionPoint(keys, SELF:BufferedKey(record))
 
         INTERNAL METHOD BufferedInsertionPoint(keys AS List<RddKeyData>, current AS RddKeyData) AS INT
             VAR low := 0
@@ -219,6 +275,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF !SELF:_ToString(info:Value, SELF:_keySize, bytes, REF length)
                 SELF:ThrowException(Subcodes.ERDD_VAR_TYPE, Gencode.EG_DATATYPE, SELF:FileName)
                 RETURN keys:Count
+            ENDIF
+            IF info:Value IS STRING .AND. SELF:_NullableKey
+                length++
             ENDIF
             VAR match := keys:Count
             FOR VAR index := 0 TO keys:Count - 1
@@ -249,6 +308,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             LOCAL byteArray AS BYTE[]
             LOCAL nLen      AS LONG
             IF SELF:EmptyResultSet
+                IF SELF:IsBuffered
+                    SELF:_oRdd:_SetBOF(SELF:_oRdd:RecCount == 0)
+                ENDIF
                 SELF:_oRdd:Found := FALSE
                 RETURN TRUE
             ENDIF
@@ -940,7 +1002,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         PRIVATE METHOD _locateLast(pageOffSet AS DWORD) AS DWORD
             VAR page := SELF:GetPage(pageOffSet)
-            IF page == NULL
+            IF page == NULL .OR. page:NumKeys == 0
                 SELF:ClearStack()
                 RETURN 0
             ENDIF
@@ -1250,9 +1312,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF seekInfo:Value:GetType() == TYPEOF(STRING)
                     text    := (STRING)seekInfo:Value
                     len     := text:Length
+                    IF SELF:_NullableKey .AND. SELF:_oRdd IS DBFVFP .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                        len++
+                    ENDIF
                     IF SELF:_Collation != NULL
                         len := 0
-                        DO WHILE bSearchKey[len] != 0 .AND. len < bSearchKey:Length
+                        DO WHILE len < bSearchKey:Length .AND. bSearchKey[len] != 0
                             len++
                         ENDDO
                     ENDIF

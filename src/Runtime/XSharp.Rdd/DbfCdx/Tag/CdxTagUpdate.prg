@@ -832,6 +832,17 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN
 
+        PRIVATE METHOD LocateUniqueInsert(key AS BYTE[], record AS DWORD) AS DWORD
+            // VFP UNIQUE retains the first owner, regardless of record number.
+            VAR fox := !SELF:Candidate .AND. SELF:_oRdd IS DBFVFP .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            VAR owner := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, IIF(fox, 0u, record))
+            IF fox .AND. owner == 0
+                // A left search past the end stops on the last key. Resolve
+                // the insertion slot the same way as for a regular tag.
+                SELF:_locateKey(key, SELF:_keySize, SearchMode.Right, record)
+            ENDIF
+            RETURN owner
+
         INTERNAL METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
             TRY
                 IF SELF:Shared
@@ -904,7 +915,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     // new record or changed record, so insert the new key in the tree
                     SELF:ClearStack()
                     IF SELF:Unique
-                        IF SELF:_locate(SELF:_newvalue:Key, SELF:_keySize, SearchMode.Left, SELF:_rootPage,recordNo)  == 0
+                        IF SELF:LocateUniqueInsert(SELF:_newvalue:Key, recordNo) == 0
                             VAR page := SELF:Stack:Top:Page
                             VAR pos  := SELF:Stack:Top:Pos
                             Debug.Assert(page IS CdxLeafPage)

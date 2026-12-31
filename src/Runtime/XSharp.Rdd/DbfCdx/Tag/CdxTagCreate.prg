@@ -499,7 +499,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             // place item on current leaf node.
             // the code inside Doaction takes care of adding extra leaf pages etc.
             IF duplicate .AND. SELF:_tag:Candidate
-                SELF:_tag:RejectCandidate(1884u, "Uniqueness of index " + SELF:_tag:OrderName + " is violated.")
+                VAR message := "Uniqueness of index " + SELF:_tag:OrderName + " is violated."
+                IF SELF:_oRdd IS DBFVFP .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                    // The sort writer preserves RDD errors but wraps other exceptions as sort failures.
+                    SELF:_oRdd:_dbfError(1884u, Gencode.EG_WRITE, "OrdCreate", message)
+                ENDIF
+                SELF:_tag:RejectCandidate(1884u, message)
             ENDIF
             IF SELF:Unique .AND. duplicate
                 // Do not write

@@ -1173,7 +1173,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate") .OR. !SELF:PrepareMaintenance("DBFVFP.OrderCreate")
             RETURN FALSE
         ENDIF
-        IF info:Candidate .AND. !info:CatalogManaged .AND. SELF:IsDatabaseIndex(info:BagName)
+        IF !info:CatalogManaged .AND. SELF:IsDatabaseIndex(info:BagName)
             IF !(info:Order IS STRING VAR tag) .OR. String.IsNullOrWhiteSpace(tag)
                 info:Order := CdxOrderBag.DefaultTagName(SELF:FullPath)
             ENDIF
@@ -1221,10 +1221,15 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
             RETURN FALSE
         ENDIF
-        IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. SELF:_storageContext == NULL .AND. tag:Candidate
-            THROW Error{"Cannot remove a key constraint with an index command"}
+        LOCAL destroyed AS LOGIC
+        IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag != NULL .AND. SELF:IsDatabaseIndex(tag:OrderBag:FullPath)
+            destroyed := SELF:ChangeDatabaseIndex(tag:OrderName, NULL)
+        ELSE
+            IF tag != NULL .AND. SELF:_storageContext == NULL .AND. tag:Candidate
+                THROW Error{"Cannot remove a key constraint with an index command"}
+            ENDIF
+            destroyed := SELF:DestroyOrder(orderInfo)
         ENDIF
-        VAR destroyed := SELF:DestroyOrder(orderInfo)
         IF destroyed .AND. SELF:_edits != NULL
             SELF:_edits:Tag := NULL
             SELF:_edits:Keys := NULL

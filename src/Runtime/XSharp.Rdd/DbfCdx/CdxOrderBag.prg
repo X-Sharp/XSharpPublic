@@ -100,11 +100,24 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             VAR name := Path.GetFileNameWithoutExtension(path)
             RETURN IIF(name:Length > MAX_TAGNAME_LEN, name:Substring(0, MAX_TAGNAME_LEN), name)
 
-        INTERNAL METHOD CreateDatabaseTag(info AS DbOrderCreateInfo, journal AS DbCommitJournal) AS CdxTag
+        INTERNAL METHOD ChangeDatabaseTag(name AS STRING, info AS DbOrderCreateInfo, journal AS DbCommitJournal) AS VOID
             SELF:_commitJournal := journal
             TRY
+                // Keep even the last tag's stream open so the journal can undo a replacement.
+                VAR old := SELF:_FindTagByName(name)
+                IF old != NULL
+                    SELF:_tagList:Remove(old)
+                    IF SELF:_oRdd:CurrentOrder == old
+                        SELF:_oRdd:_indexList:CurrentOrder := NULL
+                    ENDIF
+                ENDIF
+                IF info == NULL
+                    IF old == NULL .OR. !SELF:Flush()
+                        THROW IOException{"Could not delete index " + name}
+                    ENDIF
+                    RETURN
+                ENDIF
                 info:BagName := SELF:FullPath
-                VAR name := (STRING)info:Order
                 IF !SELF:OrderCreate(info) .OR. !SELF:Flush()
                     THROW RuntimeState.LastRddError ?? IOException{"Could not create index " + name}
                 ENDIF
@@ -112,10 +125,11 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF created == NULL .OR. !created:IsOpen
                     THROW RuntimeState.LastRddError ?? IOException{"Could not open index " + name}
                 ENDIF
-                RETURN created
+                SELF:_oRdd:_indexList:CurrentOrder := created
             FINALLY
                 SELF:_commitJournal := NULL
             END TRY
+            RETURN
 
             /// <inheritdoc />
         OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC

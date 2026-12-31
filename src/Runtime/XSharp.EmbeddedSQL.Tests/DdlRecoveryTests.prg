@@ -618,6 +618,51 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             }, FALSE)
             RETURN
 
+        [Theory, InlineData("catalog.retire", FALSE), InlineData("catalog.index", FALSE)];
+        [InlineData("catalog.changed", FALSE), InlineData("catalog.changed", TRUE)];
+        PUBLIC METHOD StandaloneCandidateReplacementFailure(stepName AS STRING, remove AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE ddltest
+                CREATE TABLE ddlrows (id I, qty I)
+                INSERT INTO ddlrows VALUES (1, 21)
+                INSERT INTO ddlrows VALUES (2, 11)
+                INDEX ON id TAG idcopy CANDIDATE
+                DbGoTo(2)
+                LOCAL injected := FALSE AS LOGIC
+                TRY
+                    Install({op, name =>
+                        IF op == stepName
+                            injected := TRUE
+                            THROW IOException{"Failed " + op}
+                        ENDIF
+                    })
+                    XunitAssert.ThrowsAny<Error>((Action){ =>
+                        IF remove
+                            DELETE TAG idcopy
+                        ELSE
+                            INDEX ON qty TAG idcopy
+                        ENDIF
+                    })
+                FINALLY
+                    Install(NULL)
+                END TRY
+                XunitAssert.True(injected)
+                XunitAssert.Equal(2, (INT)RecNo())
+                XunitAssert.True(Candidate())
+                CheckCandidateTags(TRUE, FALSE)
+                ReopenCandidateTable()
+                CheckCandidateTags(TRUE, FALSE)
+                IF remove
+                    DELETE TAG idcopy
+                    CheckCandidateTags(FALSE, FALSE)
+                ELSE
+                    INDEX ON qty TAG idcopy
+                    XunitAssert.False(Candidate())
+                    XunitAssert.True(DbSeek(11))
+                ENDIF
+            }, FALSE)
+            RETURN
+
         PRIVATE STATIC METHOD ReopenCandidateTable() AS VOID
             CLOSE DATABASES ALL
             OPEN DATABASE ddltest EXCLUSIVE

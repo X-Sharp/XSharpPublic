@@ -7,6 +7,7 @@
 USING System
 USING System.IO
 USING XSharp.RDD
+USING XSharp.RDD.Support
 USING XSharp.TestSupport
 USING XUnit
 #include "FoxProSql.xh"
@@ -142,6 +143,125 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Single(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
                 USE edits EXCLUSIVE
                 Assert.True(Candidate(1))
+            }, FALSE)
+        END METHOD
+
+        PRIVATE STATIC METHOD CheckRegistration(candidateKey AS LOGIC) AS VOID
+            VAR entry := Assert.Single(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
+            Assert.Equal("BYID", entry:ObjectName:ToUpperInvariant())
+            Assert.Equal(candidateKey, entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique))
+            Assert.Equal(1, (INT)OrdCount())
+            Assert.Equal(candidateKey, Candidate(1))
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD ReplaceAndDeleteDatabaseTag() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE edits (id I, qty I)
+                INSERT INTO edits VALUES (1, 21)
+                INSERT INTO edits VALUES (2, 22)
+                INDEX ON qty TAG ById
+                CheckRegistration(FALSE)
+                INDEX ON id TAG byid CANDIDATE
+                CheckRegistration(TRUE)
+                CLOSE DATABASES ALL
+                OPEN DATABASE TagData SHARED
+                USE edits EXCLUSIVE
+                CheckRegistration(TRUE)
+                SET ORDER TO TAG byid
+                Assert.True(DbSeek(2))
+                INDEX ON qty TAG BYID CANDIDATE
+                CheckRegistration(TRUE)
+                Assert.True(DbSeek(22))
+                Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ =>
+                    INSERT INTO edits VALUES (3, 21)
+                }):SubCode)
+
+                INDEX ON id TAG byid UNIQUE
+                CheckRegistration(FALSE)
+                CLOSE DATABASES ALL
+                OPEN DATABASE TagData
+                USE edits EXCLUSIVE
+                CheckRegistration(FALSE)
+                INSERT INTO edits VALUES (1, 23)
+                Assert.Equal(3, (INT)RecCount())
+                SET ORDER TO TAG byid
+                DbGoTop()
+                DbSkip()
+                Assert.Equal(2, (INT)FieldGet(1))
+                INDEX ON qty TAG byid CANDIDATE
+                DELETE TAG byid
+                Assert.Empty(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
+                Assert.False(System.IO.File.Exists(Path.ChangeExtension(DBF(), ".cdx")))
+                CLOSE DATABASES ALL
+                OPEN DATABASE TagData
+                USE edits EXCLUSIVE
+                Assert.Equal(0, (INT)OrdCount())
+                INSERT INTO edits VALUES (3, 21)
+                Assert.Equal(4, (INT)RecCount())
+            }, FALSE)
+        END METHOD
+
+        [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Category", "CandidatePrimary")];
+        METHOD DuplicateBuildKeepsOriginalOrder(linked AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                IF linked
+                    CREATE DATABASE TagData
+                ENDIF
+                CREATE TABLE edits (byid I, qty I)
+                INSERT INTO edits VALUES (1, 21)
+                INSERT INTO edits VALUES (2, 21)
+                Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ =>
+                    INDEX ON qty TAG byid CANDIDATE
+                }):SubCode)
+                Assert.Equal(0, (INT)OrdCount())
+                IF linked
+                    INDEX ON byid TAG byid
+                    Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ =>
+                        INDEX ON qty TAG BYID CANDIDATE
+                    }):SubCode)
+                    CheckRegistration(FALSE)
+                    Assert.True(DbSeek(2))
+                    CLOSE DATABASES ALL
+                    OPEN DATABASE TagData
+                    USE edits EXCLUSIVE
+                    CheckRegistration(FALSE)
+                    ALTER TABLE edits ALTER COLUMN byid I UNIQUE
+                    CheckRegistration(TRUE)
+                ENDIF
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD DatabaseTagDependencies() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE DATABASE TagData
+                CREATE TABLE parents (id I PRIMARY KEY, code I)
+                INDEX ON code TAG bycode CANDIDATE
+                CREATE TABLE edits (id I)
+                INDEX ON id TAG byid
+                ALTER TABLE edits ADD FOREIGN KEY TAG byid REFERENCES parents TAG bycode
+                Assert.Equal(1577u, Assert.ThrowsAny<Error>((Action){ => OrdDestroy("byid") }):SubCode)
+                Assert.Equal(1577u, Assert.ThrowsAny<Error>((Action){ =>
+                    INDEX ON id TAG byid CANDIDATE
+                }):SubCode)
+                SELECT parents
+                Assert.Equal(1577u, Assert.ThrowsAny<Error>((Action){ => OrdDestroy("id") }):SubCode)
+                Assert.Equal(1577u, Assert.ThrowsAny<Error>((Action){ => OrdDestroy("bycode") }):SubCode)
+                Assert.Equal(1577u, Assert.ThrowsAny<Error>((Action){ =>
+                    INDEX ON id TAG bycode
+                }):SubCode)
+                Assert.True(Primary(1))
+                Assert.True(Candidate(2))
+                SELECT edits
+                Assert.Single(DbcManager.ActiveDatabase:FindTable("edits"):Relations)
+                ALTER TABLE edits DROP FOREIGN KEY TAG byid
+                Assert.Empty(DbcManager.ActiveDatabase:FindTable("edits"):Indexes)
+                SELECT parents
+                DELETE TAG bycode
+                Assert.True(Primary(1))
+                Assert.Equal(1, (INT)OrdCount())
             }, FALSE)
         END METHOD
 

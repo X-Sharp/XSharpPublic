@@ -39,7 +39,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF SELF:FindOrderBag(info:BagName) == NULL_OBJECT
                 TRY
                     oBag := CdxOrderBag{_oRdd}
-                    oBag:Structural := lStructural .OR. (SELF:DetachedStructural .AND. _oRdd IS DBFVFP VAR fox .AND. ;
+                    oBag:Structural := lStructural .OR. (_oRdd IS DBFVFP VAR fox .AND. ;
+                        (SELF:DetachedStructural .OR. (fox:IsDbcTable .AND. RuntimeState.Dialect == XSharpDialect.FoxPro)) .AND. ;
                         fox:IsStructuralIndex(info:BagName))
                     _bags:Add(oBag)
                     isOk := oBag:Open(info)

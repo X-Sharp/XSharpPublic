@@ -245,14 +245,15 @@ INTERNAL STATIC CLASS SqlConstraints
         ENDIF
         VAR childRelation := registered:Relations:Find({ item => String.Equals(item:ChildTag, key:Tag, StringComparison.OrdinalIgnoreCase) })
         VAR existingIndex := registered:Indexes:Find({ item => String.Equals(item:ObjectName, key:Tag, StringComparison.OrdinalIgnoreCase) })
+        VAR candidate := existingIndex != NULL .AND. existingIndex:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)
         IF adding
             IF childRelation != NULL
                 THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Tag is already used by a relation")
             ENDIF
-            IF change:ReplaceTag .AND. ((LOGIC)rdd:OrderInfo(DbOrder_Info.DBOI_CANDIDATE, order) .OR. existingIndex != NULL .OR. String.Equals(primary, key:Tag, StringComparison.OrdinalIgnoreCase))
+            IF change:ReplaceTag .AND. ((LOGIC)rdd:OrderInfo(DbOrder_Info.DBOI_CANDIDATE, order) .OR. candidate .OR. String.Equals(primary, key:Tag, StringComparison.OrdinalIgnoreCase))
                 key:NoDup := TRUE
             ENDIF
-            IF key:Candidate .AND. existingIndex == NULL
+            IF key:Candidate .AND. !candidate
                 change:Candidate := key:Tag
             ENDIF
             IF !String.IsNullOrEmpty(key:ParentTable)
@@ -264,24 +265,19 @@ INTERNAL STATIC CLASS SqlConstraints
             ENDIF
             change:Retired := childRelation:ObjectID
             // A combined key has its own independent candidate registration.
-            change:SaveTag := change:SaveTag .OR. existingIndex != NULL .OR. String.Equals(primary, key:Tag, StringComparison.OrdinalIgnoreCase)
+            change:SaveTag := change:SaveTag .OR. candidate .OR. String.Equals(primary, key:Tag, StringComparison.OrdinalIgnoreCase)
         ELSE
             IF childRelation != NULL
                 THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Tag is used by a foreign key")
             ENDIF
-            IF existingIndex != NULL
-                change:Retired := existingIndex:ObjectID
-            ENDIF
+        ENDIF
+        IF existingIndex != NULL .AND. (change:Candidate != NULL .OR. (!adding .AND. !change:SaveTag))
+            change:RetiredIndex := existingIndex:ObjectID
         ENDIF
         IF change:ReplaceTag .OR. (!adding .AND. !change:SaveTag)
-            FOREACH VAR child IN registered:Database:Tables
-                child:GetData()
-                IF child:Relations:Exists({ relation => ;
-                    String.Equals(relation:ParentTable, registered:ObjectName, StringComparison.OrdinalIgnoreCase) .AND. ;
-                    String.Equals(relation:ParentTag, key:Tag, StringComparison.OrdinalIgnoreCase) })
-                    THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Tag is referenced by a relation")
-                ENDIF
-            NEXT
+            IF registered:Database:FindReferencingTable(registered, key:Tag) != NULL
+                THROW SqlErrors.Create(SqlErrorCode.RelationshipDependency, "Tag is referenced by a relation")
+            ENDIF
         ENDIF
         RETURN
 

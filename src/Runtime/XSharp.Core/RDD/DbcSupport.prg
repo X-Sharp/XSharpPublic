@@ -447,6 +447,15 @@ BEGIN NAMESPACE XSharp.RDD
             candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action, ;
             addedName AS STRING, addedProperties AS DatabasePropertyCollection, ;
             updateTable AS System.Action<DatabasePropertyCollection>) AS VOID
+            AlterTableRegistration(database, tableName, fieldPosition, newName, updateProperties, ;
+                candidateTag, relation, dropObject, openResult, addedName, addedProperties, updateTable, 0)
+            RETURN
+
+        INTERNAL STATIC METHOD AlterTableRegistration(database AS DbcDatabase, tableName AS STRING, ;
+            fieldPosition AS INT, newName AS STRING, updateProperties AS System.Action<DatabasePropertyCollection>, ;
+            candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action, ;
+            addedName AS STRING, addedProperties AS DatabasePropertyCollection, ;
+            updateTable AS System.Action<DatabasePropertyCollection>, dropIndex AS INT) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 VAR table := database:FindTable(tableName)
@@ -460,6 +469,9 @@ BEGIN NAMESPACE XSharp.RDD
                 IF dropObject > 0
                     RetireCatalogRecords(catalog, dropObject, retired)
                 ENDIF
+                IF dropIndex > 0
+                    RetireCatalogRecords(catalog, dropIndex, retired)
+                ENDIF
                 CoreDb.Select(database:Area, OUT NULL)
                 IF addedName != NULL .OR. candidateTag != NULL .OR. relation != NULL
                     VAR nextId := NextObjectId(catalog)
@@ -472,7 +484,7 @@ BEGIN NAMESPACE XSharp.RDD
                         nextId++
                     ENDIF
                     IF candidateTag != NULL
-                        WriteIndexRegistration(table, nextId, candidateTag)
+                        WriteIndexRegistration(table, nextId, candidateTag, TRUE)
                         nextId++
                     ENDIF
                     IF relation != NULL
@@ -514,9 +526,9 @@ BEGIN NAMESPACE XSharp.RDD
             })
             RETURN
 
-        PRIVATE STATIC METHOD WriteIndexRegistration(table AS DbcTable, nextId AS INT, tag AS STRING) AS VOID
+        PRIVATE STATIC METHOD WriteIndexRegistration(table AS DbcTable, nextId AS INT, tag AS STRING, candidate AS LOGIC) AS VOID
             VAR properties := DatabasePropertyCollection{}
-            properties:Add(DatabasePropertyType.IsUnique, TRUE)
+            properties:Add(DatabasePropertyType.IsUnique, candidate)
             _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_INDEX, tag}, TRUE)
             IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
                 THROW Error{"Could not register index " + tag}
@@ -525,7 +537,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         INTERNAL STATIC METHOD ChangeIndexRegistration(database AS DbcDatabase, path AS STRING, tag AS STRING, ;
-            apply AS System.Action, restore AS System.Action) AS DbcTable
+            info AS DbOrderCreateInfo, apply AS System.Action, restore AS System.Action) AS DbcTable
             VAR callerSession := RuntimeState.Workareas
             LOCAL updated := NULL AS DbcTable
             RunCatalogChange(database, { catalog, retired =>
@@ -540,17 +552,33 @@ BEGIN NAMESPACE XSharp.RDD
                     THROW Error{"Could not find database table " + path}
                 ENDIF
                 table:GetData()
-                RuntimeState.SetDataSession(callerSession)
-                apply()
-                RuntimeState.SetDataSession(DbcDataSession)
-                CoreDb.Select(database:Area, OUT NULL)
-                WriteIndexRegistration(table, NextObjectId(catalog), tag)
+                VAR existing := table:Indexes:Find({ item => String.Equals(item:ObjectName, tag, StringComparison.OrdinalIgnoreCase) })
+                IF String.Equals(table:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey), tag, StringComparison.OrdinalIgnoreCase) .OR. ;
+                    table:Relations:Exists({ relation => String.Equals(relation:ChildTag, tag, StringComparison.OrdinalIgnoreCase) }) .OR. ;
+                    (existing != NULL .AND. database:FindReferencingTable(table, tag) != NULL)
+                    THROW DbTransactionManager.CreateError(1577u, "Cannot change a primary or related tag " + tag)
+                ENDIF
+                IF existing != NULL
+                    RetireCatalogRecords(catalog, existing:ObjectID, retired)
+                ENDIF
+                IF info != NULL
+                    RuntimeState.SetDataSession(callerSession)
+                    apply()
+                    RuntimeState.SetDataSession(DbcDataSession)
+                    CoreDb.Select(database:Area, OUT NULL)
+                    WriteIndexRegistration(table, NextObjectId(catalog), tag, info:Candidate)
+                ENDIF
                 IF !catalog:Flush()
                     THROW Error{"Could not flush the changed database catalog"}
                 ENDIF
                 database:Reload()
                 updated := database:FindTable(table:ObjectName)
                 CatalogFault?:Invoke("catalog.changed", database:FileName)
+                // Removing the final tag can delete the CDX. Do it only after the catalog has succeeded.
+                IF info == NULL
+                    RuntimeState.SetDataSession(callerSession)
+                    apply()
+                ENDIF
             }, restore)
             RETURN updated
 
@@ -1273,13 +1301,17 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Finds another table whose persistent relationship references the given table.</summary>
         PUBLIC METHOD FindReferencingTable(parent AS DbcTable) AS DbcTable
+            RETURN SELF:FindReferencingTable(parent, NULL)
+
+        INTERNAL METHOD FindReferencingTable(parent AS DbcTable, tag AS STRING) AS DbcTable
             FOREACH VAR child IN SELF:Tables
-                IF child:ObjectID == parent:ObjectID
+                IF tag == NULL .AND. child:ObjectID == parent:ObjectID
                     LOOP
                 ENDIF
                 child:GetData()
                 IF child:Relations:Exists({ relation => ;
-                    String.Equals(relation:ParentTable, parent:ObjectName, StringComparison.OrdinalIgnoreCase) })
+                    String.Equals(relation:ParentTable, parent:ObjectName, StringComparison.OrdinalIgnoreCase) .AND. ;
+                    (tag == NULL .OR. String.Equals(relation:ParentTag, tag, StringComparison.OrdinalIgnoreCase)) })
                     RETURN child
                 ENDIF
             NEXT

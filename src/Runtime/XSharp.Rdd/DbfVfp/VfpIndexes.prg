@@ -18,7 +18,7 @@ PARTIAL CLASS DBFVFP
             (String.IsNullOrEmpty(bagName) .OR. SELF:IsStructuralIndex(SELF:ResolveBagPath(bagName)))
 
     PRIVATE METHOD ChangeDatabaseIndex(tag AS STRING, info AS DbOrderCreateInfo) AS LOGIC
-        VAR operation := "DBFVFP.OrderCreate"
+        VAR operation := IIF(info == NULL, "DBFVFP.OrderDestroy", "DBFVFP.OrderCreate")
         IF SELF:RejectStorageChange(operation)
             RETURN FALSE
         ENDIF
@@ -50,14 +50,12 @@ PARTIAL CLASS DBFVFP
             VAR fresh := bag == NULL
             IF fresh
                 bag := CdxOrderBag{SELF}{Structural := TRUE}
-            ELSEIF bag:_FindTagByName(tag) != NULL
-                SELF:_dbfError(Subcodes.EDB_CREATEINDEX, Gencode.EG_CREATE, operation, FALSE)
-                RETURN FALSE
             ENDIF
+            VAR dropping := info == NULL .AND. bag:Count == 1
             VAR tags := bag:Tags?:ToArray()
             USING VAR journal := DbCommitJournal{}{Context := DbCommitContext{}}
             LOCAL started := FALSE AS LOGIC
-            SELF:oDbcTable := DbcManager.ChangeIndexRegistration(database, SELF:FullPath, tag, { =>
+            SELF:oDbcTable := DbcManager.ChangeIndexRegistration(database, SELF:FullPath, tag, info, { =>
                 started := TRUE
                 IF fresh
                     IF !bag:CreateBag(path)
@@ -65,12 +63,29 @@ PARTIAL CLASS DBFVFP
                     ENDIF
                     SELF:_indexList:_AddBag(bag)
                 ENDIF
-                SELF:_indexList:CurrentOrder := bag:CreateDatabaseTag(info, journal)
-                IF !SELF:Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX)
+                IF !dropping
+                    bag:ChangeDatabaseTag(tag, info, journal)
+                ENDIF
+                IF SELF:Header:TableFlags:HasFlag(DBFTableFlags.HasStructuralCDX) == dropping
                     journal:Capture(SELF:Stream:FileStream, 0, DbfHeader.SIZE)
-                    SELF:Header:TableFlags |= DBFTableFlags.HasStructuralCDX
+                    IF dropping
+                        SELF:Header:TableFlags &= _NOT(DBFTableFlags.HasStructuralCDX)
+                    ELSE
+                        SELF:Header:TableFlags |= DBFTableFlags.HasStructuralCDX
+                    ENDIF
                     IF !SELF:Header:Write()
-                        THROW IOException{"Could not mark structural index " + path}
+                        THROW IOException{"Could not update structural index flag for " + path}
+                    ENDIF
+                ENDIF
+                IF dropping
+                    // The disk copy is still intact if deleting the closed file fails.
+                    IF !bag:CloseStream()
+                        THROW IOException{"Could not close " + path}
+                    ENDIF
+                    File.Delete(path)
+                    SELF:_indexList:Bags:Remove(bag)
+                    IF previous != NULL .AND. previous:OrderBag == bag
+                        SELF:_indexList:CurrentOrder := NULL
                     ENDIF
                 ENDIF
             }, { =>
@@ -84,15 +99,18 @@ PARTIAL CLASS DBFVFP
                         IF bag:Created
                             File.Delete(path)
                         ENDIF
-                        IF !SELF:Header:Read()
-                            THROW IOException{"Could not restore the table header"}
-                        ENDIF
                     ELSE
+                        IF !bag:IsPersistent .AND. !bag:Open(DbOrderInfo{}{BagName := path})
+                            THROW IOException{"Could not reopen " + path}
+                        ENDIF
                         bag:Tags:Clear()
                         FOREACH VAR original IN tags
                             bag:Tags:Add(original)
                         NEXT
                         bag:RefreshFromCurrentStorage(TRUE)
+                    ENDIF
+                    IF !SELF:Header:Read()
+                        THROW IOException{"Could not restore the table header"}
                     ENDIF
                     SELF:_indexList:CurrentOrder := previous
                     SELF:_SetState(state)

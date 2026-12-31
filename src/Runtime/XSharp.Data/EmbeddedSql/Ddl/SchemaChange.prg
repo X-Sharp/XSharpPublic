@@ -27,6 +27,7 @@ INTERNAL SEALED CLASS SqlSchemaChange
     INTERNAL Candidate AS STRING
     INTERNAL Relation AS DatabasePropertyCollection
     INTERNAL Retired AS INT
+    INTERNAL RetiredIndex AS INT
     INTERNAL WriteProperties AS DatabasePropertyCollection
 
     CONSTRUCTOR(command AS FoxAlterTableContext, fields AS List<SqlFieldDefinition>)

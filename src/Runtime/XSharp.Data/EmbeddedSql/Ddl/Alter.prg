@@ -223,7 +223,7 @@ INTERNAL PARTIAL STATIC CLASS SqlEngine
             ENDIF
             DbcManager.AlterTableRegistration(database, registered:ObjectName, index, table:NewName, ;
                 updateRules, change:Candidate, change:Relation, change:Retired, reopen, ;
-                IIF(table:Mode == FoxAlterMode.AddColumn, table:ColumnInfo:Alias, NULL), change:WriteProperties, updatePrimary)
+                IIF(table:Mode == FoxAlterMode.AddColumn, table:ColumnInfo:Alias, NULL), change:WriteProperties, updatePrimary, change:RetiredIndex)
             RETURN
         ENDIF
         reopen()

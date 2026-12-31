@@ -486,6 +486,8 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         measure("items->id=5 .XOR. items->grp=1", 960)
         measure("id <> 5", 4032)
         MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)
+        VAR threshold := 5
+        MeasureDbEval({|| items->id = threshold}, 64, warmups, iterations)
         MeasureDbEval({|| items->id >= 5 .AND. items->id < 8}, 192, warmups, iterations)
         MeasureDbEval({|| items->id <> 5}, 4032, warmups, iterations)
         MeasureDbEval({|| items->id = 5 .AND. FieldGet(1) > 0}, 64, warmups, iterations)

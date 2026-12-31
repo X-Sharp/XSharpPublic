@@ -46,7 +46,8 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         IF stable == NULL
             RETURN NULL
         ENDIF
-        VAR bitmap := PlanCore(area, expression, NULL, TRUE):Bitmap
+        VAR bindings := XBasePredicateBindings{}{Block := block}
+        VAR bitmap := PlanCore(area, expression, bindings):Bitmap
         IF bitmap == NULL .OR. bitmap:CountMatches() > (bitmap:Length >> 1)
             RETURN NULL
         ENDIF
@@ -63,7 +64,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         VAR vo14 := RuntimeState.CompilerOptionVO14
         plan:Changed := { rec => bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.Match) }
         plan:Valid := { rec => Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, area) .AND. ;
-            stable() .AND. area:RecNo == rec .AND. area:Alias == aliasName .AND. area:FieldAliasVersion == fieldVersion .AND. ;
+            stable() .AND. bindings:Stable() .AND. area:RecNo == rec .AND. area:Alias == aliasName .AND. area:FieldAliasVersion == fieldVersion .AND. ;
             !area:HasActiveFilter .AND. !area:HasRelations .AND. DbTransactionManager.CurrentLevel == 0 .AND. ;
             RuntimeState.Optimize .AND. RuntimeState.Deleted == deleted .AND. RuntimeState.Dialect == dialect .AND. ;
             RuntimeState.CompilerOptionVO13 == vo13 .AND. RuntimeState.CompilerOptionVO14 == vo14 .AND. ;
@@ -80,10 +81,10 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
 
     INTERNAL STATIC METHOD Plan(rdd AS IRdd, predicate AS SqlExpressionContext, ;
         values := NULL AS IReadOnlyDictionary<STRING, OBJECT>) AS SqlPredicateResult
-        RETURN PlanCore(rdd, predicate, values, FALSE)
+        RETURN PlanCore(rdd, predicate, XBasePredicateBindings{}{Values := values})
 
     PRIVATE STATIC METHOD PlanCore(rdd AS IRdd, predicate AS SqlExpressionContext, ;
-        values AS IReadOnlyDictionary<STRING, OBJECT>, fieldsOnly AS LOGIC) AS SqlPredicateResult
+        bindings AS XBasePredicateBindings) AS SqlPredicateResult
         IF !RuntimeState.Optimize .OR. predicate == NULL .OR. rdd == NULL .OR. ;
            !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd) .OR. ;
            DbTransactionManager.CurrentLevel != 0 .OR. !SqlSourceStability.CanBindFields(rdd) .OR. ;
@@ -99,7 +100,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         IF !SqlBitmapAccess.SupportsCdxProbes(rdd, records) .OR. !SqlIndexHelper.HasSimpleActiveOrder(rdd)
             RETURN SqlPredicateResult{}
         ENDIF
-        VAR bound := XBasePredicateBinder.BindPredicate(predicate, rdd, values, fieldsOnly)
+        VAR bound := XBasePredicateBinder.BindPredicate(predicate, rdd, bindings)
         IF bound == NULL
             RETURN SqlPredicateResult{}
         ENDIF

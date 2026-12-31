@@ -455,6 +455,16 @@ PUBLIC CLASS XBasePredicateTests
         Check.True(DbEval({|| FALSE}, {|| FIELD->id = 987}))
         Check.Equal(0, RuntimeState.Tally)
         Check.True(Eof())
+        VAR threshold := 5
+        VAR probes := (INT)counter:GetValue(NULL)
+        Check.True(DbEval({|| threshold := 6}, {|| items->id = threshold}))
+        Check.Equal(11, RuntimeState.Tally)
+        Check.True((INT)counter:GetValue(NULL) > probes)
+        PRIVATE cutoff := 5
+        probes := (INT)counter:GetValue(NULL)
+        Check.True(DbEval({|| MemVarPut("cutoff", 6)}, MCompile("id = M->cutoff")))
+        Check.Equal(11, RuntimeState.Tally)
+        Check.True((INT)counter:GetValue(NULL) > probes)
         VerifyDbEvalChanges(predicate)
         RETURN
 

@@ -324,6 +324,51 @@ PUBLIC CLASS XBasePredicateTests
         Check.Equal(count, Candidates(dotted):CountMatches())
         RETURN
 
+    PRIVATE STATIC METHOD VerifyDbEval() AS VOID
+        VAR counter := TYPEOF(RecordBitmap):Assembly:GetType("XSharp.Data.Query.QueryOptimizerDiagnostics", TRUE):GetField( ;
+            "IndexEqualitySeeks", BindingFlags.Static | BindingFlags.NonPublic)
+        LOCAL predicate := {|| items->id = 5} AS CODEBLOCK
+        FOREACH VAR condition IN <CODEBLOCK>{predicate, MCompile("id = 5"), MCompile("{|| FIELD->id = 5}")}
+            VAR before := (INT)counter:GetValue(NULL)
+            VAR total := 0
+            Check.True(DbEval({|| total += (INT)RecNo()}, condition))
+            Check.Equal(5095, total)
+            Check.Equal(10, RuntimeState.Tally)
+            Check.True(Eof())
+            Check.True((INT)counter:GetValue(NULL) > before, condition:ToString())
+        NEXT
+
+        VAR seeks := (INT)counter:GetValue(NULL)
+        Check.True(DbEval({|| TRUE}, predicate, NIL, NIL, NIL, FALSE, TRUE))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True(DbEval({|| TRUE}, {|| FieldGet(1) = 5}))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True(DbEval({|| TRUE}, predicate, NIL, NIL, 55))
+        Check.Equal(1, RuntimeState.Tally)
+        Check.Equal(55, (INT)RecNo())
+        Check.Equal(seeks, (INT)counter:GetValue(NULL))
+
+        DbGoTo(51)
+        Check.True(DbEval({|| TRUE}, predicate, NIL, 8))
+        Check.Equal(1, RuntimeState.Tally)
+        Check.Equal(58, (INT)RecNo())
+        VAR visited := 0
+        Check.True(DbEval({|| TRUE}, predicate, {|| ++visited <= 100}))
+        Check.Equal(101, visited)
+        Check.Equal(1, RuntimeState.Tally)
+        Check.Equal(158, (INT)RecNo())
+        Check.False(DbEval({|| FALSE}, predicate, NIL, NIL, NIL, TRUE))
+        Check.Equal(1, RuntimeState.Tally)
+        Check.Equal(257, (INT)RecNo())
+
+        OrdSetFocus("byid")
+        Check.True(DbEval({|| TRUE}, predicate))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True(Eof())
+        OrdSetFocus(0)
+        DbGoTop()
+        RETURN
+
     PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID
         VAR previous := RuntimeState.Optimize
         VAR previousDelta := RuntimeState.FloatDelta
@@ -369,6 +414,7 @@ PUBLIC CLASS XBasePredicateTests
             OrdSetFocus("byid")
             OrdScope(0, NIL)
             OrdSetFocus(0)
+            VerifyDbEval()
             RuntimeState.Optimize := FALSE
             Check.Null(Candidates(expression))
             Check.Null(Candidates(Parse(".T.")))

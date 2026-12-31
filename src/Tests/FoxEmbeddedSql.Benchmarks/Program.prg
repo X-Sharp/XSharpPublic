@@ -377,6 +377,23 @@ INTERNAL DELEGATE ProbePredicate(area AS XSharp.RDD.IRdd, expression AS XSharp.P
     rows OUT RecordBitmap) AS LOGIC
 INTERNAL DELEGATE BindPredicate(expression AS XSharp.Parsers.SqlExpressionContext, area AS XSharp.RDD.IRdd) AS XSharp.Parsers.SqlExpressionContext
 
+STATIC FUNCTION MeasureDbEval(predicate AS CODEBLOCK, expected AS INT, warmups AS INT, iterations AS INT) AS VOID
+    Console.WriteLine("  DbEval " + predicate:ToString() + " order " + OrdName())
+    FOREACH VAR disabled IN <LOGIC>{TRUE, FALSE}
+        VAR count := 0
+        LOCAL action := {|| count += 1} AS CODEBLOCK
+        VAR elapsed := MeasureStatement({ =>
+            count := 0
+            DbEval(action, predicate, NIL, NIL, NIL, FALSE, disabled)
+        }, NULL, warmups, iterations, disabled, { =>
+            IF count != expected .OR. RuntimeState.Tally != expected .OR. !Eof()
+                THROW Exception{"Incorrect DbEval result"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  DbEval median {elapsed:F3} ms")
+    NEXT
+    RETURN
+
 STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR previousDelta := RuntimeState.FloatDelta
     VAR deletedSetting := SetDeleted(FALSE)
@@ -464,6 +481,12 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         measure("items->id=5 .AND. .F.", 0)
         measure("items->id=5 .XOR. items->grp=1", 960)
         measure("id <> 5", 4032)
+        MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)
+        MeasureDbEval({|| items->id >= 5 .AND. items->id < 8}, 192, warmups, iterations)
+        MeasureDbEval({|| items->id <> 5}, 4032, warmups, iterations)
+        MeasureDbEval({|| FieldGet(1) = 5}, 64, warmups, iterations)
+        OrdSetFocus("bygrp")
+        MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)
 
         // Keep the original record width and tag count for the integer workloads.
         DbCloseArea("items")

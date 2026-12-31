@@ -600,6 +600,10 @@ CLASS XSharp.CoreDb
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Eval/*" />
     STATIC METHOD Eval(uBlock AS ICodeblock,uCobFor AS ICodeblock,uCobWhile AS ICodeblock,uNext AS OBJECT,nRecno AS OBJECT,lRest AS LOGIC) AS LOGIC
+        RETURN CoreDb.Eval(uBlock, uCobFor, uCobWhile, uNext, nRecno, lRest, FALSE)
+
+    INTERNAL STATIC METHOD Eval(uBlock AS ICodeblock, uCobFor AS ICodeblock, uCobWhile AS ICodeblock, ;
+        uNext AS OBJECT, nRecno AS OBJECT, lRest AS LOGIC, noOptimize AS LOGIC) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL nNext AS DWORD
         IF uBlock == NULL
@@ -618,7 +622,7 @@ CLASS XSharp.CoreDb
         ENDIF
         LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
         LOCAL oInfo AS DbEvalInfo
-        oInfo := DbEvalInfo{}
+        oInfo := DbEvalInfo{}{NoOptimize := noOptimize}
         oInfo:Block := uBlock
         oInfo:ScopeInfo:ForBlock    := uCobFor
         oInfo:ScopeInfo:WhileBlock  := uCobWhile

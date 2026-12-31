@@ -151,7 +151,12 @@ BEGIN NAMESPACE XSharp.RDD
             GC.SuppressFinalize(SELF)
             RETURN
 
-            /// <inheritdoc />
+        INTERNAL PROPERTY FieldAliasVersion AS INT AUTO GET PRIVATE SET
+
+        INTERNAL VIRTUAL METHOD DbEvalGuard() AS Func<LOGIC>
+            RETURN NULL
+
+        /// <inheritdoc />
         VIRTUAL METHOD DbEval(info AS DbEvalInfo) AS LOGIC
             // fetch locals from info
             LOCAL nRecno   := 0 AS DWORD
@@ -184,17 +189,31 @@ BEGIN NAMESPACE XSharp.RDD
                       isOk := SELF:GoTop()
                     ENDIF
                 ENDIF
+                LOCAL plan := NULL AS DbEvalPlan
+                IF isOk .AND. !SELF:EoF .AND. cbFor != NULL .AND. !info:NoOptimize .AND. ;
+                    info:ScopeInfo:RecId == NULL .AND. RuntimeState.Optimize .AND. SELF IS IDbIndexCapabilities
+                    plan := DbEvalPlan.Create(SELF, cbFor)
+                ENDIF
+                // Evaluate the first visited row normally to preserve the block's result type.
+                LOCAL first := TRUE AS LOGIC
                 DO WHILE isOk .AND. ! SELF:EoF
+                    VAR current := IIF(plan != NULL, SELF:RecNo, 0u)
                     IF cbWhile != NULL
                         IF ! (LOGIC) SELF:EvalBlock(cbWhile)
                             EXIT
                         ENDIF
+                        IF plan != NULL .AND. !plan:Valid(current)
+                            plan := NULL
+                        ENDIF
                     ENDIF
-                    IF cbFor != NULL
-                       lRecordOk := (LOGIC) SELF:EvalBlock(cbFor)
+                    IF plan != NULL .AND. !first .AND. !plan:Contains((INT)current)
+                        lRecordOk := FALSE
+                    ELSEIF cbFor != NULL
+                        lRecordOk := (LOGIC) SELF:EvalBlock(cbFor)
                     ELSE
                        lRecordOk := TRUE
                     ENDIF
+                    first := FALSE
                     IF lRecordOk
                         IF cbEval != NULL
                             VAR oResult := SELF:EvalBlock(cbEval)
@@ -211,7 +230,14 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                     ENDIF
                     IF isOk
-                        isOk := SELF:Skip(1)
+                        IF plan != NULL .AND. lRecordOk .AND. !plan:Valid(current)
+                            plan := NULL
+                        ENDIF
+                        IF plan != NULL .AND. plan:Advance != NULL .AND. !lLimit .AND. cbWhile == NULL
+                            isOk := SELF:Skip(plan:Advance((INT)current))
+                        ELSE
+                            isOk := SELF:Skip(1)
+                        ENDIF
                     ENDIF
                 ENDDO
             CATCH ex as Exception
@@ -701,6 +727,7 @@ BEGIN NAMESPACE XSharp.RDD
                         IF !String.IsNullOrEmpty(cOldAliasKey) .AND. !String.Equals(cOldAliasKey, cFieldName, StringComparison.OrdinalIgnoreCase)
                             SELF:_fieldNames:Remove(cOldAliasKey)
                         ENDIF
+                        SELF:FieldAliasVersion++
                         IF String.IsNullOrEmpty(cAliasKey)
                             oFld:Alias := NULL
                         ELSE

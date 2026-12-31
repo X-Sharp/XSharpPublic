@@ -15,6 +15,7 @@ BEGIN NAMESPACE XSharp.RDD.Support
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbEvalInfo/*" />
 CLASS DbEvalInfo
+    INTERNAL NoOptimize AS LOGIC
 
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbEvalInfo.Block/*" />
 	PUBLIC Block	 AS ICodeblock

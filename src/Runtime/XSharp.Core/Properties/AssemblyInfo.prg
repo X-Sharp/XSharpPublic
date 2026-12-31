@@ -23,3 +23,6 @@ using XSharp
 [assembly: ImplicitNamespace("XSharp.RDD")]
 [assembly: CompilerVersionAttribute("X# "+__VERSION__ +" - dialect:"+__DIALECT__ )]
 [assembly: InternalsVisibleTo("XSharp.Core.Tests,"+Constants.PUBLICKEY)]
+[assembly: InternalsVisibleTo("XSharp.RT,"+Constants.PUBLICKEY)]
+[assembly: InternalsVisibleTo("XSharp.Rdd,"+Constants.PUBLICKEY)]
+[assembly: InternalsVisibleTo("XSharp.Data,"+Constants.PUBLICKEY)]

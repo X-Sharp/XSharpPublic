@@ -58,6 +58,18 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC VIRTUAL PROPERTY SupportsBinaryKeyOptimization AS LOGIC GET !SELF:IsAttachedReader .OR. ;
             SELF:_storageContext:Writer == NULL .OR. !SELF:_storageContext:Writer:IsHot
 
+        // A callback can edit a later row, commit it and return to the same record.
+        INTERNAL OVERRIDE METHOD DbEvalGuard() AS System.Func<LOGIC>
+            IF SELF:IsAttachedReader .OR. SELF:IsHot .OR. !SELF:IsOpen
+                RETURN NULL
+            ENDIF
+            VAR stream := SELF:Stream
+            VAR generation := stream:Generation
+            VAR tag := SELF:CurrentOrder
+            RETURN { => SELF:IsOpen .AND. !SELF:IsHot .AND. Object.ReferenceEquals(stream, SELF:Stream) .AND. ;
+                stream:Generation == generation .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder) .AND. ;
+                (tag == NULL .OR. (tag:IsOpen .AND. !tag:HasScope)) }
+
         PRIVATE METHOD CheckIndexState(tag AS CdxTag) AS VOID
             IF SELF:IsAttachedReader
                 tag?:OrderBag:CheckIndexGeneration()

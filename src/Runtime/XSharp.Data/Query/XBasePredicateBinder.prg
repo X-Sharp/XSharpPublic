@@ -30,9 +30,11 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         RETURN BindPredicate(expression, rdd, NULL)
 
     INTERNAL STATIC METHOD BindPredicate(expression AS SqlExpressionContext, rdd AS IRdd, ;
-        values AS IReadOnlyDictionary<STRING, OBJECT>) AS SqlExpressionContext
+        values AS IReadOnlyDictionary<STRING, OBJECT>, fieldsOnly := FALSE AS LOGIC) AS SqlExpressionContext
         LOCAL memory := NULL AS Dictionary<STRING, USUAL>
-        RETURN BindExpression(expression, rdd, values, REF memory)
+        VAR bound := BindExpression(expression, rdd, values, REF memory)
+        // DbEval callbacks can change memory variables between records.
+        RETURN IIF(fieldsOnly .AND. memory != NULL, NULL, bound)
 
     PRIVATE STATIC METHOD BindExpression(expression AS SqlExpressionContext, rdd AS IRdd, ;
         values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>) AS SqlExpressionContext

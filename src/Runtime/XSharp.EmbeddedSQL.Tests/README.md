@@ -185,13 +185,15 @@ Use [`XSharp.Parsers.ExpressionParser.TryParse(source, OUT VAR expression)`](../
 
 When `items` is current, the standalone planner treats `id`, `items.id`, `items->id`, `FIELD->id` and `_FIELD->id` as the same field, even when a memory variable named `id` exists. Explicit memory variables such as `m.id` can supply comparison values. References to other work areas decline optimization. The standalone parser does not accept three-part names such as `FIELD->items->id`.
 
-The planner can use Integer, Numeric and Date comparisons, logical fields and fixed-width Character equality on eligible CDX tags. Short Character prefixes require ordinal ordering. An indexed part of an AND can narrow the records to recheck. The caller still applies deletion visibility and the original predicate.
+The planner can use Integer, Numeric and Date comparisons, logical fields and fixed-width Character equality on eligible CDX tags. Short Character prefixes require ordinal ordering. Equality on matching `UPPER`, `LOWER`, `DTOS`, `LEFT` and `PADR` tags requires a full-width printable ASCII key, ordinal comparison and MACHINE tag collation. An indexed part of an AND can narrow the records to recheck. The caller still applies deletion visibility and the original predicate.
 
 ### DbEval and FOR conditions
 
-With `SET OPTIMIZE ON`, `DbEval` and commands that use it, including COUNT, SUM and REPLACE, can narrow a scan using indexed FOR conditions. This requires XSharp.Data and an exclusive DBFCDX or DBFVFP work area with at least 1,024 records. The original block checks candidate records. Writes and changes to the work area or comparison settings can switch the remainder of the operation to an ordinary scan.
+With `SET OPTIMIZE ON`, `DbEval` and commands such as COUNT, SUM and REPLACE can use indexed FOR conditions or a field-only filter. This requires XSharp.Data and at least 1,024 records in DBFCDX or DBFVFP. Open the table exclusively or hold a file lock throughout the operation. Transactions and incoming relations use ordinary scans.
 
-**Field names take precedence during planning.** If `id` actually refers to a captured local or `items.id` reads an object member, the index can exclude matching records before the block runs. Use `NOOPTIMIZE` or pass `.T.` as the seventh argument to `DbEval` for these expressions. Explicit memory-variable bounds, active filters, relations and transactions use ordinary scans. `SET FILTER` retains its existing evaluation rules.
+For `id = 5 .AND. CheckRow()`, the index can narrow the scan before calling `CheckRow()`. Reversing the terms preserves the call on every visited record. The original block checks candidate records. Actions can edit the current row, update a later row or append a new match. Changed rows remain eligible for checking. A change to a bound value, order or comparison setting can return the remainder of the operation to an ordinary scan.
+
+**Field names take precedence during planning.** If `id` actually refers to a captured local or `items.id` reads an object member, the index can exclude matching records before the block runs. Use `NOOPTIMIZE` or pass `.T.` as the seventh argument to `DbEval` for these expressions. Use explicit memory variables or distinct names for captured values. Ordinary `SET FILTER` navigation outside `DbEval` is unchanged.
 
 ## Record position after UPDATE and DELETE
 

@@ -575,7 +575,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
         IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:NavigationCount
-            IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR pending)
+            IF SELF:_edits != NULL .AND. SELF:ReadBufferRow(OUT VAR pending)
                 SELF:LoadRecordImage(pending:Image)
                 RETURN TRUE
             ENDIF
@@ -860,7 +860,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:_imageMemos != NULL .AND. SELF:_imageMemos:TryGetValue(nFldPos, OUT VAR savedMemo)
             RETURN savedMemo
         ENDIF
-        IF SELF:_ruleBuffer == NULL .AND. SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. ;
+        IF SELF:_ruleBuffer == NULL .AND. SELF:_edits != NULL .AND. SELF:ReadBufferRow(OUT VAR row) .AND. ;
                 row:Memos != NULL .AND. row:Memos:TryGetValue(nFldPos, OUT VAR memoValue)
             RETURN memoValue
         ENDIF

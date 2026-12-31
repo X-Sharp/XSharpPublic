@@ -23,6 +23,7 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL Validated AS LOGIC
     INTERNAL Listed AS LOGIC
     INTERNAL PendingChecks AS HashSet<INT>
+    INTERNAL ProbeRow AS VfpEdit
 
     INTERNAL METHOD Copy() AS VfpEdit
         VAR copy := (VfpEdit)SELF:MemberwiseClone()
@@ -53,6 +54,7 @@ INTERNAL SEALED CLASS VfpEdits
     INTERNAL Frames AS VfpEditFrame[]
     INTERNAL Tag AS CdxTag
     INTERNAL Keys AS List<RddKeyData>
+    INTERNAL Position AS RddKeyData
     INTERNAL Cursor AS INT
     INTERNAL Rows := SortedDictionary<DWORD,VfpEdit>{} AS SortedDictionary<DWORD,VfpEdit>
 END CLASS
@@ -121,6 +123,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             edits:Appended := frame:Appended
             edits:NextId := frame:NextId
             edits:Keys := NULL
+            edits:Position := NULL
             IF frame:Position != 0
                 SELF:_RecNo := frame:Position
                 SELF:_SetEOF(FALSE)
@@ -231,6 +234,17 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
 
     PRIVATE _probingIndex AS LOGIC
 
+    // INDEXSEEK(.F.) sees the last validated version, including memo-backed keys.
+    // On the first edit fall through to the submitted record, independently of OLDVAL.
+    PRIVATE METHOD ReadBufferRow(row OUT VfpEdit) AS LOGIC
+        IF !SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT row)
+            RETURN FALSE
+        ENDIF
+        IF SELF:_probingIndex .AND. !row:Validated
+            row := row:ProbeRow
+        ENDIF
+        RETURN row != NULL
+
     PUBLIC METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
         SELF:ResolveBufferRelation()
         VAR saved := SELF:_CaptureReplaySnapshot()
@@ -245,13 +259,21 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             found := hit .AND. !saved:EoF
             RETURN hit
         FINALLY
+            VAR tag := SELF:CurrentOrder
+            IF found .AND. SELF:_RecNo == saved:RecNo
+                IF SELF:_edits:Rows:Count == 0 .AND. SELF:_edits:Mode >= 4
+                    SELF:_edits:Tag := tag
+                    SELF:_edits:Position := tag?:BufferedPosition(saved:RecNo)
+                ENDIF
+            ELSEIF SELF:_edits:Tag == tag
+                SELF:_edits:Position := NULL
+            ENDIF
+            tag?:ClearStack()
             SELF:EvalProbe := evaluating
             SELF:_probingIndex := probing
             SELF:_RestoreRecordBufferAfterReplay(saved)
             SELF:_isValid := valid
-            IF found
-                SELF:_SetBOF(FALSE)
-            ENDIF
+            SELF:_SetBOF(FALSE)
             SELF:Found := found
         END TRY
 
@@ -314,6 +336,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             NEXT
             SELF:_NullColumn?:GetValue(row:Image)
         ENDIF
+        row:ProbeRow := NULL
         row:Validated := TRUE
         row:Listed := TRUE
         row:PendingChecks := NULL
@@ -505,23 +528,47 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
         RETURN (!RuntimeState.Deleted .OR. !SELF:Deleted) .AND. ;
             (!SELF:_FilterInfo:Active .OR. SELF:_FilterInfo:FilterBlock == NULL .OR. SELF:EvalFilter(SELF:_FilterInfo:FilterBlock))
 
+    // A changed physical key leaves two starting points in the same sorted list.
+    // Resume physical rows at the old key and pending rows beyond the new key.
+    PRIVATE METHOD SkipChangedKey(keys AS List<RddKeyData>, index AS INT, move AS INT) AS INT
+        VAR edits := SELF:_edits
+        VAR step := Math.Sign(move)
+        VAR physical := edits:Tag:BufferedInsertionPoint(keys, edits:Position) - IIF(move > 0, 0, 1)
+        VAR pending := index + step
+        index := IIF(move > 0, Math.Min(physical, pending), Math.Max(physical, pending))
+        DO WHILE index >= 0 .AND. index < keys:Count
+            VAR first := IIF(edits:Rows:ContainsKey(keys[index]:Recno), pending, physical)
+            IF IIF(step > 0, index >= first, index <= first)
+                move -= step
+                IF move == 0
+                    EXIT
+                ENDIF
+            ENDIF
+            index += step
+        ENDDO
+        RETURN index
+
     PRIVATE METHOD MoveBuffered(move AS INT, edge AS LOGIC, seek AS DbSeekInfo) AS LOGIC
         VAR edits := SELF:_edits
         VAR tag := SELF:CurrentOrder
         VAR start := SELF:_RecNo
-        IF edits:Keys == NULL .OR. edits:Tag != tag .OR. SELF:Shared .OR. edge
+        VAR keys := edits:Keys
+        IF keys == NULL .OR. edits:Tag != tag .OR. SELF:Shared .OR. edge
+            LOCAL omit := 0 AS DWORD
+            IF SELF:_probingIndex .AND. edits:Rows:TryGetValue(start, OUT VAR row) .AND. ;
+                    !row:Validated .AND. row:Original == NULL .AND. row:ProbeRow == NULL
+                omit := start
+            ENDIF
             VAR saved := SELF:_CaptureReplaySnapshot()
             TRY
-                edits:Keys := tag:BufferedKeys()
-                edits:Tag := tag
+                keys := tag:BufferedKeys(omit)
             FINALLY
                 SELF:_RestoreRecordBufferAfterReplay(saved)
             END TRY
-            IF edits:Keys == NULL
+            IF keys == NULL
                 RETURN FALSE
             ENDIF
         ENDIF
-        VAR keys := edits:Keys
         LOCAL found := FALSE AS LOGIC
         VAR index := edits:Cursor
         IF edge
@@ -540,11 +587,21 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
                     index := tag:BufferedInsertionPoint(keys, start) - IIF(move > 0, 1, 0)
                 ENDIF
             ENDIF
-            index += move
+            IF edits:Position != NULL .AND. edits:Tag == tag .AND. edits:Position:Recno == start
+                index := SELF:SkipChangedKey(keys, index, move)
+            ELSE
+                index += move
+            ENDIF
         ENDIF
-        edits:Cursor := Math.Max(index, 0)
-        IF !SUPER:GoTo(IIF((edge .AND. index < 0) .OR. edits:Cursor >= keys:Count, 0u, keys[edits:Cursor]:Recno))
+        VAR cursor := Math.Max(index, 0)
+        IF !SUPER:GoTo(IIF((edge .AND. index < 0) .OR. cursor >= keys:Count, 0u, keys[cursor]:Recno))
             RETURN FALSE
+        ENDIF
+        IF !SELF:_probingIndex
+            edits:Tag := tag
+            edits:Keys := keys
+            edits:Cursor := cursor
+            edits:Position := NULL
         ENDIF
         IF index < 0 .OR. keys:Count == 0
             SELF:_SetBOF(TRUE)
@@ -652,12 +709,26 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             IF row == NULL .OR. (state == 0 .AND. !SELF:ChangeImage(row, position, value))
                 RETURN FALSE
             ENDIF
+            IF !exists .AND. SELF:_edits:Mode >= 4 .AND. SELF:CurrentOrder != NULL
+                VAR edits := SELF:_edits
+                VAR tag := SELF:CurrentOrder
+                IF edits:Tag == tag .AND. edits:Keys != NULL .AND. edits:Cursor >= 0 .AND. ;
+                        edits:Cursor < edits:Keys:Count .AND. edits:Keys[edits:Cursor]:Recno == record
+                    edits:Position := edits:Keys[edits:Cursor]
+                ELSEIF edits:Position == NULL .OR. edits:Tag != tag .OR. edits:Position:Recno != record
+                    edits:Position := tag:BufferedPosition(record)
+                ENDIF
+                edits:Tag := tag
+            ENDIF
             SELF:SaveBuffer(SELF:_RecNo)
             IF state > 0
                 row:States[position] := (BYTE)state
             ENDIF
             row:OwnsLock := row:OwnsLock .OR. acquire
             accepted := TRUE
+            IF row:Validated
+                row:ProbeRow := previous
+            ENDIF
             row:Validated := FALSE
             SELF:_edits:Rows[record] := row
             SELF:LoadRecordImage(row:Image)
@@ -849,6 +920,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
         RETURN count - SELF:_edits:Rows:Count
 
     PRIVATE METHOD RefreshBufferCount() AS VOID
+        SELF:_edits:Position := NULL
         IF SELF:_edits:Appended == 0
             SELF:_edits:NextId := 0
         ENDIF

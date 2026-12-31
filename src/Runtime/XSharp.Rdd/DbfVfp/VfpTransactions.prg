@@ -543,7 +543,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         END GET
     END PROPERTY
 
+    // DBF clears FOUND on every GO. VFP retains it until movement reaches BOF or EOF.
+    PRIVATE METHOD FinishBufferMove(found AS LOGIC, moved AS LOGIC) AS LOGIC
+        IF SELF:_edits != NULL .AND. moved
+            SELF:_Found := found .AND. !SELF:_BoF .AND. !SELF:_EoF
+        ENDIF
+        RETURN moved
+
     OVERRIDE METHOD Skip(count AS INT) AS LOGIC
+        VAR found := SELF:_Found
         IF SELF:_edits != NULL .AND. count != 0 .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
@@ -551,7 +559,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        RETURN SUPER:Skip(count)
+        RETURN SELF:FinishBufferMove(found, SUPER:Skip(count))
 
     OVERRIDE METHOD GetRec() AS BYTE[]
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
@@ -885,6 +893,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:Seek(seekInfo)
 
     OVERRIDE METHOD GoTop() AS LOGIC
+        VAR found := SELF:_Found
         IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
@@ -892,12 +901,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        IF SELF:BufferedOrder
-            RETURN SELF:MoveBuffered(1, TRUE, DbSeekInfo{})
-        ENDIF
-        RETURN SUPER:GoTop()
+        RETURN SELF:FinishBufferMove(found, IIF(SELF:BufferedOrder, SELF:MoveBuffered(1, TRUE, DbSeekInfo{}), SUPER:GoTop()))
 
     OVERRIDE METHOD GoBottom() AS LOGIC
+        VAR found := SELF:_Found
         IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
@@ -905,12 +912,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        IF SELF:BufferedOrder
-            RETURN SELF:MoveBuffered(-1, TRUE, DbSeekInfo{})
-        ENDIF
-        RETURN SUPER:GoBottom()
+        RETURN SELF:FinishBufferMove(found, IIF(SELF:BufferedOrder, SELF:MoveBuffered(-1, TRUE, DbSeekInfo{}), SUPER:GoBottom()))
 
     OVERRIDE METHOD GoTo(recordNumber AS DWORD) AS LOGIC
+        VAR found := SELF:_Found
         IF SELF:_edits != NULL .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
@@ -918,7 +923,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        RETURN SUPER:GoTo(recordNumber)
+        IF SELF:_edits != NULL
+            SELF:_edits:Position := NULL
+            SELF:_edits:Cursor := -1
+        ENDIF
+        RETURN SELF:FinishBufferMove(found, SUPER:GoTo(recordNumber))
 
     OVERRIDE METHOD SkipRaw(count AS LONG) AS LOGIC
         IF count == 0 .AND. SELF:_edits != NULL .AND. SELF:_edits:Rows:ContainsKey(SELF:_RecNo)

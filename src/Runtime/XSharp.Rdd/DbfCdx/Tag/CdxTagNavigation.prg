@@ -152,10 +152,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         // Local edits cannot be written into a transaction's shared CDX pages.
         // Reuse the tag encoder, scope comparison and record-number tie breaker.
-        INTERNAL METHOD BufferedKeys() AS List<RddKeyData>
+        INTERNAL METHOD BufferedKeys(omit AS DWORD) AS List<RddKeyData>
             VAR keys := List<RddKeyData>{}
             VAR count := SELF:_oRdd:RecCount
             FOR LOCAL record := 1 AS DWORD TO count
+                IF record == omit
+                    LOOP
+                ENDIF
                 VAR item := RddKeyData{SELF:_keySize}
                 IF !SELF:_oRdd:__Goto(record) .OR. !SELF:EvaluateKey(record, item)
                     RETURN NULL
@@ -178,17 +181,29 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN keys
 
+        // A direct GO clears the stack and leaves no physical key to resume from.
+        INTERNAL METHOD BufferedPosition(record AS DWORD) AS RddKeyData
+            IF SELF:Stack:Empty .OR. SELF:_currentvalue:Recno != record
+                RETURN NULL
+            ENDIF
+            VAR position := RddKeyData{SELF:_keySize}
+            SELF:_currentvalue:CopyTo(position)
+            RETURN position
+
         // The current row can fall out of a conditional tag or scope during SCAN.
         // Locate its key and record-number tie breaker in the remaining order.
         INTERNAL METHOD BufferedInsertionPoint(keys AS List<RddKeyData>, record AS DWORD) AS INT
             VAR current := RddKeyData{SELF:_keySize}
             SELF:EvaluateKey(record, current)
+            RETURN SELF:BufferedInsertionPoint(keys, current)
+
+        INTERNAL METHOD BufferedInsertionPoint(keys AS List<RddKeyData>, current AS RddKeyData) AS INT
             VAR low := 0
             VAR high := keys:Count
             DO WHILE low < high
                 VAR mid := low + ((high - low) >> 1)
                 VAR item := keys[mid]
-                VAR comparison := SELF:__Compare(item:Key, current:Key, SELF:_keySize, item:Recno, record)
+                VAR comparison := SELF:__Compare(item:Key, current:Key, SELF:_keySize, item:Recno, current:Recno)
                 IF IIF(SELF:Descending, comparison > 0, comparison < 0)
                     low := mid + 1
                 ELSE

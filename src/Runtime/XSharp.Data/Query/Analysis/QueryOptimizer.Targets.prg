@@ -132,6 +132,9 @@ PUBLIC PARTIAL CLASS QueryOptimizer
            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) == 0
             RETURN FALSE
         ENDIF
+        IF ExpressionIndexKey.TryBind(expression, rdd, tableAliases, OUT VAR source, OUT VAR shape)
+            RETURN MatchExpressionOrder(rdd, source, SetDeleted(), shape:Kind, shape:Width, OUT target)
+        ENDIF
         RETURN SqlIndexExpression.Trusted .AND. MatchExpressionOrder(rdd, expression:ToResolvedString(tableAliases), ;
             SetDeleted(), NULL, 0, OUT target)
 
@@ -145,7 +148,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
            (resultType != NULL .AND. tag:ExpressionType != resultType)
             RETURN FALSE
         ENDIF
-        target := SqlOptimizableTarget{}{TableName := table, CanonicalExpression := key, ExpressionOrder := tag}
+        target := SqlOptimizableTarget{}{TableName := table, CanonicalExpression := key, ExpressionOrder := tag, Verified := resultType != NULL}
         RETURN TRUE
 
     INTERNAL STATIC METHOD TryExtractFunctionTarget(unwrapped AS SqlExpressionContext, ;

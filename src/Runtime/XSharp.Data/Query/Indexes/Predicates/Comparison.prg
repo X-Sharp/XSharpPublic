@@ -167,7 +167,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RecordTagMatchDiagnostic(tagMatch)
 
         LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
-        VAR keyReader := BuildTagKeyReader(tagMatch)
+        LOCAL keyReader := NULL AS Func<USUAL>
+        IF !target:Verified
+            keyReader := BuildTagKeyReader(tagMatch)
+        ENDIF
 
         IF opText == XTokenType.EQ .OR. opText == XTokenType.EEQ
             IF !CollectEquality(normalizedKey, comparison:FieldName, tagMatch, descending, recordCount, ;

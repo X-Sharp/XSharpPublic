@@ -60,80 +60,12 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
-        LOCAL target := bounds:Target AS SqlOptimizableTarget
         IF !SqlOptimizerWorkAreaScope.TryEnter(bounds:TableName, OUT VAR scope)
             RETURN NULL
         ENDIF
 
         TRY
-            LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
-            IF orderCount <= 0
-                RETURN NULL
-            ENDIF
-            IF !TryBuildTargetMetadata(target, OUT VAR meta)
-                RETURN NULL
-            ENDIF
-            VAR tagMatch := FindCandidateOrder(bounds:TableName, target, meta)
-            IF tagMatch == NULL
-                RETURN NULL
-            ENDIF
-
-            LOCAL lowerKey := NULL AS OBJECT
-            LOCAL lowerInc := bounds:LowerInclusive AS LOGIC
-            IF bounds:HasLower
-                LOCAL lowerOp := IIF(bounds:LowerInclusive, XTokenType.GTE, XTokenType.GT) AS XTokenType
-                VAR lowerStatus := TryPrepareSeekValue(meta, bounds:LowerValue, lowerOp, tagMatch:OrderNumber, ;
-                    FALSE, OUT lowerKey, REF lowerInc, tagMatch:TypedSeek)
-                IF lowerStatus != SqlSeekValueStatus.Valid
-                    RETURN NULL
-                ENDIF
-            ENDIF
-
-            LOCAL upperKey := NULL AS OBJECT
-            LOCAL upperInc := bounds:UpperInclusive AS LOGIC
-            IF bounds:HasUpper
-                LOCAL upperOp := IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT) AS XTokenType
-                VAR upperStatus := TryPrepareSeekValue(meta, bounds:UpperValue, upperOp, tagMatch:OrderNumber, ;
-                    FALSE, OUT upperKey, REF upperInc, tagMatch:TypedSeek)
-                IF upperStatus != SqlSeekValueStatus.Valid
-                    RETURN NULL
-                ENDIF
-            ENDIF
-
-            IF !SqlIndexHelper.TryActivateCoveredOrder(tagMatch, scope:SavedOrder, recordCount)
-                RETURN NULL
-            ENDIF
-
-            keyType := ExactKeyType(meta, tagMatch)
-            LOCAL result := RecordBitmap{} AS RecordBitmap
-            result:Length := recordCount
-            LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
-            VAR keyReader := BuildTagKeyReader(tagMatch)
-
-            IF bounds:HasLower .AND. bounds:HasUpper
-                IF !TryCompareNormalizedKeys(meta:FieldType, lowerKey, upperKey, OUT VAR boundCmp)
-                    RETURN NULL
-                ENDIF
-                IF boundCmp > 0 .OR. (boundCmp == 0 .AND. (!lowerInc .OR. !upperInc))
-                    // Contradictory or inverted range (e.g. BETWEEN 50 AND 10): 0 matches.
-                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
-                    RecordTagMatchDiagnostic(tagMatch)
-                    RETURN result
-                ENDIF
-                IF boundCmp == 0 .AND. lowerInc .AND. upperInc
-                    // Degenerate point range (e.g. BETWEEN 20 AND 20): direct equality/prefix seek.
-                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-                    System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
-                    RecordTagMatchDiagnostic(tagMatch)
-                    RETURN IIF(CollectEquality(lowerKey, bounds:FieldName, tagMatch, descending, recordCount, ;
-                        keyReader, BitmapCollector(result)), result, NULL)
-                ENDIF
-            ENDIF
-
-            System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
-            RecordTagMatchDiagnostic(tagMatch)
-            RETURN CollectNormalizedRange(result, tagMatch, descending, meta, keyType, keyReader, ;
-                lowerKey, lowerInc, upperKey, upperInc)
+            RETURN ProbeRange(bounds, recordCount, scope:SavedOrder, OUT keyType)
         CATCH ex AS Exception
             IF !scope:CanDecline(ex)
                 THROW
@@ -142,6 +74,82 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         FINALLY
             scope:Restore()
         END TRY
+
+    INTERNAL STATIC METHOD ProbeRange(bounds AS SqlRangeBounds, recordCount AS LONG, savedOrder AS LONG, ;
+        keyType OUT STRING) AS RecordBitmap
+        keyType := NULL
+        VAR target := bounds:Target
+        LOCAL orderCount := (LONG)DbOrderInfo(DBOI_ORDERCOUNT, "", NIL) AS LONG
+        IF orderCount <= 0
+            RETURN NULL
+        ENDIF
+        IF !TryBuildTargetMetadata(target, OUT VAR meta)
+            RETURN NULL
+        ENDIF
+        VAR tagMatch := FindCandidateOrder(bounds:TableName, target, meta)
+        IF tagMatch == NULL
+            RETURN NULL
+        ENDIF
+
+        LOCAL lowerKey := NULL AS OBJECT
+        LOCAL lowerInc := bounds:LowerInclusive AS LOGIC
+        IF bounds:HasLower
+            LOCAL lowerOp := IIF(bounds:LowerInclusive, XTokenType.GTE, XTokenType.GT) AS XTokenType
+            VAR lowerStatus := TryPrepareSeekValue(meta, bounds:LowerValue, lowerOp, tagMatch:OrderNumber, ;
+                FALSE, OUT lowerKey, REF lowerInc, tagMatch:TypedSeek)
+            IF lowerStatus != SqlSeekValueStatus.Valid
+                RETURN NULL
+            ENDIF
+        ENDIF
+
+        LOCAL upperKey := NULL AS OBJECT
+        LOCAL upperInc := bounds:UpperInclusive AS LOGIC
+        IF bounds:HasUpper
+            LOCAL upperOp := IIF(bounds:UpperInclusive, XTokenType.LTE, XTokenType.LT) AS XTokenType
+            VAR upperStatus := TryPrepareSeekValue(meta, bounds:UpperValue, upperOp, tagMatch:OrderNumber, ;
+                FALSE, OUT upperKey, REF upperInc, tagMatch:TypedSeek)
+            IF upperStatus != SqlSeekValueStatus.Valid
+                RETURN NULL
+            ENDIF
+        ENDIF
+
+        IF !SqlIndexHelper.TryActivateCoveredOrder(tagMatch, savedOrder, recordCount)
+            RETURN NULL
+        ENDIF
+
+        keyType := ExactKeyType(meta, tagMatch)
+        LOCAL result := RecordBitmap{} AS RecordBitmap
+        result:Length := recordCount
+        LOCAL descending := (LOGIC)DbOrderInfo(DBOI_ISDESC, "", tagMatch:OrderNumber) AS LOGIC
+        LOCAL keyReader := NULL AS Func<USUAL>
+        IF !target:Verified .OR. (bounds:HasLower .AND. bounds:HasUpper)
+            keyReader := BuildTagKeyReader(tagMatch)
+        ENDIF
+
+        IF bounds:HasLower .AND. bounds:HasUpper
+            IF !TryCompareNormalizedKeys(meta:FieldType, lowerKey, upperKey, OUT VAR boundCmp)
+                RETURN NULL
+            ENDIF
+            IF boundCmp > 0 .OR. (boundCmp == 0 .AND. (!lowerInc .OR. !upperInc))
+                // Contradictory or inverted range (e.g. BETWEEN 50 AND 10): 0 matches.
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+                RecordTagMatchDiagnostic(tagMatch)
+                RETURN result
+            ENDIF
+            IF boundCmp == 0 .AND. lowerInc .AND. upperInc
+                // Degenerate point range (e.g. BETWEEN 20 AND 20): direct equality/prefix seek.
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+                System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.BoundedRangeScans)
+                RecordTagMatchDiagnostic(tagMatch)
+                RETURN IIF(CollectEquality(lowerKey, bounds:FieldName, tagMatch, descending, recordCount, ;
+                    keyReader, BitmapCollector(result)), result, NULL)
+            ENDIF
+        ENDIF
+
+        System.Threading.Interlocked.Increment(REF QueryOptimizerDiagnostics.IndexEqualitySeeks)
+        RecordTagMatchDiagnostic(tagMatch)
+        RETURN CollectNormalizedRange(result, tagMatch, descending, meta, keyType, keyReader, ;
+            lowerKey, lowerInc, upperKey, upperInc)
 END CLASS
 
 END NAMESPACE

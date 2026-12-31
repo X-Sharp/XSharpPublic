@@ -108,6 +108,15 @@ INTERNAL PARTIAL STATIC CLASS SqlBitmapAccess
         IF query IS SqlCompareExpressionContext VAR comparison .AND. comparison:Right IS SqlBoundEquality VAR equality
             RETURN equality:Probe(rdd, records)
         ENDIF
+        IF query IS SqlCompareExpressionContext VAR cmp .AND. cmp:Right IS XBaseBoundValue VAR bound .AND. bound:Range != NULL
+            VAR order := bound:Range:Target:ExpressionOrder:OrderNumber
+            LOCAL rows := NULL AS RecordBitmap
+            SqlWorkarea.RunIndexProbe(rdd, { =>
+                rows := QueryOptimizer.ProbeRange(bound:Range, records, order, OUT VAR _)
+                RETURN rows != NULL
+            }, order)
+            RETURN SqlPredicateResult{rows, FALSE}
+        ENDIF
         VAR terms := SqlSelectIndexTerms.SelectTerms(query, predicate, aliases, rdd, OUT VAR rangeCount, sourceTerms, allowPrepared)
         IF terms != NULL
             IF predicate:IsStandalone

@@ -505,6 +505,40 @@ PUBLIC CLASS XBasePredicateTests
         VerifyDbEvalChanges(predicate)
         RETURN
 
+    PRIVATE STATIC METHOD VerifyExpressionTags(path AS STRING) AS VOID
+        VAR enabled := RuntimeState.SqlOptimizeExpressionIndexes
+        VAR delta := RuntimeState.FloatDelta
+        TRY
+            Check.True(OrdCreate(path + ".cdx", "product", "id * other", {|| FieldGet(1) * FieldGet(2)}, FALSE))
+            Check.True(OrdCreate(path + ".cdx", "total", "qty * id", {|| FieldGet(4) * FieldGet(1)}, FALSE))
+            Check.True(OrdCreate(path + ".cdx", "nested", "(id + 1) * other", {|| (FieldGet(1) + 1) * FieldGet(2)}, FALSE))
+            OrdSetFocus(0)
+            VAR expr := Parse("id * other > 100")
+            RuntimeState.SqlOptimizeExpressionIndexes := FALSE
+            Check.Null(Candidates(expr))
+            RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+            Check.NotNull(Planned(expr, FALSE))
+            Verify("id * other > 100", {|| items->id * items->other > 100})
+            Verify("100 < ((items.id * FIELD->other))", {|| 100 < items->id * items->other})
+            Verify("(id + 1) * other = 6", {|| (items->id + 1) * items->other = 6})
+            Verify("qty * id >= 11.4", {|| items->qty * items->id >= 11.4})
+            Verify("-12.25 > qty * id", {|| -12.25 > items->qty * items->id})
+            OrdDescend("product",, TRUE)
+            OrdSetFocus(0)
+            Verify("id * other >= 90 AND id * other < 100", {|| items->id * items->other >= 90 .AND. items->id * items->other < 100})
+            FOREACH VAR source IN <STRING>{"other * id > 100", "id * other = 0", "id * other > -0.00", ;
+                    "id * other > 9007199254740992.0", "id * other <> 1", "NOT (id * other >= 1)", ;
+                    "id * other = 1 XOR id = 2", "id / other > 1", "otherarea.id * other > 1"}
+                Check.Null(Candidates(Parse(source)))
+            NEXT
+            RuntimeState.FloatDelta := 0.1
+            Check.Null(Candidates(expr))
+        FINALLY
+            RuntimeState.FloatDelta := delta
+            RuntimeState.SqlOptimizeExpressionIndexes := enabled
+        END TRY
+        RETURN
+
     PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID
         VAR previous := RuntimeState.Optimize
         VAR previousDelta := RuntimeState.FloatDelta
@@ -725,6 +759,7 @@ PUBLIC CLASS XBasePredicateTests
             Check.True(DbEval({|| EvalActive()}, {|| Upper(items->label) == "AB        "}))
             Check.Equal(512, RuntimeState.Tally)
             SetCollation(collation)
+            VerifyExpressionTags(path)
             VerifyFieldNames(path, driver, kind, width)
             FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
                 OrdDescend("byid",, descending)

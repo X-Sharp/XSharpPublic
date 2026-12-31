@@ -1305,7 +1305,6 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
                 TRY
                     RuntimeState.SqlOptimizeExpressionIndexes := enabled
-                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     RuntimeState.CollationMode := CollationMode.Ordinal
                     RuntimeState.SetValue(Set.SqlAnsi, TRUE)
                     VAR seek := enabled .AND. optimize .AND. !disabled
@@ -1321,6 +1320,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.True(DbCreateOrder("tomorrow",, "Stamp + 1"))
                     Check.True(DbCreateOrder("optval",, "NVL(Opt, 0) + Id"))
                     OrdSetFocus(0)
+                    RuntimeState.SqlTrustExpressionIndexes := FALSE
                     VerifyExpression("((e.Qty * e.Price)) = 10", seek, 1, 3)
                     VerifyExpression("15 <= qty*price", seek, 2, 4)
                     VerifyExpression("Qty*Price BETWEEN 11 AND 19", seek, 2)
@@ -1332,6 +1332,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyExpression("Qty*Price = 9", seek)
                     VerifyExpression("Price * Qty = 10", FALSE, 1, 3)
                     VerifyExpression("Qty * (Price + 1) = 12", FALSE, 1)
+                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VerifyExpression("upper(left(e.Code, 2))+dtos(e.Stamp) = 'AB20250101'", seek, 1, 2)
                     VerifyExpression("UPPER(LEFT(Code,2)) + DTOS(Stamp) LIKE 'AB%'", seek, 1, 2)
                     VerifyExpression("Code + 'x' = 'ab02x'", seek, 2)

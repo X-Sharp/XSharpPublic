@@ -18,6 +18,7 @@ BEGIN NAMESPACE XSharp.Data.Query
 // Execution-local values are never written into the parsed expression.
 INTERNAL SEALED CLASS XBaseBoundValue INHERIT SqlLiteralExpressionContext
     INTERNAL Key AS OBJECT
+    INTERNAL Range AS SqlRangeBounds
 END CLASS
 
 // Bind once per invocation. Read only compiler-generated storage, never user properties.
@@ -209,6 +210,13 @@ INTERNAL STATIC CLASS XBasePredicateBinder
                 RETURN BindFunction(rightCall, lhs, cmp:Op, rdd)
             ENDIF
         ENDIF
+        IF !negate .AND. RuntimeState.SqlOptimizeExpressionIndexes
+            IF IsKeyExpression(lhs)
+                RETURN BindKey(lhs, rhs, cmp:Op, op, rdd, bindings)
+            ELSEIF IsKeyExpression(rhs)
+                RETURN BindKey(rhs, lhs, cmp:Op, QueryOptimizer.ReverseComparison(op), rdd, bindings)
+            ENDIF
+        ENDIF
         VAR pos := FieldPosition(lhs, rdd)
         VAR fieldOnLeft := pos > 0
         IF !fieldOnLeft
@@ -281,6 +289,42 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         LOCAL comparison := SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, operand), Op := token, ;
             Right := IIF(fieldOnLeft, operand, bound)} AS SqlExpressionContext
         RETURN IIF(negate, Negate(comparison), comparison)
+
+    PRIVATE STATIC METHOD IsKeyExpression(expr AS SqlExpressionContext) AS LOGIC
+        RETURN expr IS SqlBinaryExpressionContext .OR. (expr IS SqlPrefixExpressionContext .AND. ;
+            ExpressionAnalysis.IndexLiteral(expr, TRUE) == NULL)
+
+    PRIVATE STATIC METHOD BindKey(expr AS SqlExpressionContext, operand AS SqlExpressionContext, token AS XToken, ;
+        op AS XTokenType, rdd AS IRdd, bindings AS XBasePredicateBindings) AS SqlExpressionContext
+        IF !ExpressionIndexKey.TryBind(expr, rdd, NULL, OUT VAR source, OUT VAR shape) .OR. ;
+           !QueryOptimizer.MatchExpressionOrder(rdd, source, FALSE, shape:Kind, shape:Width, OUT VAR target)
+            RETURN NULL
+        ENDIF
+        LOCAL key AS REAL8
+        IF target:ExpressionOrder:ExpressionType != "N" .OR. RuntimeState.FloatDelta != 0
+            RETURN NULL
+        ENDIF
+        IF ExpressionAnalysis.TryExtractIntLiteral(operand, OUT VAR number)
+            key := number
+        ELSEIF operand IS SqlNameExpressionContext VAR variable
+            IF !TryValue(variable, rdd, bindings, OUT VAR raw) .OR. ;
+               (UsualType(raw) != __UsualType.Long .AND. UsualType(raw) != __UsualType.Float)
+                RETURN NULL
+            ENDIF
+            key := (REAL8)raw
+        ELSEIF !ExpressionAnalysis.TryDecimalLiteral(operand, OUT key)
+            RETURN NULL
+        ENDIF
+        IF !QueryOptimizer.IsExactNumber(key)
+            RETURN NULL
+        ENDIF
+        VAR bounds := SqlRangeBounds{}{TableName := rdd:Alias, FieldName := target:CanonicalExpression, Target := target}
+        IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
+            QueryOptimizer.MergeRangeBound(bounds, XTokenType.GTE, key)
+            op := XTokenType.LTE
+        ENDIF
+        QueryOptimizer.MergeRangeBound(bounds, op, key)
+        RETURN SqlCompareExpressionContext{}{Left := expr, Op := token, Right := XBaseBoundValue{}{Range := bounds}}
 
     PRIVATE STATIC METHOD BindFunction(call AS SqlFunctionCallExpressionContext, operand AS SqlExpressionContext, ;
         op AS XToken, rdd AS IRdd) AS SqlExpressionContext
@@ -376,7 +420,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         ENDIF
         RETURN bindings:ReadMemory(key, OUT value)
 
-    PRIVATE STATIC METHOD FieldPosition(expression AS SqlExpressionContext, rdd AS IRdd) AS INT
+    INTERNAL STATIC METHOD FieldPosition(expression AS SqlExpressionContext, rdd AS IRdd) AS INT
         IF expression IS SqlNameExpressionContext VAR name .AND. TargetsCurrentArea(name, rdd:Alias)
             RETURN rdd:FieldIndex(Identifier(name:Name))
         ENDIF

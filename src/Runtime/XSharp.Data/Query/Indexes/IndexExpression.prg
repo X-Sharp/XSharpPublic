@@ -210,8 +210,9 @@ INTERNAL STATIC CLASS SqlIndexExpression
                 RETURN FALSE
             ENDIF
             VAR fieldInfo := oRdd:GetField(fieldPos)
-            IF fieldInfo == NULL .OR. ;
-               ((LONG)fieldInfo:Flags & ((LONG)DBFFieldFlags.Nullable | (LONG)DBFFieldFlags.Binary)) != 0
+            // Integer storage is binary by definition. It still participates in numeric expression tags.
+            IF fieldInfo == NULL .OR. fieldInfo:IsNullable .OR. ;
+               (fieldInfo:Flags:HasFlag(DBFFieldFlags.Binary) .AND. !(wholeKey .AND. fieldInfo:FieldType == DbFieldType.Integer))
                 RETURN FALSE
             ENDIF
         NEXT

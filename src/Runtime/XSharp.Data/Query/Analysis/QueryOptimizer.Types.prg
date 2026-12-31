@@ -24,6 +24,7 @@ INTERNAL CLASS SqlOptimizableTarget
     INTERNAL FieldName AS STRING
     INTERNAL BaseFieldName AS STRING
     INTERNAL ExpressionOrder AS SqlIndexTagMatch
+    INTERNAL Verified AS LOGIC
     INTERNAL ExpectedPrefixWidth AS INT
 END CLASS
 

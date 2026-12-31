@@ -71,6 +71,20 @@ INTERNAL STATIC CLASS SqlDmlSourcePlanner
         targetInfo:TargetArea := actualTarget
         aliases[targetInfo:TargetAlias] := actualTarget
 
+        // An aliased FROM target t also uses the single-table path.
+        VAR singleTarget := sourceContext == NULL .OR. (sourceContext:TableList:Count == 1 .AND. targetInfo:TargetSourceIndex == 0)
+        IF singleTarget
+            // VFP submits a preexisting row before validation and any SET or WHERE subquery,
+            // even if the statement finds no candidates.
+            VAR buffer := SqlDmlPredicate.BufferedTarget(targetInfo:Target)
+            IF buffer != NULL .AND. buffer:BufferMode < 4
+                RuntimeState.LastRddError := NULL
+                IF !buffer:SubmitRows(0, FALSE, NULL)
+                    SqlWorkarea.ThrowRddError("Submit buffered SQL target", actualTarget)
+                ENDIF
+                SqlWriteTarget.Check(targetInfo:Target)
+            ENDIF
+        ENDIF
         IF sourceContext == NULL
             IF hasVolatileExpressions .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. ;
                SqlExpressionReuse.HasStableDmlExpressions(NULL, NULL, update) .AND. SqlExpressionSafety.CanProbeExpression(whereClause, SqlAliasScope{aliases})
@@ -110,8 +124,7 @@ INTERNAL STATIC CLASS SqlDmlSourcePlanner
         ValidateDmlColumns(aliases, update, whereClause, sourceContext)
         hasVolatileExpressions := hasVolatileExpressions .OR. sourceWorkAreaScope:WorkAreaFields != NULL
 
-        // Single-table statements (including aliased single-table FROM target t) use the fast single-table path.
-        IF sourceContext:TableList:Count == 1 .AND. targetInfo:TargetSourceIndex == 0
+        IF singleTarget
             RETURN NULL
         ENDIF
 

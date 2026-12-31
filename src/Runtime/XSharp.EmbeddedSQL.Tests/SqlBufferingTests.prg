@@ -220,6 +220,203 @@ CLASS SqlBufferingTests
             Check.Equal(0, TableRevert(FALSE, "edits"))
         }, FALSE)
 
+    PRIVATE STATIC METHOD WithBufferedTarget(mode AS INT, disabled AS LOGIC, work AS System.Action) AS VOID
+        FOREACH VAR optimize IN <LOGIC>{FALSE, TRUE}
+            RunInEmbeddedSqlScope({ =>
+                VAR saved := RuntimeState.Optimize
+                TRY
+                    RuntimeState.Optimize := optimize
+                    SET DELETED OFF
+                    SET MULTILOCKS ON
+                    CREATE CURSOR edits (id I, qty I)
+                    INSERT INTO edits VALUES (1, 11)
+                    INSERT INTO edits VALUES (2, 22)
+                    INSERT INTO edits VALUES (3, 33)
+                    INDEX ON id TAG byid
+                    IF !optimize
+                        SET ORDER TO 0
+                    ENDIF
+                    GO BOTTOM
+                    Check.True(CursorSetProp("Buffering", mode))
+                    work()
+                FINALLY
+                    RuntimeState.Optimize := saved
+                END TRY
+            }, disabled)
+        NEXT
+        RETURN
+
+    [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE)];
+    METHOD BufferingRowTargets(mode AS INT, disabled AS LOGIC) AS VOID
+        WithBufferedTarget(mode, disabled, { =>
+            UPDATE edits SET qty = 98 WHERE id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal("112", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert(TRUE))
+            Check.Equal(22, (INT)FieldGet(2))
+            DELETE FROM edits WHERE id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.True(Deleted())
+            Check.Equal(1, TableRevert(TRUE))
+            Check.False(Deleted())
+
+            // A miss still submits the previous row and preserves its position.
+            FieldPut(1, 4)
+            DELETE FROM edits WHERE id = 2
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+            FieldPut(2, 44)
+            UPDATE t SET qty = 98 FROM edits t WHERE t.id = 9
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+            UPDATE edits SET qty = 77 WHERE id >= 3
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(1, TableRevert(TRUE))
+            GO 2
+            Check.Equal(77, (INT)FieldGet(2))
+
+            // A subquery reading the submitted view sees edits made before this statement.
+            GO 3
+            FieldPut(2, 99)
+            UPDATE edits SET qty = (SELECT MAX(qty) FROM edits WITH (BUFFERING = .F.)) WHERE id = 3
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(99, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert(TRUE))
+            Check.Equal(3, FoxRecNo())
+            FieldPut(2, 66)
+            Check.Equal(66, (INT)FieldGet(2))
+            Check.Equal("112", (STRING)GetFldState(-1))
+            DELETE FROM edits WHERE id IN (SELECT id FROM edits WITH (BUFFERING = .F.) WHERE qty = 66)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(66, (INT)CurVal("qty"))
+            Check.Equal("211", (STRING)GetFldState(-1))
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, TableRevert(TRUE))
+
+            FieldPut(2, 55)
+            Check.ThrowsAny<Error>((System.Action){ =>
+                UPDATE edits SET qty = 98 WHERE missingId = 1
+            })
+            Check.Equal(0, TableRevert(TRUE))
+            Check.Equal(55, (INT)FieldGet(2))
+
+            // Without a matching index the scan submits the changed row on its way to the end.
+            UPDATE edits SET qty = 88 WHERE qty = 11
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+        })
+
+    [Theory, InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingTableTargets(mode AS INT, disabled AS LOGIC) AS VOID
+        WithBufferedTarget(mode, disabled, { =>
+            FieldPut(1, 2)
+            GO 1
+            UPDATE edits SET qty = 98 WHERE id = 2
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(98, (INT)FieldGet(2))
+            DELETE FROM edits WHERE id = 3
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(2, TableRevert(TRUE))
+
+            GO 1
+            FieldPut(2, 99)
+            GO 3
+            UPDATE edits SET qty = 88 WHERE id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(1, TableRevert())
+            DELETE FROM edits WHERE id = 9
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, TableRevert())
+
+            INSERT INTO edits VALUES (4, 44)
+            UPDATE edits SET qty = 98 WHERE id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(-1, FoxRecNo())
+            Check.Equal("344", (STRING)GetFldState(-1))
+            DELETE FROM edits WHERE id = 4
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(-1, FoxRecNo())
+            Check.True(Deleted())
+            Check.Equal(2, TableRevert(TRUE))
+        })
+
+    [Theory, InlineData(2, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingNestedReaders(mode AS INT, disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            SET MULTILOCKS ON
+            SET SQLBUFFERING OFF
+            Check.True(CursorSetProp("Buffering", mode))
+            FieldPut(2, 22)
+            SELECT a.qty, (SELECT MAX(qty) FROM edits WITH (BUFFERING = .T.)) AS q2 ;
+                FROM edits a WITH (BUFFERING = .F.) INTO CURSOR got
+            Check.Equal(IIF(mode < 4, 22, 11), (INT)FieldGet(1))
+            Check.Equal(22, (INT)FieldGet(2))
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE, "edits"))
+            DbSelectArea("edits")
+            FieldPut(2, 33)
+            SELECT a.qty FROM edits a WITH (BUFFERING = .F.) ;
+                WHERE a.qty IN (SELECT qty FROM edits WITH (BUFFERING = .T.)) INTO CURSOR got
+            Check.Equal(IIF(mode < 4, 1, 0), (INT)RecCount())
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE, "edits"))
+            DbSelectArea("edits")
+            FieldPut(2, 44)
+            SET SQLBUFFERING ON
+            SELECT a.qty FROM edits a WITH (BUFFERING = .F.) ;
+                WHERE EXISTS (SELECT * FROM edits b WHERE b.qty = a.qty) INTO CURSOR got
+            Check.Equal(IIF(mode < 4, 1, 0), (INT)RecCount())
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE, "edits"))
+            DbSelectArea("edits")
+            FieldPut(2, 55)
+            SELECT a.qty FROM edits a WITH (BUFFERING = .F.) ;
+                WHERE a.qty IN (SELECT qty FROM (SELECT qty FROM edits WITH (BUFFERING = .T.)) b) INTO CURSOR got
+            Check.Equal(IIF(mode < 4, 1, 0), (INT)RecCount())
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE, "edits"))
+            DbSelectArea("edits")
+            FieldPut(2, 66)
+            TRY
+                DifferentialTests.Calls := System.Collections.Generic.List<INT>{}
+                SELECT a.qty FROM edits a WITH (BUFFERING = .F.) ;
+                    WHERE a.qty IN (SELECT qty FROM edits WITH (BUFFERING = SqlParityProbe(1) < 0)) INTO CURSOR got
+                Check.Equal(1, DifferentialTests.Calls:Count)
+            FINALLY
+                DifferentialTests.Calls := NULL
+            END TRY
+            Check.Equal(IIF(mode < 4, 55, 11), (INT)FieldGet(1))
+            Check.Equal(1, TableRevert(TRUE, "edits"))
+        }, disabled)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingIndependentReaders(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 3))
+            FieldPut(2, 22)
+            SELECT qty FROM edits WITH (BUFFERING = .F.) ;
+                UNION ALL SELECT qty FROM edits WITH (BUFFERING = .T.) INTO CURSOR got
+            Check.Equal(11, (INT)FieldGet(1))
+            SKIP
+            Check.Equal(22, (INT)FieldGet(1))
+            DbSelectArea("edits")
+            FieldPut(2, 33)
+            SELECT a.qty, b.qty AS q2 FROM (SELECT id, qty FROM edits WITH (BUFFERING = .F.)) a ;
+                JOIN edits b WITH (BUFFERING = .T.) ON a.id = b.id INTO CURSOR got
+            Check.Equal(22, (INT)FieldGet(1))
+            Check.Equal(33, (INT)FieldGet(2))
+        }, disabled)
 
     [Theory, InlineData(FALSE), InlineData(TRUE)];
     METHOD BufferingUpdateRuleError(disabled AS LOGIC) AS VOID

@@ -59,7 +59,7 @@ INTERNAL SEALED CLASS VfpEdits
     INTERNAL Rows := SortedDictionary<DWORD,VfpEdit>{} AS SortedDictionary<DWORD,VfpEdit>
 END CLASS
 
-PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTransaction
+PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTransaction
     PRIVATE _edits AS VfpEdits
     PRIVATE _submittingAppend AS VfpEdit
     // A physical append can fail after publication, e.g. on header unlock.
@@ -868,6 +868,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTrans
             RETURN IIF(exists, (INT)row:States[position], 1)
         ENDIF
         RETURN IIF(SELF:BufferChange(position, NULL, state), state, 0)
+
+    PUBLIC METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
+        IF SELF:_edits != NULL
+            FOREACH VAR number IN SELF:_edits:Rows:Keys
+                visit(number)
+            NEXT
+        ENDIF
 
     PUBLIC METHOD NextModified(record AS INT) AS INT
         RETURN SELF:NextModified(record, FALSE)

@@ -22,11 +22,19 @@ INTERNAL STATIC CLASS SqlDmlPredicate
             target IS IDbTransactableRdd VAR tx .AND. !tx:AutoEnlist .AND. ;
             target IS IDbWriteRules VAR rules .AND. !rules:HasWriteRules
 
+    INTERNAL STATIC METHOD BufferedTarget(target AS IRdd) AS IVfpBufferedDml
+        IF !SqlCommandPolicy.IsCommon .AND. target IS IVfpBufferedDml VAR buffer .AND. buffer:BufferMode > 1
+            RETURN buffer
+        ENDIF
+        RETURN NULL
+
     // Only the target is checked after write callbacks. A secondary alias may have been reopened.
     INTERNAL STATIC METHOD DmlEvaluationContext(plan AS SqlDmlPlan, target AS IRdd) AS SqlExpressionEvaluationContext
         VAR scope := plan:OuterScope
         VAR context := SqlExpressionEvaluationContext{scope:AliasScope, plan:SubqueryResults, NULL, scope:NullExtendedTables}
-        IF target != NULL .AND. !plan:WhereFacts:ContainsSubquery .AND. SqlOptimizationEligibility.CanOptimize(scope) .AND. StableDmlTarget(target)
+        IF BufferedTarget(target) != NULL
+            plan:BufferedTarget := TRUE
+        ELSEIF target != NULL .AND. !plan:WhereFacts:ContainsSubquery .AND. SqlOptimizationEligibility.CanOptimize(scope) .AND. StableDmlTarget(target)
             context:DirectFieldScope := scope:AliasScope
         ENDIF
         RETURN context
@@ -66,7 +74,10 @@ INTERNAL STATIC CLASS SqlDmlPredicate
             SqlColumnValidation.ValidateNestedSubqueries(whereClause, plan:OuterScope)
             plan:HasCorrelatedSubquery := plan:Filter:PrepareSubqueries(whereClause, plan:OuterScope, plan:SubqueryResults, plan IS SqlUpdatePlan)
         ENDIF
-        IF !hasSetSubquery .AND. !plan:Filter:NeedsRefresh .AND. SqlOptimizationEligibility.CanOptimize(plan:OuterScope)
+        // For a buffered target the last visited candidate determines which write remains pending.
+        VAR canProbe := IIF(!plan:BufferedTarget, SqlOptimizationEligibility.CanOptimize(plan:OuterScope), ;
+            !plan:OuterScope:HasVolatileExpressions .AND. !plan:WhereFacts:ContainsSubquery)
+        IF !hasSetSubquery .AND. !plan:Filter:NeedsRefresh .AND. canProbe
             VAR candidate := SqlExpressionSafety.CandidatePredicate(whereClause, plan:OuterScope:AliasScope, plan:SubqueryResults, ;
                 plan:OuterScope:AliasScope:Count == 1)
             IF evaluationContext:NullExtendedTables == NULL .OR. candidate == whereClause

@@ -17,6 +17,25 @@ USING XSharp.RDD.Enums
 BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL STATIC CLASS SqlDmlCandidates
+    // Probe submitted keys without moving the live buffer. A changed key can enter or
+    // leave the range, so visit every pending slot and let the matcher check its visible value.
+    PRIVATE STATIC METHOD BufferedCandidates(target AS IRdd, candidate AS SqlExpressionContext, ;
+        aliases AS Dictionary<STRING,STRING>) AS RecordBitmap
+        VAR buffer := SqlDmlPredicate.BufferedTarget(target)
+        IF buffer == NULL .OR. SqlWorkarea.GetOrderIntDirect(target, DBOI_ORDERCOUNT) == 0
+            RETURN NULL
+        ENDIF
+        LOCAL bitmap := NULL AS RecordBitmap
+        RuntimeState.LastRddError := NULL
+        IF !buffer:ReadBufferView(FALSE, { => ;
+                bitmap := QueryOptimizer.TryEvaluateExpression(candidate, (LONG)target:RecCount, aliases, TRUE, target:Alias, OUT VAR _, OUT VAR _) })
+            SqlWorkarea.ThrowRddError("Read buffered SQL target", target:Alias)
+        ENDIF
+        IF bitmap != NULL
+            buffer:VisitPendingRecords({ record => bitmap:SetMatchState((LONG)record, RecordBitmap.RecordMatchState.Match) })
+        ENDIF
+        RETURN bitmap
+
     INTERNAL STATIC METHOD DmlCandidates(targetRdd AS IRdd, whereClause AS SqlExpressionContext, ;
         recordCount AS LONG, aliases AS Dictionary<STRING,STRING>, plan AS SqlDmlPlan, ;
         joinedTarget := NULL AS SqlDmlTargetInfo, sources := NULL AS SqlDmlSources) AS RecordBitmap
@@ -31,6 +50,9 @@ INTERNAL STATIC CLASS SqlDmlCandidates
             TRY
                 // Collect physical candidates. The target matcher applies SET DELETED after positioning.
                 SetDeleted(FALSE)
+                IF plan:BufferedTarget
+                    RETURN BufferedCandidates(targetRdd, candidate, aliases)
+                ENDIF
                 IF joinedTarget == NULL
                     bitmap := SqlBitmapAccess.SingleTableCandidates(candidate, SqlIndexBinding{predicate}, aliases, targetRdd, recordCount)
                 ELSE

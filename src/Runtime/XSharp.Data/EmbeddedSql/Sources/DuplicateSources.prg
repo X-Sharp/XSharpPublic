@@ -116,10 +116,10 @@ INTERNAL CLASS SqlSourceWorkAreaScope
 
         VAR cloneAlias := SqlTemporaryNames.NewAlias("SA")
         IF buffered
-            VAR includeEdits := SELF:RequestedBuffering(sourceIndex)
+            VAR includeEdits := RequestedBuffering(SELF:_owner, sourceIndex)
             VAR source := (IVfpBuffering)existingRdd
             // A true row-mode occurrence submits the row before either reader takes its copy.
-            VAR submit := includeEdits .OR. (source:BufferMode < 4 .AND. SELF:LaterBufferedReader(sourceIndex, existingRdd))
+            VAR submit := includeEdits .OR. (source:BufferMode < 4 .AND. HasBufferedReader(SELF:_owner, existingRdd, sourceIndex + 1))
             RuntimeState.LastRddError := NULL
             IF !source:ReadBufferView(submit, ;
                     { => SqlDuplicateReader.Open(tableName, existingRdd, cloneAlias, TRUE, FALSE, FALSE, includeEdits) })
@@ -142,23 +142,39 @@ INTERNAL CLASS SqlSourceWorkAreaScope
         claimedAreas:Add(entry:Cursor:Rdd:Area)
         RETURN
 
-    PRIVATE METHOD RequestedBuffering(index AS INT) AS LOGIC
-        VAR hints := SELF:_owner:SourceBufferingExpressions
+    PRIVATE STATIC METHOD RequestedBuffering(query AS FoxSelectContext, index AS INT) AS LOGIC
+        VAR hints := query:SourceBufferingExpressions
         VAR hint := IIF(index < hints:Count, hints[index], NULL)
         IF hint != NULL .AND. SqlCommandPolicy.BufferHints != NULL .AND. SqlCommandPolicy.BufferHints:TryGetValue(hint, OUT VAR requested)
             RETURN requested
         ENDIF
         RETURN RuntimeState.GetValue<LOGIC>(Set.SqlBuffering)
 
-    PRIVATE METHOD LaterBufferedReader(index AS INT, source AS IRdd) AS LOGIC
-        FOR VAR i := index + 1 TO SELF:_owner:TableList:Count - 1
-            VAR name := (STRING)SELF:_owner:TableList[i]
-            IF (SELF:_owner:DerivedTables == NULL .OR. !SELF:_owner:DerivedTables:ContainsKey(name)) .AND. ;
-                    SELF:RequestedBuffering(i) .AND. Object.ReferenceEquals(source, SqlWorkarea.TryGetRdd(name))
+    // Look ahead within this branch only. Its derived sources are already materialized,
+    // but a nested SELECT still has to open its own derived sources.
+    PRIVATE STATIC METHOD HasBufferedReader(query AS FoxSelectContext, source AS IRdd, start := 0 AS INT) AS LOGIC
+        FOR VAR i := start TO query:TableList:Count - 1
+            VAR name := (STRING)query:TableList[i]
+            IF query:DerivedTables != NULL .AND. query:DerivedTables:TryGetValue(name, OUT VAR derived)
+                IF start == 0 .AND. HasBufferedReader(derived, source)
+                    RETURN TRUE
+                ENDIF
+            ELSEIF RequestedBuffering(query, i) .AND. Object.ReferenceEquals(source, SqlWorkarea.TryGetRdd(name))
                 RETURN TRUE
             ENDIF
         NEXT
-        RETURN FALSE
+        RETURN SqlBranchExpressions.Any(query, query:WhereClause, { expression, allowAlias => HasBufferedSubquery(expression, source) })
+
+    PRIVATE STATIC METHOD HasBufferedSubquery(expression AS SqlExpressionContext, source AS IRdd) AS LOGIC
+        IF expression == NULL
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlSubqueryExpressionContext VAR nested .AND. HasBufferedReader(nested:Subquery, source)
+            RETURN TRUE
+        ENDIF
+        LOCAL found := FALSE AS LOGIC
+        expression:ForEachChild({ child => found := found .OR. HasBufferedSubquery(child, source) })
+        RETURN found
 
     PRIVATE METHOD BindAliases() AS VOID
         IF SELF:_originalAliases == NULL

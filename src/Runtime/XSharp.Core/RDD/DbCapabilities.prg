@@ -40,6 +40,10 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS System.Collections.Generic.List<INT>) AS LOGIC
     END INTERFACE
 
+    INTERNAL INTERFACE IVfpBufferedDml INHERIT IVfpBuffering
+        METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
+    END INTERFACE
+
     INTERNAL INTERFACE IVfpBufferTransaction
         METHOD BeginBufferLevel(level AS INT) AS VOID
     END INTERFACE

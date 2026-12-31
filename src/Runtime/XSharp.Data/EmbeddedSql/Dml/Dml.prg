@@ -16,6 +16,7 @@ BEGIN NAMESPACE XSharp.Data.Sql
 
 INTERNAL CLASS SqlDmlPlan
     INTERNAL Filter AS SqlBoundWhere
+    INTERNAL BufferedTarget AS LOGIC
     INTERNAL HasCorrelatedSubquery AS LOGIC
     INTERNAL CandidateClause AS SqlExpressionContext
     INTERNAL INITONLY SubqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore

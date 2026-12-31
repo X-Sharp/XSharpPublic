@@ -67,6 +67,9 @@ CLASS BufferingTests
             Check.Equal(1, (INT)OldVal("id"))
             Check.False(TableUpdate())
             Check.Equal(1585u, ((Error)RuntimeState.LastRddError):SubCode)
+            LOCAL ARRAY errors[1]
+            Check.Equal(1, (INT)AError(errors))
+            Check.Equal(1585, (INT)errors[1])
             Check.Equal(33, (INT)FieldGet(2))
             Check.True(TableUpdate(0, TRUE))
             DbSelectArea("other")
@@ -184,6 +187,110 @@ CLASS BufferingTests
             Check.True(TableUpdate())
             Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
             DbUnlock()
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingBatchFailures() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I UNIQUE, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            INSERT INTO edits VALUES (3, 33)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO 1
+            FieldPut(1, 2)
+            GO 2
+            FieldPut(2, 42)
+            GO 3
+            FieldPut(1, 2)
+            Check.False(TableUpdate(1))
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(2, (INT)GetNextModified(1))
+            PRIVATE failedRows := XSharp.__FoxArray{1}
+            Check.False(TableUpdate(2, FALSE, "edits", "failedRows"))
+            Check.Equal(1, (INT)failedRows[1])
+            Check.Equal(3, (INT)failedRows[2])
+            Check.Equal(3, (INT)GetNextModified(1))
+            GO 2
+            Check.Equal(42, (INT)CurVal("qty"))
+            Check.Equal(2, TableRevert(TRUE))
+            GO TOP
+            DbDelete()
+            Check.True(TableUpdate())
+            Check.True(Deleted())
+            DbRecall()
+            Check.True(TableUpdate())
+            Check.False(Deleted())
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingPartialAppend() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I UNIQUE)
+            SET MULTILOCKS ON
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 5))
+            INSERT INTO edits VALUES (1)
+            INSERT INTO edits VALUES (2)
+            INSERT INTO edits VALUES (3)
+            DbGoTo(-2)
+            BEGIN TRANSACTION
+                Check.True(TableUpdate())
+                Check.Equal(1, FoxRecNo())
+                Check.Equal(2, (INT)FieldGet(1))
+                DbGoTo(-1)
+                Check.Equal(1, (INT)FieldGet(1))
+                Check.Equal(-3, (INT)GetNextModified(-1))
+            ROLLBACK
+            Check.Equal(-2, (INT)GetNextModified(-1))
+            DbGoTo(-2)
+            Check.Equal(2, (INT)FieldGet(1))
+            FieldPut(1, 1)
+            Check.False(TableUpdate(2))
+            Check.Equal(-2, FoxRecNo())
+            Check.Equal(1, (INT)FieldGet(1))
+            FieldPut(1, 4)
+            Check.True(TableUpdate())
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(4, (INT)FieldGet(1))
+            Check.Equal(0, (INT)GetNextModified(0))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingTransactionBoundaries() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I NULL)
+            INSERT INTO edits VALUES (1, .NULL.)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            BEGIN TRANSACTION
+                FieldPut(2, 22)
+            ROLLBACK
+            Check.Equal(22, (INT)FieldGet(2))
+            Check.True(IsNull(OldVal("qty")))
+            Check.Equal(1, TableRevert())
+            Check.True(IsNull(FieldGet(2)))
+            Check.True(CursorSetProp("Buffering", 3))
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 5))
+            BEGIN TRANSACTION
+                FieldPut(2, 33)
+                Check.Equal(1593u, Check.Throws<Error>((Action){ => TableRevert(TRUE) }):SubCode)
+                Check.Equal(1593u, Check.Throws<RddError>((Action){ => CursorSetProp("Buffering", 1) }):SubCode)
+            END TRANSACTION
+            Check.Equal(33, (INT)FieldGet(2))
+            Check.True(IsNull(CurVal("qty")))
+            BEGIN TRANSACTION
+                BEGIN TRANSACTION
+                    Check.True(TableUpdate())
+                END TRANSACTION
+                Check.Equal(33, (INT)CurVal("qty"))
+            ROLLBACK
+            Check.Equal(33, (INT)FieldGet(2))
+            Check.True(IsNull(CurVal("qty")))
+            Check.True(TableUpdate())
+            Check.Equal(33, (INT)CurVal("qty"))
         }, FALSE)
 END CLASS
 END NAMESPACE

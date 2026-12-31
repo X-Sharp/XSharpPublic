@@ -1001,11 +1001,14 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             SELF:CheckRecordRule()
             indexWrite := SELF:_BeginAppendIndexWrite()
             SELF:ValidateCandidateKeys(SELF:RecNo)
-            IF SELF:_cascade == NULL
+            VAR deleting := SELF:_ruleBuffer[0] == (BYTE)c'*' .AND. SELF:_RecordBuffer[0] != (BYTE)c'*'
+            IF SELF:_cascade != NULL
+                SELF:_cascade:Collect(SELF, SELF:_RecordBuffer, IIF(deleting, NULL, SELF:_ruleBuffer))
+            ELSEIF deleting
+                SELF:ValidateParentRestriction(SELF:_riDeletes, FALSE)
+            ELSE
                 SELF:ValidateRestrictInsert(TRUE)
                 SELF:ValidateParentRestriction(SELF:_riUpdates, TRUE)
-            ELSE
-                SELF:_cascade:Collect(SELF, SELF:_RecordBuffer, SELF:_ruleBuffer)
             ENDIF
             VAR candidate := SELF:_ruleBuffer
             SELF:_ruleBuffer := NULL
@@ -1017,6 +1020,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             ENDIF
             publishing := TRUE
             Array.Copy(candidate, SELF:_RecordBuffer, candidate:Length)
+            SELF:_Deleted := candidate[0] == (BYTE)c'*'
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(candidate)
             ENDIF
@@ -1095,31 +1099,19 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
 
     OVERRIDE METHOD Pack() AS LOGIC
-        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
-            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.Pack", FALSE)
-            RETURN FALSE
-        ENDIF
-        IF SELF:RejectTransactionCommand("DBFVFP.Pack")
+        IF SELF:RejectPendingEdits("DBFVFP.Pack") .OR. SELF:RejectTransactionCommand("DBFVFP.Pack")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Pack()
 
     OVERRIDE METHOD Zap() AS LOGIC
-        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
-            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.Zap", FALSE)
-            RETURN FALSE
-        ENDIF
-        IF SELF:RejectTransactionCommand("DBFVFP.Zap")
+        IF SELF:RejectPendingEdits("DBFVFP.Zap") .OR. SELF:RejectTransactionCommand("DBFVFP.Zap")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Zap()
 
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
-        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
-            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.OrderCreate", FALSE)
-            RETURN FALSE
-        ENDIF
-        IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
+        IF SELF:RejectPendingEdits("DBFVFP.OrderCreate") .OR. SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
             RETURN FALSE
         ENDIF
         VAR created := SUPER:OrderCreate(info)
@@ -1161,11 +1153,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN SELF:DestroyOrder(orderInfo)
 
     OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
-        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count != 0
-            SELF:_dbfError(1545u, Gencode.EG_UNSUPPORTED, "DBFVFP.OrderDestroy", FALSE)
-            RETURN FALSE
-        ENDIF
-        IF SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
+        IF SELF:RejectPendingEdits("DBFVFP.OrderDestroy") .OR. SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
             RETURN FALSE
         ENDIF
         IF SELF:_storageContext == NULL .AND. SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate

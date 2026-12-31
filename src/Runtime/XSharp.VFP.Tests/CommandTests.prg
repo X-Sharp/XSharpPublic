@@ -268,6 +268,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         [Fact];
         METHOD TestGetFldStateAndSetFldState() AS VOID
+            VAR previousMultiLocks := RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
             VAR cOldDir := System.IO.Directory.GetCurrentDirectory()
             VAR oDir := System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), ;
                 "FldStateTest_" + Guid.NewGuid():ToString("N")))
@@ -328,6 +329,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
             FINALLY
                 XSharp.CoreDb.CloseAll()
+                RuntimeState.SetValue(Set.MultiLocks, previousMultiLocks)
                 SET DEFAULT TO (cOldDir)
                 System.IO.Directory.SetCurrentDirectory(cOldDir)
                 TRY ; System.IO.Directory.Delete(cTempPath, TRUE) ; CATCH ; NOP; END TRY
@@ -336,6 +338,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         [Fact];
         METHOD TestCursorSetPropAndCursorGetProp() AS VOID
+            VAR previousMultiLocks := RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
             VAR cOldDir := System.IO.Directory.GetCurrentDirectory()
             VAR oDir := System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), ;
                 "CursorPropTest_" + Guid.NewGuid():ToString("N")))
@@ -389,6 +392,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
             FINALLY
                 XSharp.CoreDb.CloseAll()
+                RuntimeState.SetValue(Set.MultiLocks, previousMultiLocks)
                 SET DEFAULT TO (cOldDir)
                 System.IO.Directory.SetCurrentDirectory(cOldDir)
                 TRY ; System.IO.Directory.Delete(cTempPath, TRUE) ; CATCH ; NOP; END TRY

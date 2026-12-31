@@ -755,6 +755,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:CheckRecoveryPending()
             RETURN FALSE
         ENDIF
+        IF SELF:_edits != NULL
+            SELF:_dbfError(1593u, Gencode.EG_UNSUPPORTED, "DBFVFP.PutValueFile", FALSE)
+            RETURN FALSE
+        ENDIF
         IF SELF:_storageContext != NULL .AND. !SELF:EoF .AND. SELF:_isMemoField(nFldPos)
             IF SELF:_validatingRule .OR. SELF:_appendValues != NULL
                 SELF:_dbfError(ERDD.WRITE, Gencode.EG_WRITE, "DBFVFP.PutValueFile")
@@ -770,6 +774,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:PutValueFile(nFldPos, fileName)
 
     OVERRIDE METHOD OrderListRebuild() AS LOGIC
+        IF SELF:RejectPendingEdits("REINDEX")
+            RETURN FALSE
+        ENDIF
         IF SELF:_storageContext != NULL .OR. !SELF:IsParticipatingInTransaction .OR. SELF:Shared .OR. SELF:ReadOnly
             RETURN SUPER:OrderListRebuild()
         ENDIF

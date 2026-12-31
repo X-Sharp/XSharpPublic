@@ -30,6 +30,8 @@ FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS
     LOCAL previousDirectory := Environment.CurrentDirectory AS STRING
     LOCAL previousDefault := SetDefault() AS STRING
     LOCAL previousPath := SetPath() AS STRING
+    VAR previousMultiLocks := RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
+    VAR previousSqlBuffering := RuntimeState.GetValue<LOGIC>(Set.SqlBuffering)
     LOCAL previousAutoOpen := RuntimeState.GetValue<LOGIC>(Set.AutoOpen) AS LOGIC
     LOCAL previousDeleted := SetDeleted() AS LOGIC
     LOCAL previousErrorBlock := ErrorBlock() AS USUAL
@@ -63,6 +65,8 @@ FUNCTION RunInEmbeddedSqlScope(work AS Action, disableOptimizations AS LOGIC) AS
             AppContext.SetSwitch(switchName, previousSwitch)
             RuntimeState.FloatDelta := previousFloatDelta
             SetDeleted(previousDeleted)
+            RuntimeState.SetValue(Set.MultiLocks, previousMultiLocks)
+            RuntimeState.SetValue(Set.SqlBuffering, previousSqlBuffering)
             RuntimeState.SetValue(Set.AutoOpen, previousAutoOpen)
             RuntimeState.Dialect := previousDialect
             RuntimeState.AutoLock := previousAutoLock

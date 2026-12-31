@@ -53,6 +53,10 @@ END CLASS
 PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
     PRIVATE _edits AS VfpEdits
     PRIVATE _submittingAppend AS VfpEdit
+    // A physical append can fail after publication, e.g. on header unlock.
+    PRIVATE _appendAccepted AS LOGIC
+    PRIVATE _appendUncertain AS LOGIC
+    PRIVATE _pendingUnlock AS DWORD
 
     // Remember each entry only on its first change at a level. Recording the
     // parent image here also handles edits first made in a nested transaction.
@@ -89,6 +93,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
                     edits:Rows:Remove(item:Key)
                 ELSE
                     edits:Rows[item:Key] := item:Value
+                    // Reclaim the lock before transaction cleanup releases it.
+                    IF item:Value:OwnsLock .AND. !SELF:_Locks:Contains(item:Key) .AND. SELF:_HasRetainedRecordLock(item:Key, FALSE)
+                        SELF:_Locks:Add(item:Key)
+                    ENDIF
                 ENDIF
             NEXT
             edits:FirstAppend := 0
@@ -145,7 +153,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
     // on a provisional append. Restore the caller's exact position afterwards.
     PUBLIC METHOD ReadBufferView(includeEdits AS LOGIC, readRows AS Action) AS LOGIC
         IF includeEdits
-            IF !SELF:LeaveBufferRow()
+            IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
                 RETURN FALSE
             ENDIF
             readRows()
@@ -173,7 +181,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             SELF:SubmitRows(0, FALSE, NULL)
 
     PRIVATE METHOD BufferAppend(supplied AS Predicate<INT>) AS LOGIC
-        IF !SELF:LeaveBufferRow()
+        IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
         IF !SELF:_CheckReadOnlyWrite()
@@ -224,14 +232,28 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         RETURN SUPER:GoTo(number)
 
     PRIVATE METHOD SubmitAppend(row AS VfpEdit) AS LOGIC
+        SELF:_appendAccepted := FALSE
         SELF:_submittingAppend := row
         TRY
             IF !SELF:Append(FALSE) .OR. !SELF:GoCold()
                 RETURN FALSE
             ENDIF
-            RETURN !SELF:Shared .OR. SELF:UnLock(SELF:_RecNo)
+            SELF:_appendAccepted := TRUE
+            IF SELF:Shared
+                SELF:_pendingUnlock := SELF:_RecNo
+                DbCommitJournal.Probe("buffer.unlock", SELF:FullPath)
+                RETURN SELF:FinishAppendUnlock()
+            ENDIF
+            RETURN TRUE
+        CATCH ex AS Exception
+            SELF:_ReportVfpWriteError(ex, "TABLEUPDATE")
+            RETURN FALSE
         FINALLY
             SELF:_submittingAppend := NULL
+            IF SELF:_appendUncertain
+                SELF:_Hot := FALSE
+                SELF:_NewRecord := FALSE
+            ENDIF
         END TRY
 
     PUBLIC PROPERTY BufferMode AS INT GET IIF(SELF:_edits == NULL, 1, SELF:_edits:Mode)
@@ -254,7 +276,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         IF SELF:RejectTransactionCommand("CURSORSETPROP")
             RETURN FALSE
         ENDIF
-        IF !SELF:LeaveBufferRow()
+        IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
         IF SELF:RejectPendingEdits("CURSORSETPROP") .OR. !SELF:GoCold()
@@ -363,7 +385,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             THROW
         END TRY
 
-    PRIVATE METHOD BufferChange(position AS INT, value AS OBJECT) AS LOGIC
+    PRIVATE METHOD BufferChange(position AS INT, value AS OBJECT, state := 0 AS INT) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite() .OR. !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -373,23 +395,28 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         ENDIF
         VAR record := SELF:_RecNo
         VAR exists := SELF:_edits:Rows:TryGetValue(record, OUT VAR previous)
-        VAR acquire := !exists .AND. (SELF:_edits:Mode == 2 .OR. SELF:_edits:Mode == 4) .AND. ;
+        VAR acquire := (!exists .OR. previous:Original != NULL) .AND. (SELF:_edits:Mode == 2 .OR. SELF:_edits:Mode == 4) .AND. ;
             SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record)
         IF acquire .AND. !SELF:LockBufferRecord()
             RETURN FALSE
         ENDIF
+        LOCAL accepted := FALSE AS LOGIC
         TRY
             VAR row := IIF(exists, previous:Copy(), SELF:CaptureEdit())
-            IF row == NULL .OR. !SELF:ChangeImage(row, position, value)
+            IF row == NULL .OR. (state == 0 .AND. !SELF:ChangeImage(row, position, value))
                 RETURN FALSE
             ENDIF
             SELF:SaveBuffer(SELF:_RecNo)
+            IF state > 0
+                row:States[position] := (BYTE)state
+            ENDIF
             row:OwnsLock := row:OwnsLock .OR. acquire
+            accepted := TRUE
             SELF:_edits:Rows[record] := row
             SELF:LoadRecordImage(row:Image)
             RETURN TRUE
         FINALLY
-            IF acquire .AND. !SELF:_edits:Rows:ContainsKey(record)
+            IF acquire .AND. !accepted
                 SELF:UnLock(record)
             ENDIF
         END TRY
@@ -442,22 +469,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         END TRY
 
     PUBLIC METHOD FieldState(position AS INT, state AS INT) AS INT
-        IF !SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
-            IF state <= 1
-                RETURN 1
-            ENDIF
-            row := SELF:CaptureEdit()
-            IF row == NULL
-                RETURN 0
-            ENDIF
+        VAR exists := SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
+        IF state == 0 .OR. (!exists .AND. state == 1)
+            RETURN IIF(exists, (INT)row:States[position], 1)
         ENDIF
-        IF state > 0
-            SELF:SaveBuffer(SELF:_RecNo)
-            row := row:Copy()
-            row:States[position] := (BYTE)state
-            SELF:_edits:Rows[SELF:_RecNo] := row
-        ENDIF
-        RETURN row:States[position]
+        RETURN IIF(SELF:BufferChange(position, NULL, state), state, 0)
 
     PUBLIC METHOD NextModified(record AS INT) AS INT
         FOREACH VAR row IN SELF:_edits:Rows:Values
@@ -507,8 +523,24 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         ENDIF
         RETURN
 
+    PRIVATE METHOD FinishAppendUnlock() AS LOGIC
+        IF SELF:_pendingUnlock != 0
+            IF SELF:_Locks:Contains(SELF:_pendingUnlock) .AND. !SELF:UnLock(SELF:_pendingUnlock)
+                RETURN FALSE
+            ENDIF
+            SELF:_pendingUnlock := 0
+        ENDIF
+        RETURN TRUE
+
     PUBLIC METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
         VAR edits := SELF:_edits
+        IF SELF:_appendUncertain
+            SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "TABLEUPDATE", "Verify the failed append before reopening the table.", FALSE)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:FinishAppendUnlock()
+            RETURN FALSE
+        ENDIF
         IF edits:Rows:Count == 0
             RETURN TRUE
         ENDIF
@@ -524,13 +556,18 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             TRY
                 SELF:_edits := NULL
                 VAR append := row:Original == NULL
-                IF IIF(append, SELF:SubmitAppend(row), SELF:GoTo(record) .AND. SELF:SubmitEdit(row, force))
+                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:GoTo(record) .AND. SELF:SubmitEdit(row, force))
+                IF ok .OR. (append .AND. SELF:_appendAccepted)
                     edits:Rows:Remove(record)
                     IF append
                         edits:Appended--
                         IF start == record
                             start := SELF:_RecNo
                         ENDIF
+                    ENDIF
+                    IF !ok
+                        failure := RuntimeState.LastRddError
+                        EXIT
                     ENDIF
                     LOOP
                 ENDIF
@@ -541,7 +578,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             failed ??= row
             failure := RuntimeState.LastRddError
             failures?:Add(row:Identity)
-            IF rows != 2
+            IF rows != 2 .OR. SELF:_appendUncertain
                 EXIT
             ENDIF
         NEXT
@@ -549,6 +586,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
         IF failed != NULL
             VAR rejected := edits:Rows:First({ item => item:Value == failed })
             SUPER:GoTo(rejected:Key)
+            RuntimeState.LastRddError := failure
+            RETURN FALSE
+        ENDIF
+        IF failure != NULL
             RuntimeState.LastRddError := failure
             RETURN FALSE
         ENDIF

@@ -755,6 +755,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
             ENDIF
+            IF SELF:_submittingAppend != NULL .AND. SELF:_newMemoBlocks != NULL .AND. SELF:IsParticipatingInTransaction
+                DbCommitJournal.Probe("stage.memo", SELF:FullPath)
+            ENDIF
             SELF:TrackMemoChanges(SELF:_newMemoBlocks)
             RETURN SELF:_ruleBuffer
         CATCH

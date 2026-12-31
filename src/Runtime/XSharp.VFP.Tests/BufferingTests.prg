@@ -340,5 +340,75 @@ CLASS BufferingTests
             Check.Equal(1, TableRevert())
             Check.Equal("xyz", (STRING)FieldGet(2))
         }, FALSE)
+
+    [Fact];
+    METHOD BufferingRetainedLocks() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I UNIQUE, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            SET MULTILOCKS ON
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 4))
+            REPLACE qty WITH 45
+            Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            BEGIN TRANSACTION
+                Check.True(TableUpdate())
+                Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            ROLLBACK
+            Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            Check.Equal(45, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert())
+            Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            Check.True(SetFldState(2, 2))
+            Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            DbUnlock()
+            Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            REPLACE qty WITH 46
+            Check.True((LOGIC)DbRecordInfo(DBRI_LOCKED))
+            Check.True(TableUpdate())
+            Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+        }, FALSE)
+
+    [Theory, InlineData("stage.record"), InlineData("stage.memo"), InlineData("stage.key")];
+    METHOD BufferingRetry(operation AS STRING) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I UNIQUE, note M)
+            SET MULTILOCKS ON
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 5))
+            INSERT INTO edits VALUES (1, "abc")
+            BEGIN TRANSACTION
+                USING VAR fault := TransactionFault{operation}
+                Check.False(TableUpdate())
+                Check.Equal(-1, FoxRecNo())
+                Check.Equal(1, (INT)RecCount())
+                Check.True(TableUpdate())
+                Check.Equal(1, FoxRecNo())
+            END TRANSACTION
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal("abc", (STRING)FieldGet(2))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingPublishedAppend() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            INSERT INTO edits VALUES (7)
+            USING VAR fault := TransactionFault{"buffer.unlock"}
+            Check.False(TableUpdate())
+            Check.Equal(0, (INT)GetNextModified(0))
+            Check.True(TableUpdate())
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(7, (INT)FieldGet(1))
+            Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+        }, FALSE)
 END CLASS
 END NAMESPACE

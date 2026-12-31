@@ -555,6 +555,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             SELF:_RecCount := nCount
             RETURN TRUE
         ENDIF
+        IF SELF:_submittingAppend != NULL
+            SELF:_appendUncertain := TRUE
+        ENDIF
         RETURN SUPER:_UpdateRecCount(nCount)
 
     OVERRIDE PROTECTED METHOD _putEndOfFileMarker() AS LOGIC
@@ -642,6 +645,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN ok
 
     OVERRIDE PROTECTED METHOD _OnAppendLocked(newRecno AS DWORD, ownsRecordLock AS LOGIC) AS VOID
+        IF SELF:_submittingAppend != NULL .AND. !SELF:IsParticipatingInTransaction
+            SELF:_appendAccepted := TRUE
+            SELF:_appendUncertain := FALSE
+        ENDIF
         IF SELF:Shared .AND. SELF:IsParticipatingInTransaction
             VAR txn := SELF:GetActiveTxnTable(TRUE)
             IF txn != NULL
@@ -720,6 +727,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         FINALLY
             IF ownsScope
                 transaction:FinishOperation(accepted)
+                IF accepted .AND. SELF:_submittingAppend != NULL
+                    SELF:_appendAccepted := TRUE
+                ENDIF
                 IF !accepted
                     SELF:_Hot := FALSE
                     SELF:_NewRecord := FALSE

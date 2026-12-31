@@ -446,7 +446,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                                 SELF:_Hot           := TRUE
                             ENDIF
                             // Release the header lock even if a write failed.
-                            IF isOK .AND. (SELF:_HeaderLocked .OR. indexWrite != NULL)
+                            IF isOK .AND. (reserved != NULL .OR. SELF:_HeaderLocked .OR. indexWrite != NULL)
                                 isOK := SELF:GoCold()
                             ENDIF
                             IF isOK

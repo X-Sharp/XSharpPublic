@@ -1445,5 +1445,113 @@ CLASS BufferingTests
             Check.Equal(1, TableRevert())
             Check.Equal(1, (INT)FieldGet(1))
         }, FALSE)
+
+    PRIVATE STATIC METHOD OpenImagePair(mode AS INT) AS VOID
+        CREATE TABLE edits FREE (id I, qty I, note M)
+        INSERT INTO edits VALUES (1, 10, "first")
+        VAR path := (STRING)DbInfo(DBI_FULLPATH)
+        DbCloseArea()
+        DbUseArea(TRUE, "DBFVFP", path, "writer", TRUE, FALSE)
+        DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+        SET MULTILOCKS ON
+        Check.True(MakeTransactable())
+        Check.True(CursorSetProp("Buffering", mode))
+        RETURN
+
+    [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), ;
+        InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE)];
+    METHOD BufferingStoredImage(mode AS INT, readFirst AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenImagePair(mode)
+            Check.True(RLock("1", "writer"))
+            IF readFirst
+                Check.Equal(10, (INT)CurVal("qty"))
+            ENDIF
+            FieldPut(2, 15)
+            VAR optimistic := mode == 3 .OR. mode == 5
+            FOR VAR change := 1 TO 2
+                DbSelectArea("writer")
+                VAR qty := IIF(change == 1, 22, 33)
+                VAR note := IIF(change == 1, "second", "third")
+                FieldPut(2, qty)
+                FieldPut(3, note)
+                DbCommit()
+                DbSelectArea("edits")
+                Check.Equal(15, (INT)FieldGet(2))
+                Check.Equal(IIF(optimistic .OR. readFirst, 10, 22), (INT)OldVal("qty"))
+                Check.Equal(IIF(optimistic, qty, IIF(readFirst, 10, 22)), (INT)CurVal("qty + 0"))
+                Check.Equal(IIF(optimistic .OR. readFirst, "first", "second"), (STRING)OldVal("note"))
+                Check.Equal(IIF(optimistic, note, IIF(readFirst, "first", "second")), (STRING)CurVal("note"))
+                IF mode >= 4
+                    GO TOP
+                ENDIF
+            NEXT
+            Check.Equal(!optimistic, TableUpdate())
+            IF optimistic
+                Check.Equal(1585u, ((Error)RuntimeState.LastRddError):SubCode)
+                Check.Equal(1, TableRevert())
+            ENDIF
+            Check.Equal(IIF(optimistic, 33, 15), (INT)CurVal("qty"))
+            Check.Equal(IIF(optimistic, "third", "first"), (STRING)OldVal("note"))
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingRelock(replaceAgain AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenImagePair(4)
+            Check.Equal(10, (INT)OldVal("qty"))
+            IF !replaceAgain
+                Check.True(RLock())
+            ENDIF
+            FieldPut(2, 15)
+            DbUnlock()
+            DbSelectArea("writer")
+            Check.True(RLock())
+            FieldPut(1, 2)
+            FieldPut(2, 22)
+            DbUnlock()
+            DbSelectArea("edits")
+            Check.Equal(22, (INT)CurVal("qty"))
+            Check.False(TableUpdate(0, TRUE))
+            Check.Equal(1502u, ((Error)RuntimeState.LastRddError):SubCode)
+            IF replaceAgain
+                FieldPut(2, 16)
+            ELSE
+                Check.True(RLock())
+            ENDIF
+            Check.True(TableUpdate())
+            Check.Equal(1, (INT)CurVal("id"))
+            Check.Equal(IIF(replaceAgain, 16, 15), (INT)OldVal("qty"))
+            Check.Equal(!replaceAgain, IsRLocked())
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingStoredImageBoundary(transaction AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenImagePair(4)
+            Check.True(RLock("1", "writer"))
+            FieldPut(2, 15)
+            DbSelectArea("writer")
+            FieldPut(2, 22)
+            DbCommit()
+            DbSelectArea("edits")
+            IF transaction
+                BEGIN TRANSACTION
+            ELSE
+                Check.Equal(1, (INT)GetNextModified(0))
+            ENDIF
+            DbSelectArea("writer")
+            FieldPut(2, 33)
+            DbCommit()
+            DbSelectArea("edits")
+            Check.Equal(22, (INT)CurVal("qty"))
+            IF transaction
+                ROLLBACK
+            ENDIF
+            Check.Equal(22, (INT)OldVal("qty"))
+            Check.Equal(15, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert())
+            Check.Equal(IIF(transaction, 22, 33), (INT)FieldGet(2))
+        }, FALSE)
 END CLASS
 END NAMESPACE

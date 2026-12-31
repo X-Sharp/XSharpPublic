@@ -24,6 +24,7 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL Listed AS LOGIC
     INTERNAL PendingChecks AS HashSet<INT>
     INTERNAL ProbeRow AS VfpEdit
+    INTERNAL Stored AS VfpEdit
     INTERNAL UniqueKeys AS Dictionary<CdxTag,RddKeyData>
 
     INTERNAL METHOD Copy(metadataOnly := FALSE AS LOGIC) AS VfpEdit
@@ -52,6 +53,7 @@ END CLASS
 INTERNAL SEALED CLASS VfpEdits
     INTERNAL Baseline AS VfpEdit
     INTERNAL Mode AS INT
+    INTERNAL PROPERTY Pessimistic AS LOGIC GET Mode == 2 .OR. Mode == 4
     INTERNAL FirstAppend AS DWORD
     INTERNAL Appended AS DWORD
     INTERNAL NextId AS INT
@@ -381,6 +383,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF SELF:_edits:Mode >= 4
             row:UniqueKeys := SELF:ReadUniqueKeys(row)
         ENDIF
+        IF SELF:Shared .AND. SELF:_edits:Pessimistic .AND. row:Original != NULL
+            SELF:StoredImage(row)
+        ENDIF
         row:ProbeRow := NULL
         row:Validated := TRUE
         row:Listed := TRUE
@@ -709,24 +714,41 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:_NullColumn?:GetValue(SELF:_RecordBuffer)
         RETURN
 
-    // OLDVAL pins the original image without registering a modification.
+    // Optimistic buffers compare the original with a fresh CURVAL. Pessimistic
+    // buffers pin one stored image on the first read by either function.
     PRIVATE METHOD ValueImage(original AS LOGIC) AS VfpEdit
         VAR edits := SELF:_edits
         IF edits == NULL
             RETURN NULL
         ENDIF
         IF edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
+            IF edits:Pessimistic .AND. row:Original != NULL
+                RETURN SELF:StoredImage(row)
+            ENDIF
             RETURN IIF(original .OR. row:Original == NULL, row, NULL)
         ENDIF
-        IF !original
+        IF !original .AND. !edits:Pessimistic
             RETURN NULL
         ENDIF
         IF edits:Baseline == NULL .OR. edits:Baseline:Identity != (INT)SELF:_RecNo
-            edits:Baseline := SELF:CaptureEdit()
+            edits:Baseline := SELF:CaptureEdit(TRUE)
         ENDIF
         RETURN edits:Baseline
 
-    PRIVATE METHOD CaptureEdit() AS VfpEdit
+    PRIVATE METHOD StoredImage(row AS VfpEdit) AS VfpEdit
+        IF row:Stored == NULL
+            VAR edits := SELF:_edits
+            TRY
+                SELF:_edits := NULL
+                row:Stored := SELF:CaptureEdit(TRUE)
+            FINALLY
+                SELF:_edits := edits
+                SELF:LoadRecordImage(row:Image)
+            END TRY
+        ENDIF
+        RETURN row:Stored
+
+    PRIVATE METHOD CaptureEdit(snapshot := FALSE AS LOGIC) AS VfpEdit
         SELF:_BufferValid := FALSE
         SELF:_InvalidateInputBuffer()
         IF !SELF:_readRecord() .OR. SELF:EoF
@@ -734,13 +756,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         VAR row := VfpEdit{}
         row:Identity := (INT)SELF:_RecNo
-        VAR prior := SELF:_edits:Baseline
-        IF prior != NULL .AND. prior:Identity != row:Identity
-            prior := NULL
+        VAR prior := SELF:_edits?:Baseline
+        IF !snapshot
+            IF prior != NULL .AND. prior:Identity == row:Identity
+                row:Stored := prior
+            ENDIF
+            row:Image := (BYTE[])SELF:_RecordBuffer:Clone()
+            row:States := Enumerable.Repeat<BYTE>(1, SELF:FieldCount + 1):ToArray()
         ENDIF
-        row:Original := prior?:Original ?? (BYTE[])SELF:_RecordBuffer:Clone()
-        row:Image := (BYTE[])SELF:_RecordBuffer:Clone()
-        row:States := Enumerable.Repeat<BYTE>(1, SELF:FieldCount + 1):ToArray()
+        row:Original := row:Stored?:Original ?? (BYTE[])SELF:_RecordBuffer:Clone()
         IF SELF:_HasMemo
             row:OriginalMemos := Dictionary<INT,OBJECT>{}
             FOR VAR i := 1 TO SELF:FieldCount
@@ -748,9 +772,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     row:OriginalMemos[i] := SELF:GetValue(i)
                 ENDIF
             NEXT
-            row:Memos := Dictionary<INT,OBJECT>{row:OriginalMemos}
-            IF prior != NULL
-                row:OriginalMemos := prior:OriginalMemos
+            IF !snapshot
+                row:Memos := Dictionary<INT,OBJECT>{row:OriginalMemos}
+                IF row:Stored != NULL
+                    row:OriginalMemos := row:Stored:OriginalMemos
+                ENDIF
             ENDIF
         ENDIF
         RETURN row
@@ -806,13 +832,16 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         VAR record := SELF:_RecNo
         VAR exists := SELF:_edits:Rows:TryGetValue(record, OUT VAR previous)
-        VAR acquire := (!exists .OR. previous:Original != NULL) .AND. (SELF:_edits:Mode == 2 .OR. SELF:_edits:Mode == 4) .AND. ;
+        VAR acquire := (!exists .OR. previous:Original != NULL) .AND. SELF:_edits:Pessimistic .AND. ;
             SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record) .AND. SELF:SiblingLockOwner(record) == NULL
         IF acquire .AND. !SELF:LockBufferRecord()
             RETURN FALSE
         ENDIF
         LOCAL accepted := FALSE AS LOGIC
         TRY
+            IF acquire
+                SELF:_edits:Baseline := NULL
+            ENDIF
             VAR row := IIF(exists, previous:Copy(), SELF:CaptureEdit())
             IF row == NULL .OR. (state == 0 .AND. !SELF:ChangeImage(row, position, value))
                 RETURN FALSE
@@ -1103,6 +1132,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force, edits:Mode))
                 IF ok .OR. (append .AND. SELF:_appendAccepted)
                     edits:Rows:Remove(record)
+                    edits:Baseline := NULL
                     IF append
                         edits:Appended--
                         // Other row buffers keep their pending appends but their
@@ -1189,7 +1219,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             IF SELF:EoF .OR. !SELF:_readRecord()
                 RETURN FALSE
             ENDIF
-            IF !force .AND. SELF:HasConflict(row)
+            IF !force .AND. (mode == 3 .OR. mode == 5) .AND. SELF:HasConflict(row)
                 SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
                 RETURN FALSE
             ENDIF

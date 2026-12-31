@@ -486,6 +486,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 ELSEIF !SUPER:Lock(REF info)
                     RETURN FALSE
                 ENDIF
+                IF !held .AND. SELF:_edits != NULL .AND. number == SELF:_RecNo .AND. SELF:_edits:Pessimistic
+                    SELF:_edits:Baseline := NULL
+                ENDIF
                 // RLOCK takes responsibility for a lock first acquired by an edit.
                 SELF:ClearBufferLock(number)
                 RETURN TRUE
@@ -594,6 +597,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         // A pending replacement must stay under its original memo ownership until saved or cancelled.
         IF SELF:_storageContext != NULL .AND. SELF:_storageContext:HoldWriter .AND. !SELF:IsTransactable
             SELF:RejectStorageChange("MAKETRANSACTABLE")
+            RETURN FALSE
+        ENDIF
+        // VFP pins a pending pessimistic row before its transaction snapshot.
+        IF SELF:Shared .AND. SELF:_edits != NULL .AND. SELF:_edits:Pessimistic .AND. ;
+                SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. row:Original != NULL .AND. SELF:StoredImage(row) == NULL
             RETURN FALSE
         ENDIF
         // Cold aliases have no work and must not contend with a related publisher.

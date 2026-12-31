@@ -92,8 +92,9 @@ INTERNAL STATIC CLASS XBasePredicateBinder
 
     PRIVATE STATIC METHOD BindComparison(cmp AS SqlCompareExpressionContext, rdd AS IRdd, ;
         values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>) AS SqlExpressionContext
-        VAR op := cmp:Op:Type
-        IF op != XTokenType.EQ .AND. op != XTokenType.EEQ .AND. !QueryOptimizer.IsRangeOperator(op)
+        VAR op := ExpressionAnalysis.CanonicalOperator(cmp:Op:Type)
+        VAR negate := op == XTokenType.NEQ
+        IF !negate .AND. op != XTokenType.EQ .AND. op != XTokenType.EEQ .AND. !QueryOptimizer.IsRangeOperator(op)
             RETURN NULL
         ENDIF
         VAR lhs := SqlExpressionContext.Unwrap(cmp:Left)
@@ -119,11 +120,13 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             operand := XBaseBoundValue{}{Value := raw}
         ELSEIF !ExpressionAnalysis.TryExtractIntLiteral(operand, OUT VAR _)
             RETURN NULL
-        ELSEIF bound == name
+        ELSEIF !negate .AND. bound == name
             RETURN cmp
         ENDIF
-        RETURN SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, operand), Op := cmp:Op, ;
-            Right := IIF(fieldOnLeft, operand, bound)}
+        VAR token := IIF(negate, XToken{NULL, XTokenType.EQ, 0, 0, NULL, XChannel.Default}, cmp:Op)
+        LOCAL comparison := SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, operand), Op := token, ;
+            Right := IIF(fieldOnLeft, operand, bound)} AS SqlExpressionContext
+        RETURN IIF(negate, Negate(comparison), comparison)
 
     PRIVATE STATIC METHOD TryValue(name AS SqlNameExpressionContext, rdd AS IRdd, ;
         values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>, value OUT USUAL) AS LOGIC

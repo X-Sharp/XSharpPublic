@@ -31,6 +31,29 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             RETURN
 
         [Fact];
+        PUBLIC METHOD ExactInequality() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR cmp_rows (Id I, Qty I NULL)
+                INSERT INTO cmp_rows VALUES (1, 1)
+                INSERT INTO cmp_rows VALUES (2, NULL)
+                INSERT INTO cmp_rows VALUES (3, 3)
+                INDEX ON Id TAG byid
+                INDEX ON Qty TAG byqty
+                OrdSetFocus(0)
+                VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
+                aliases["c"] := "cmp_rows"
+                FOREACH VAR source IN <STRING>{"c.Id <> 1", "c.Id # 1", "1 != c.Id"}
+                    VAR expr := ParseSqlExpressionForTest(source)
+                    VAR matches := QueryOptimizer.OptimizeQuery(expr, 3, aliases, TRUE, "cmp_rows")
+                    Check.Equal(2, matches:CountMatches())
+                    Check.Equal(2, matches:NextMatch(1))
+                NEXT
+                SELECT Id FROM cmp_rows WHERE Qty <> 1 INTO CURSOR cmp_out
+                VerifyTable(1, "Nullable inequality", TRUE, {{3}})
+            }, FALSE)
+            RETURN
+
+        [Fact];
         PUBLIC METHOD UnindexedBounds() AS VOID
             IndexRangeTests.WithTypedRows(FALSE, { =>
                 VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}

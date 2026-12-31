@@ -26,10 +26,13 @@ INTERNAL STATIC CLASS ExpressionAnalysis
         IF literal == NULL .OR. literal:Token == NULL .OR. literal:Token:Type != XTokenType.NUMERIC_CONST
             RETURN FALSE
         ENDIF
-        IF !Int32.TryParse(literal:Token:Text:Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, OUT value)
-            RETURN FALSE
+        VAR negative := unwrapped IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.MINUS
+        VAR text := literal:Token:Text:Trim()
+        IF !Int32.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, OUT value)
+            // The unsigned magnitude of Int32.MinValue cannot be parsed as an Int32.
+            RETURN negative .AND. Int32.TryParse("-" + text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, OUT value)
         ENDIF
-        IF unwrapped IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.MINUS
+        IF negative
             value := -value
         ENDIF
         RETURN TRUE

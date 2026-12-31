@@ -106,6 +106,10 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         savedOrder AS LONG, tableAliases AS IDictionary<STRING, STRING>, isExact OUT LOGIC) AS RecordBitmap
         isExact := FALSE
         LOCAL opText := comparison:NormalizedOperator AS XTokenType
+        VAR negate := ExpressionAnalysis.CanonicalOperator(opText) == XTokenType.NEQ
+        IF negate
+            opText := XTokenType.EQ
+        ENDIF
         IF opText != XTokenType.EQ .AND. opText != XTokenType.EEQ .AND. ;
            opText != XTokenType.LT .AND. opText != XTokenType.LTE .AND. ;
            opText != XTokenType.GT .AND. opText != XTokenType.GTE
@@ -141,12 +145,17 @@ PUBLIC PARTIAL CLASS QueryOptimizer
             RETURN NULL
         ENDIF
 
+        VAR keyType := ExactKeyType(meta, tagMatch)
+        VAR exact := IsExactLiteral(keyType, comparison:InvariantExpression, invariantValue)
+        // NULL does not satisfy SQL inequality. Complement only a complete two-valued key.
+        IF negate .AND. (!exact .OR. meta:NullableField .OR. !target:IsSimpleField)
+            RETURN NULL
+        ENDIF
         IF !SqlIndexHelper.TryActivateCoveredOrder(tagMatch, savedOrder, recordCount)
             RETURN NULL
         ENDIF
 
-        VAR keyType := ExactKeyType(meta, tagMatch)
-        isExact := IsExactLiteral(keyType, comparison:InvariantExpression, invariantValue)
+        isExact := exact
         LOCAL result := RecordBitmap{} AS RecordBitmap
         result:Length := recordCount
 
@@ -161,8 +170,11 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         VAR keyReader := BuildTagKeyReader(tagMatch)
 
         IF opText == XTokenType.EQ .OR. opText == XTokenType.EEQ
-            RETURN IIF(CollectEquality(normalizedKey, comparison:FieldName, tagMatch, descending, recordCount, ;
-                keyReader, BitmapCollector(result)), result, NULL)
+            IF !CollectEquality(normalizedKey, comparison:FieldName, tagMatch, descending, recordCount, ;
+                keyReader, BitmapCollector(result))
+                RETURN NULL
+            ENDIF
+            RETURN IIF(negate, SqlPredicateResult{result, exact}:Complement():Bitmap, result)
         ENDIF
 
         VAR lower := opText == XTokenType.GT .OR. opText == XTokenType.GTE

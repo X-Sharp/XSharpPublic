@@ -366,8 +366,8 @@ PUBLIC CLASS XBasePredicateTests
                     "items->id = 0x", "items->id = 0b", "items->id = 0x0F", "items->id = 0b101", ;
                     "items->id = 0xU", "items->id = 0bU", "items->id = 0x1L", "items->id = 0b1U", ;
                     "items->id = 1.5", "items->id = SomeCall()", "items->id + 1 = 2", "otherarea.id = 5", ;
-                    "items->id != 5", "items->id # 5", "items->id <> 5", "'x' $ items->label", ;
-                    ".F. .AND. SomeCall()", ".T. OR items->id != 5", "SomeCall() XOR .T.", ;
+                    "other != 5", "id != missing", "id <> SomeCall()", "'x' $ items->label", ;
+                    ".F. .AND. SomeCall()", ".T. OR missing != 5", "SomeCall() XOR .T.", ;
                     "items->label = 1", "items->other = 3", "items->id = 5 .OR. items->other = 3", ;
                     ".F. .AND. missing = 5", "items->missing = 5 .OR. .T.", ".T. .OR. items->label = 1", ;
                     ".NOT. (items->id = 5 .AND. items->other = 1)", "items->id = 5 .XOR. items->other = 1"}
@@ -376,6 +376,11 @@ PUBLIC CLASS XBasePredicateTests
                 Check.Null(Candidates(unsupported))
             NEXT
             VerifyBounds()
+            Verify("items.id != 5", {|| FIELD->id != 5})
+            Verify("5 # id", {|| 5 # FIELD->id})
+            Verify(".NOT. id <> 5", {|| FIELD->id = 5})
+            Verify("id >= -2147483648", {|| FIELD->id >= Int32.MinValue})
+            Check.Null(Candidates(Parse("id = -2147483649")))
             VAR expected := Candidates(expression):CountMatches()
             Check.Equal(expected, Planned(Parse("id=5 AND other=1"), FALSE):CountMatches())
             Check.Equal(expected, Planned(Parse("other=1 AND id=5"), FALSE):CountMatches())

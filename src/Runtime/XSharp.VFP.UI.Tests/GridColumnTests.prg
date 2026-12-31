@@ -53,27 +53,27 @@ BEGIN NAMESPACE XSharp.VFP.UI.Tests
             Assert.ThrowsAny<Exception>( { => uGrid.colName.Header2.Caption } )
         END METHOD
 
-        // The caption is the name of the field, unless the program has set another one
+        // Columns that are made with ColumnCount keep the caption Header1. Only the automatic layout uses the name of the field
         [Fact, Trait("Category", "Grid")];
-        METHOD CaptionsOfFields() AS VOID
+        METHOD CaptionsOfNewColumns() AS VOID
             RunWithTable( { =>
                 VAR oGrid := NewGrid( 2 )
                 oGrid:Column( 1 ):ControlSource := "GRIDCOL.NVAL"
-                Assert.Equal( "Nval Header1", Captions( oGrid ) )
+                Assert.Equal( "Header1 Header1", Captions( oGrid ) )
                 oGrid:RecordSource := "GRIDCOL"
-                Assert.Equal( "Nval Nval", Captions( oGrid ) )
+                Assert.Equal( "Header1 Header1", Captions( oGrid ) )
                 Assert.Equal( "NVAL", oGrid:Column( 2 ):ControlSource:ToUpper() )
                 Assert.Equal( "Column1 Column2", Names( oGrid ) )
-                // ControlSource after RecordSource does not change the caption
+                // ControlSource does not change the caption
                 oGrid:Column( 2 ):ControlSource := "GRIDCOL.DDAY"
-                Assert.Equal( "Nval Nval", Captions( oGrid ) )
+                Assert.Equal( "Header1 Header1", Captions( oGrid ) )
             } )
         END METHOD
 
         [Theory, Trait("Category", "Grid")];
-        [InlineData( "Mine", "Mine Nval" )];
-        [InlineData( "Header1", "Header1 Nval" )];
-        [InlineData( "", " Nval" )];
+        [InlineData( "Mine", "Mine Header1" )];
+        [InlineData( "Header1", "Header1 Header1" )];
+        [InlineData( "", " Header1" )];
         METHOD OwnCaption( cCaption AS STRING, cExpected AS STRING ) AS VOID
             RunWithTable( { =>
                 VAR oGrid := NewGrid( 2 )
@@ -100,7 +100,7 @@ BEGIN NAMESPACE XSharp.VFP.UI.Tests
             RunWithTable( { =>
                 VAR oGrid := NewGrid( 4 )
                 oGrid:RecordSource := "GRIDCOL"
-                Assert.Equal( "Cname Nval Dday Header1", Captions( oGrid ) )
+                Assert.Equal( "Header1 Header1 Header1 Header1", Captions( oGrid ) )
             } )
         END METHOD
 
@@ -113,10 +113,10 @@ BEGIN NAMESPACE XSharp.VFP.UI.Tests
                 oGrid:ColumnCount := 4
                 Assert.Equal( 4, oGrid:ColumnCount )
                 Assert.Equal( "Column1 Column2 Column3 Column4", Names( oGrid ) )
-                Assert.Equal( "Cname Nval Header1 Header1", Captions( oGrid ) )
+                Assert.Equal( "Header1 Header1 Header1 Header1", Captions( oGrid ) )
                 Assert.Equal( "", oGrid:Column( 3 ):ControlSource )
                 oGrid:Column( 3 ):ControlSource := "GRIDCOL.DDAY"
-                Assert.Equal( "Cname Nval Dday Header1", Captions( oGrid ) )
+                Assert.Equal( "Header1 Header1 Header1 Header1", Captions( oGrid ) )
                 oGrid:ColumnCount := 1
                 Assert.Equal( "Column1", Names( oGrid ) )
                 oGrid:ColumnCount := 0

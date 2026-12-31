@@ -599,5 +599,40 @@ CLASS BufferingTests
             Check.Equal(3, (INT)RecCount())
         }, FALSE)
 
+
+    [Fact];
+    METHOD BufferingConditionalTag() AS VOID
+        FIELD qty
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            INSERT INTO edits VALUES (2, 20)
+            INSERT INTO edits VALUES (3, 30)
+            INDEX ON qty TAG idx FOR qty > 10
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO 1
+            FieldPut(2, 25)
+            GO 2
+            FieldPut(2, 5)
+            INSERT INTO edits VALUES (4, 15)
+            VAR expected := <INT>{-1, 1, 3}
+            VAR count := 0
+            GO TOP
+            SCAN
+                count++
+                Check.Equal(expected[count], FoxRecNo())
+            ENDSCAN
+            Check.Equal(3, count)
+            GO TOP
+            LOCATE FOR qty = 25
+            Check.True(Found())
+            Check.Equal(1, FoxRecNo())
+            GO TOP
+            LOCATE FOR qty = 15
+            Check.True(Found())
+            Check.Equal(-1, FoxRecNo())
+        }, FALSE)
+
 END CLASS
 END NAMESPACE

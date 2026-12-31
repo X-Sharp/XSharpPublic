@@ -525,6 +525,8 @@ sequenceDiagram
 
 [SqlTablePublication](Storage/TablePublication.prg) tracks the stage, suspended areas, installation and commit. It uses [SQL table guards](Storage/TableMutation.prg) and Core's [DbTableFileSwap](../../XSharp.Core/RDD/DbTableFileSwap.prg) for recovery. DROP remains separate. Respect the commit state and retain files needed for [pending recovery](../../XSharp.EmbeddedSQL.Tests/README.md#schema-change-recovery).
 
+[SQL key creation](Ddl/Constraints.prg) sets `DbOrderCreateInfo.CatalogManaged` because CREATE and ALTER register their own keys. For standalone FoxPro structural tags, [DBFVFP](../../XSharp.Rdd/DbfVfp/VfpIndexes.prg) uses the [catalog change scope](../../XSharp.Core/RDD/DbcSupport.prg) to lock the owning DBC and recover failed changes. The RDD journals CDX pages and the DBF header for the duration of the command. Deletion of the last tag removes the CDX only after the catalog update succeeds.
+
 ## Optimizer decisions
 
 A candidate set identifies **which records might qualify**. A SELECT access plan also determines **how to visit them and what remains to be evaluated**. Keep those decisions separate. UPDATE, DELETE and correlated subqueries can reuse candidate work without adopting a SELECT output strategy.

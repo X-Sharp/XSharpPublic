@@ -167,11 +167,13 @@ pointers. Recreate indexes and DBC metadata as needed, validate the replacement,
 then swap it into place. No migration is needed to keep using the legacy table
 with X#.
 
-## UNIQUE constraints on free tables
+## Candidate indexes and UNIQUE constraints
 
-On free tables, `DBFVFP` interprets CDX flag `0x04` on structural CDX files as a candidate tag. `CREATE TABLE ... FREE (... UNIQUE)` and `INDEX ON ... CANDIDATE` persist the constraint and reject duplicates with error 1884 after reopening. Building a candidate tag over existing duplicates fails with sort error 1211 in X# and 1884 in VFP. Non-VFP drivers (`DBFCDX` and Comix-compatible drivers) continue to treat CDX flag `0x04` as a Comix `Custom` tag.
+In FoxPro, `INDEX ON ... TAG ... CANDIDATE` and SQL `UNIQUE` constraints enforce uniqueness after reopening free and database tables. Building a candidate tag over duplicate keys fails with error 1884. A buffered duplicate causes `TABLEUPDATE()` to return false and `AERROR()` to report 1884. The edit remains pending. Ordinary `INDEX ... UNIQUE` suppresses duplicate keys in index navigation and permits duplicate rows.
 
-For a DBC table, declare `UNIQUE` with `CREATE TABLE` or `ALTER TABLE` so the catalog records the constraint. A standalone `INDEX ON ... CANDIDATE` can lose enforcement when the table reopens. For free tables created with earlier X# builds, check `CANDIDATE()` on the active tag. If it returns false for an intended candidate key, resolve any duplicates and rebuild the tag with `CANDIDATE`.
+Changing structural tags on a database table requires exclusive access to the table and write access to its DBC. A shared table raises error 110 and a read-only DBC raises error 111. The DBC can be shared. Changes update the owning DBC even when another database is active. X# preserves the previous tag on a failed replacement. Use `ALTER TABLE` for primary and related keys. Direct tag changes raise error 1577 for those keys. VFP 9 with `SET SAFETY OFF` can discard the old tag on failure or remove relationships when changing a tag.
+
+**Upgrading earlier X# tables.** Reopen the table, select each intended candidate tag and check `CANDIDATE()`. Older builds could leave a standalone DBC candidate unregistered. Back up the files, scan the physical rows for duplicate keys, resolve conflicts and recreate affected tags with `CANDIDATE`. X# cannot infer the original intent from CDX flag `0x04` alone. On free tables `DBFVFP` interprets this structural flag as a candidate. `DBFCDX` and Comix-compatible drivers retain its `Custom` meaning.
 
 **Migration note for legacy X# `DBFVFP` applications:** If an existing X# application created a Comix custom tag (`OrdCondSet` with `Custom := TRUE`) inside a structural CDX opened with `DBFVFP`, reopening that tag under `DBFVFP` now treats it as a candidate tag. Migrate such tables either by opening them with `DBFCDX`, or by moving custom tags into a non-structural CDX bag and rebuilding the structural CDX.
 

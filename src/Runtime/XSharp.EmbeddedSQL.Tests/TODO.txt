@@ -1,5 +1,4 @@
 [P1][RDD] Investigate intermittent net47 ConcurrentRiPublishersSerializeOnRelatedIndexes failure where a parent deletion and a conflicting child insert both commit in unbuffered sessions. Trace reservation order and final RI checks on both publishers.
-[P1][DBC] Persist INDEX ON ... CANDIDATE in the DBC and keep enforcing it after reopen. Roll back catalog and index changes together on failure.
 [P1][OPTIMIZER] Extend trusted filter candidates beyond DbEval to ordinary work-area navigation, with invalidation across writes, aliases, transactions and settings.
 [P2][OPTIMIZER] Evaluate DELETED() index probes in standalone predicates.
 [P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.
@@ -73,7 +72,6 @@
 [P2][BUFFERING] Verify CURSORSETPROP session bounds, value types, resets and missing-alias errors against VFP.
 [P2][BUFFERING] Isolate SET AUTOINCERROR when switching between FoxPro data sessions on the same thread.
 [P2][SQL] Support explicit-target DELETE alias FROM ... JOIN while retaining the legacy DELETE target JOIN syntax check.
-[P2][RDD] Report VFP 1884 instead of sort error 1211 when building a candidate tag on existing duplicates.
 [P2][BUFFERING] Verify buffered traversal when CDX scopes change during a scan.
 [P2][BUFFERING] Verify buffered bulk commands, raw record writes and memo imports against VFP.
 [P2][BUFFERING] Measure shared append overhead with MULTILOCKS ON and many open aliases before adding a pending-append lookup.

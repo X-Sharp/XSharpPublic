@@ -60,8 +60,19 @@
 [P2][OPTIMIZER] Improve temporary index and spill cost estimates using row widths, cardinality and expected reuse.
 [P2][OPTIMIZER] Extend spill diagnostics with resident memory, scratch space, I/O, fallback and resource lifetime statistics.
 [P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
-[P2][BUFFERING] Measure large buffered SELECT snapshots and ordered navigation. Evaluate merging private keys with CDX traversal for sparse edits.
-[P2][BUFFERING] Extend signed buffering identifiers to FoxPro RECNO() expressions without changing the existing unsigned runtime ABI.
+[P2][BUFFERING] Extend signed RECNO() to native FoxPro calls and macros while preserving the unsigned runtime ABI.
+[P2][BUFFERING] Support updatable local views with key fields, field mappings and update criteria.
+[P2][BUFFERING] Support buffered remote views with provider conflict detection and refresh.
+[P2][BUFFERING] Support CursorAdapter update commands, callbacks and batch submission.
+[P2][BUFFERING] Extend AERROR() to multirow diagnostics and provider-specific error details.
+[P2][BUFFERING] Verify DBC trigger execution order and GETNEXTMODIFIED() trigger suppression beyond built-in rules.
+[P2][BUFFERING] Verify buffered relation movement and traversal when CDX scopes change during a scan.
+[P2][BUFFERING] Verify buffered bulk commands, raw record writes and memo imports against VFP.
+[P2][BUFFERING] Measure large SELECT snapshots and evaluate shared submitted readers with per-source edits.
+[P2][BUFFERING] Merge sparse buffered key changes with CDX traversal for large ordered tables.
+[P2][BUFFERING] Measure candidate-key validation for large edit sets and evaluate a private key lookup.
+[P2][BUFFERING] Reduce memory use for large memo and binary edits while preserving conflict detection.
+[P2][BUFFERING] Measure repeated GETNEXTMODIFIED() enumeration and partial submission of large append batches.
 [P2][TXN][X#] Phase 3 - Support opt-in automatic enlistment of DBFVFP data sessions in Transaction.Current.
 [P2][TXN][X#] Phase 4 - Support distributed transactions through MSDTC with durable two-phase commit and recovery.
 [P2][TXN][X#] Support sequential async/await transaction flow with safe data session transfer.

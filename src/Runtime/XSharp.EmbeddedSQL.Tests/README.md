@@ -783,13 +783,21 @@ Use `SET MULTILOCKS ON` before `CURSORSETPROP("Buffering", mode, alias)`. Each w
 | 2 / 3 | On edit / on submission | When leaving the row, on close or with `TABLEUPDATE()` |
 | 4 / 5 | On edit / on submission | Explicitly with `TABLEUPDATE()`. Closing discards pending changes. |
 
-`TABLEUPDATE(0)` submits the current row. `TABLEUPDATE(1)` submits all edits and stops at the first failure. `TABLEUPDATE(2)` continues and can populate a named error array with rejected record numbers. Successful rows stay submitted. Failed rows remain editable. On conflict (1585), inspect the original value with `OLDVAL("field")`, the current stored value with `CURVAL("field")` and the pending value with the field expression. A forced retry can overwrite another writer's changes. `TABLEREVERT()` discards the current edit and `TABLEREVERT(.T.)` discards all pending edits. AUTOINC reservations remain consumed.
+Keep `SET MULTILOCKS ON` while any work area uses buffering (1589). Reapplying a row mode submits the current edit. Switching between modes 4 and 5 preserves pending changes. Submit or revert them before leaving table buffering (1545).
 
-Use `GETFLDSTATE(-1)` for the deletion flag followed by the field states. With table buffering, start with `GETNEXTMODIFIED(0)` and pass each returned number back until it returns zero. Table-buffered appends have negative identifiers until submitted. Use `FoxRecNo()` or `FoxRecNo(alias)` and `DbGoTo(id)` for these identifiers. Existing `RecNo()` retains its unsigned return type for binary compatibility.
+Field checks run on assignment. `APPEND BLANK` lets you fill required fields before leaving the row. Leaving a row also checks record rules and candidate keys. A failed check on an existing edit leaves it available for correction. An invalid field in `INSERT` rejects the new row. A cascade that would overwrite a pending child edit fails with 1585.
+
+`TABLEUPDATE(0)` submits the current row. `TABLEUPDATE(1)` submits all edits and stops at the first rejection. `TABLEUPDATE(2)` continues through the remaining rows. The cursor stays on the last row attempted. Successful rows stay submitted. Use `TABLEUPDATE(2, .F., alias, "failedRows")` to collect rejected record numbers. The named array contains `-1` when there is no list of rejected rows. Call `AERROR(errors)` immediately after failure for the code, message, context and work area.
+
+On conflict (1585), compare `OLDVAL("qty")`, `CURVAL("qty")` and the pending field value. The first two functions also accept expressions such as `"qty * price"`. A forced retry can overwrite another writer's changes. `TABLEREVERT()` discards the current edit and `TABLEREVERT(.T.)` discards all pending edits. AUTOINC reservations remain consumed. If an append fails during publication and its outcome is uncertain, check the stored record before reopening the table. The work area blocks automatic replay to avoid duplicates.
+
+`GETFLDSTATE(-1)` returns the deletion flag followed by the field states. Use states 1 and 2 for existing rows and 3 and 4 for pending appends. With table buffering, start with `GETNEXTMODIFIED(0)` and pass each returned number back until it returns zero. The optional third argument `.T.` skips validation and omits the current edit until it passes validation.
+
+Table-buffered appends have negative identifiers until submitted. Use `FoxRecNo()` or `FoxRecNo(alias)` and `DbGoTo(id)` for these identifiers in compiled code. The existing `RecNo()` retains its unsigned return type for binary compatibility. In FoxPro SQL, `RECNO()` reads the signed identifier from the reader. `RECNO("alias")` reads the named work area at its own position.
 
 For a free table or cursor, call `MAKETRANSACTABLE()` before enabling table buffering on any alias to avoid error 1579. Row buffering permits enrollment. On participating tables, `TABLEUPDATE()` inside a transaction stages the changes. `END TRANSACTION` leaves unsubmitted edits pending. `ROLLBACK` restores the edits at entry to that transaction level. Change buffering modes or revert table buffers outside the transaction (1593).
 
-Support covers local DBFVFP tables and cursors. `OLDVAL` and `CURVAL` accept field names. `AERROR` returns the last RDD error code and message. Remote updates and trigger control through `GETNEXTMODIFIED` are unsupported. Disable buffering before raw record writes, memo file imports or schema changes. Buffered SELECT sources use snapshots and pending ordered navigation can rebuild keys for the whole table.
+Support covers local DBFVFP tables and cursors. Disable buffering before raw record writes, memo file imports or schema changes. Buffered SELECT sources use snapshots and pending ordered navigation can rebuild keys for the whole table. Remote updates, arbitrary trigger programs, XML updategrams, provider-specific update hooks and automatic form or grid buffering are outside this implementation.
 
 ## Transactions
 

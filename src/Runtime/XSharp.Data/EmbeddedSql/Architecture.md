@@ -481,7 +481,11 @@ sequenceDiagram
 
 [IVfpBuffering](../../XSharp.Core/RDD/DbCapabilities.prg) is an optional work-area capability. [DBFVFP](../../XSharp.Rdd/DbfVfp/VfpBuffering.prg) owns the pending record images, memo values, field states, private append identities and locks. Only submission enters the existing checked edit or append path. Participating writes then use the same staged DBF, FPT and CDX state as unbuffered transactions. Each active transaction level retains the prior entry on its first change. Completion drops that level's saved entries or restores them on rollback, even when no write reached storage.
 
-[Validation](Expressions/Binding/Validation.prg) evaluates each buffering hint in statement scope. [Source binding](Sources/DuplicateSources.prg) asks the work area for the requested view and uses the duplicate reader to snapshot each buffered SELECT source independently. Physical keys and cached direct reads can miss private edits. Keep those paths disabled for a buffered source unless they can prove equivalent visibility. DML writes through the original work area and leaves buffer locking to DBFVFP.
+Keep the DBF record count limited to submitted records, including staged transaction appends. `NavigationCount` adds provisional rows only for work-area movement. The buffer maps those virtual positions to stable negative identifiers. An accepted append leaves the pending set even if lock cleanup subsequently fails. If the driver cannot tell whether a physical append was published, it blocks replay.
+
+[Validation](Expressions/Binding/Validation.prg) evaluates each buffering hint in statement scope. [Source binding](Sources/DuplicateSources.prg) snapshots each occurrence independently. The [duplicate reader](Sources/DuplicateReader.prg) copies submitted values into ordinary columns, preserving AUTOINC values. For a buffered view, `IVfpBufferAccess.CopyBufferSnapshot` overlays private edits on the copy using the source code page. The reader owns its field states and record identities. Source locks and transaction frames remain with the original work area.
+
+Physical keys and cached direct reads can miss private edits. Keep those paths disabled for a buffered source unless they can prove equivalent visibility. DML writes through the original work area and leaves buffer locking to DBFVFP.
 
 ### Result destinations and schema changes
 

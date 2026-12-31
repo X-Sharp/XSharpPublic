@@ -477,7 +477,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
     PUBLIC PROPERTY BufferRecord AS INT
         GET
             SELF:ResolveBufferRelation()
-            IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
+            IF SELF:_edits != NULL .AND. SELF:_edits:Mode >= 4 .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
                 RETURN row:Identity
             ENDIF
             RETURN (INT)SELF:_RecNo
@@ -901,6 +901,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             RETURN 0
         ENDIF
         SELF:_edits:Baseline := NULL
+        VAR physical := SELF:_calculateRecCount()
+        VAR hadAppends := SELF:_edits:Appended != 0
+        IF SELF:Shared .AND. hadAppends
+            // Rebase before discarding the virtual slot another alias may now occupy.
+            SELF:AdjustAppends(physical)
+        ENDIF
         VAR count := SELF:_edits:Rows:Count
         FOREACH VAR item IN SELF:_edits:Rows
             IF !allRows .AND. item:Key != SELF:_RecNo
@@ -921,22 +927,22 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 SELF:_edits:Appended--
             ENDIF
         ENDIF
-        SELF:RefreshBufferCount()
+        SELF:RefreshBufferCount(physical, hadAppends)
         SELF:_BufferValid := FALSE
         SELF:_InvalidateInputBuffer()
         RETURN count - SELF:_edits:Rows:Count
 
-    PRIVATE METHOD RefreshBufferCount() AS VOID
+    PRIVATE METHOD RefreshBufferCount(physical AS DWORD, revertingAppend := FALSE AS LOGIC) AS VOID
         SELF:_edits:Position := NULL
         IF SELF:_edits:Appended == 0
             SELF:_edits:NextId := 0
         ENDIF
-        SELF:_RecCount := SELF:_calculateRecCount()
+        SELF:_RecCount := physical
         VAR visible := SELF:NavigationCount
         IF SELF:_RecNo > visible
             SELF:_RecNo := visible + 1
             SELF:_SetEOF(TRUE)
-            SELF:_SetBOF(visible == 0)
+            SELF:_SetBOF(visible == 0 .AND. !revertingAppend)
         ENDIF
         RETURN
 
@@ -1010,7 +1016,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             ENDIF
         NEXT
         VAR position := SELF:_RecNo
-        SELF:RefreshBufferCount()
+        SELF:RefreshBufferCount(SELF:_calculateRecCount())
         // Mode 1 stops at the first rejection, mode 2 stays on the last attempt.
         // A rejected append may have moved when earlier rows were accepted.
         IF rejected != NULL

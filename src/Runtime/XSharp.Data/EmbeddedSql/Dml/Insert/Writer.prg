@@ -60,7 +60,8 @@ INTERNAL STATIC CLASS SqlInsertWriter
     PRIVATE STATIC METHOD FinishInsert(rdd AS IRdd, ok AS LOGIC, singleRow AS LOGIC) AS VOID
         IF !ok
             VAR failure := RuntimeState.LastRddError
-            IF singleRow .AND. failure IS Error VAR err
+            // A sibling can fail after this INSERT has been accepted and unlocked.
+            IF singleRow .AND. failure IS Error VAR err .AND. !failure:Data:Contains("DBFVFP.AppendedRecord")
                 VAR code := (SqlErrorCode)err:SubCode
                 IF IsInsertValueError(code) .OR. code == SqlErrorCode.IndexUniquenessViolation .OR. ;
                    code == SqlErrorCode.FieldRuleViolation .OR. code == SqlErrorCode.RecordRuleViolation

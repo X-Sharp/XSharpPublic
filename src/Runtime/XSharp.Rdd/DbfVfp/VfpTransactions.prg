@@ -412,6 +412,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 VAR oldAlias := owner:Alias
                 owner:Alias := info:Alias
                 IF RuntimeState.DataSession:SetArea(info:Workarea, owner)
+                    owner:_openOrder := SELF:_openOrder
                     owner:OpenInfo:Alias := info:Alias
                     owner:OpenInfo:Workarea := info:Workarea
                     owner:ClearFilter()
@@ -737,10 +738,89 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     OVERRIDE PROTECTED METHOD _AcquireHeaderLock() AS LOGIC
         RETURN SELF:_tryLock(SELF:_lockScheme:Offset, 1, FALSE)
 
+    PRIVATE STATIC _nextOpenOrder AS INT64
+    PRIVATE _openOrder := System.Threading.Interlocked.Increment(REF _nextOpenOrder) AS INT64
+
     PRIVATE METHOD AppendWithTransactionCheckpoint(releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
         IF SELF:_edits != NULL
             RETURN SELF:BufferAppend(supplied)
         ENDIF
+        LOCAL pending := NULL AS List<DBFVFP>
+        IF SELF:Shared .AND. SELF:_submittingAppend == NULL .AND. !SELF:ReadOnly .AND. !SELF:IsRiLookup .AND. ;
+                SELF:GetType() == TYPEOF(DBFVFP) .AND. RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
+            FOREACH VAR item IN RuntimeState.DataSession:OpenRDDs
+                IF item:Value IS DBFVFP VAR other .AND. other:_edits != NULL .AND. other:_edits:Mode < 4 .AND. ;
+                        other:_edits:Appended > 0 .AND. other:IsOpen .AND. other:PublicationGate == SELF:PublicationGate
+                    pending ??= List<DBFVFP>{}
+                    pending:Add(other)
+                ENDIF
+            NEXT
+        ENDIF
+        IF pending == NULL
+            RETURN SELF:AppendPhysical(releaseLock, supplied)
+        ENDIF
+
+        RETURN SELF:AppendSharedRows(pending, releaseLock, supplied)
+
+    PRIVATE METHOD AppendSharedRows(pending AS List<DBFVFP>, releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        VAR session := RuntimeState.DataSession
+        VAR saved := session:CurrentWorkareaNO
+        TRY
+            // Check deferred rules before posting any of the appends.
+            FOREACH VAR area IN pending
+                session:CurrentWorkareaNO := area:Area
+                IF !area:TryValidatePendingRow()
+                    // VFP publishes the direct append on a sibling candidate violation.
+                    VAR failure := RuntimeState.LastRddError
+                    IF failure IS Error VAR conflict .AND. conflict:SubCode == 1884u
+                        session:CurrentWorkareaNO := SELF:Area
+                        IF SELF:AppendPhysical(releaseLock, supplied)
+                            IF SELF:_openOrder > area:_openOrder
+                                area:RefreshBufferCount(SELF:_RecNo)
+                            ENDIF
+                            RETURN SELF:ReportSiblingFailure(failure)
+                        ENDIF
+                    ENDIF
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            // VFP posts row-buffered appends and the direct append in reverse alias open order.
+            pending:Add(SELF)
+            pending:Sort({ first, second => second:_openOrder:CompareTo(first:_openOrder) })
+            FOREACH VAR area IN pending
+                session:CurrentWorkareaNO := area:Area
+                IF area == SELF
+                    IF !SELF:AppendPhysical(releaseLock, supplied)
+                        RETURN FALSE
+                    ENDIF
+                ELSEIF !area:LeaveBufferRow()
+                    IF SELF:_openOrder > area:_openOrder
+                        RETURN SELF:ReportSiblingFailure(RuntimeState.LastRddError)
+                    ENDIF
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            RETURN TRUE
+        FINALLY
+            session:CurrentWorkareaNO := saved
+        END TRY
+
+    PRIVATE METHOD ReportSiblingFailure(failure AS Exception) AS LOGIC
+        failure ??= IOException{"Could not submit a buffered append."}
+        failure:Data["DBFVFP.AppendedRecord"] := SELF:_RecNo
+        RuntimeState.LastRddError := NULL
+        TRY
+            IF !SELF:ReleaseLocks(SELF:_RecNo)
+                failure := AggregateException{"Append and unlock failed", failure, ;
+                    RuntimeState.LastRddError ?? IOException{"Could not release the appended record lock."}}
+            ENDIF
+        CATCH cleanup AS Exception
+            failure := AggregateException{"Append and unlock failed", failure, cleanup}
+        END TRY
+        RuntimeState.LastRddError := failure
+        RETURN FALSE
+
+    PRIVATE METHOD AppendPhysical(releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
         IF SELF:_restrictInsert != NULL .AND. SELF:_riInsertTrigger != VfpRiTrigger.Missing
             TRY
                 FOREACH VAR relation IN SELF:_restrictInsert

@@ -69,6 +69,143 @@ CLASS BufferedAliasTests
                 CursorSetProp("Buffering", previous, 0)
             END TRY
         }, FALSE)
+
+    PRIVATE STATIC METHOD OpenPair(mode AS INT, writerFirst := FALSE AS LOGIC, uniqueKey := FALSE AS LOGIC) AS VOID
+        IF uniqueKey
+            CREATE TABLE edits FREE (id I UNIQUE)
+        ELSE
+            CREATE TABLE edits FREE (id I)
+        ENDIF
+        INSERT INTO edits VALUES (1)
+        VAR path := (STRING)DbInfo(DBI_FULLPATH)
+        DbCloseArea()
+        SET MULTILOCKS ON
+        DbSelectArea(5)
+        DbUseArea(FALSE, "DBFVFP", path, IIF(writerFirst, "writer", "edits"), TRUE, FALSE)
+        DbSelectArea(2)
+        DbUseArea(FALSE, "DBFVFP", path, IIF(writerFirst, "edits", "writer"), TRUE, FALSE)
+        DbSelectArea("edits")
+        Check.True(CursorSetProp("Buffering", mode))
+
+    [Theory, InlineData(2, TRUE), InlineData(2, FALSE), InlineData(3, TRUE), InlineData(3, FALSE)];
+    METHOD BufferingSharedRowAppend(mode AS INT, writerFirst AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(mode, writerFirst)
+            DbAppend()
+            FieldPut(1, 77)
+            DbSelectArea("writer")
+            IF mode == 2
+                DbAppend()
+                FieldPut(1, 88)
+                DbUnlock()
+            ELSE
+                INSERT INTO writer VALUES (88)
+            ENDIF
+            Check.Equal("WRITER", Alias())
+            Check.Equal(IIF(writerFirst, 3, 2), FoxRecNo())
+            Check.Equal(3, (INT)RecCount())
+            DbSelectArea("edits")
+            Check.Equal(IIF(writerFirst, 2, 3), FoxRecNo())
+            Check.Equal("11", (STRING)GetFldState(-1))
+            Check.Equal(0, TableRevert(TRUE))
+            Check.Equal(77, (INT)FieldGet(1))
+            GO 2
+            Check.Equal(IIF(writerFirst, 77, 88), (INT)FieldGet(1))
+            GO 3
+            Check.Equal(IIF(writerFirst, 88, 77), (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(TRUE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(FALSE, FALSE)];
+    METHOD BufferingSharedAppendConflict(writerFirst AS LOGIC, blank AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(3, writerFirst, TRUE)
+            VAR expected := IIF(blank, 0, 88)
+            TRY
+                DbAppend()
+                FieldPut(1, 1)
+                DbSelectArea("writer")
+                IF blank
+                    Check.False(DbAppend())
+                    Check.Equal(1884u, ((Error)RuntimeState.LastRddError):SubCode)
+                ELSE
+                    Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ =>
+                        INSERT INTO writer VALUES (88)
+                    }):SubCode)
+                ENDIF
+                Check.Equal("WRITER", Alias())
+                Check.Equal(2, FoxRecNo())
+                Check.Equal(2, (INT)RecCount())
+                Check.False((LOGIC)DbRecordInfo(DBRI_LOCKED))
+                Check.Equal(expected, (INT)FieldGet(1))
+                DbSelectArea("edits")
+                Check.Equal(IIF(writerFirst, 2, 3), FoxRecNo())
+                Check.Equal("34", (STRING)GetFldState(-1))
+                Check.Equal(1, (INT)FieldGet(1))
+                FieldPut(1, 77)
+                Check.True(TableUpdate())
+                Check.Equal(3, FoxRecNo())
+                Check.Equal(3, (INT)RecCount())
+                GO 2
+                Check.Equal(expected, (INT)FieldGet(1))
+            FINALLY
+                TableRevert(TRUE, "edits")
+            END TRY
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingSharedAppendIsolation() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(3)
+            FieldPut(1, 44)
+            DbSelectArea("writer")
+            INSERT INTO writer VALUES (2)
+            DbSelectArea("edits")
+            Check.Equal(1, TableRevert())
+            Check.Equal(1, (INT)FieldGet(1))
+            DbAppend()
+            FieldPut(1, 77)
+            DbSelectArea("writer")
+            Check.True(CursorSetProp("Buffering", 5))
+            INSERT INTO writer VALUES (3)
+            Check.True(TableUpdate())
+            DbSelectArea("edits")
+            Check.Equal(1, TableRevert())
+            Check.True(Eof())
+            Check.Equal(4, FoxRecNo())
+        }, FALSE)
+
+    [Theory, InlineData(4, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingSharedAppendRevert(mode AS INT, allRows AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(mode)
+            DbAppend()
+            FieldPut(1, 77)
+            DbSelectArea("writer")
+            INSERT INTO writer VALUES (88)
+            DbSelectArea("edits")
+            // Revert before RECCOUNT has refreshed the physical tail.
+            Check.Equal(1, TableRevert(allRows))
+            Check.True(Eof())
+            Check.False(Bof())
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(0, (INT)FieldGet(1))
+            GO BOTTOM
+            Check.Equal(88, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingRevertOnlyAppend(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            DbAppend()
+            Check.Equal(1, TableRevert())
+            Check.True(Eof())
+            Check.False(Bof())
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(0, (INT)RecCount())
+        }, FALSE)
 END CLASS
 
 END NAMESPACE

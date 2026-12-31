@@ -333,7 +333,26 @@ PUBLIC CLASS XBasePredicateTests
         ENDIF
         RETURN TRUE
 
+    PRIVATE STATIC METHOD EvalActive() AS LOGIC
+        VAR field := TYPEOF(XSharp.RDD.Workarea):GetField("ActiveEval", BindingFlags.Instance | BindingFlags.NonPublic)
+        RETURN field:GetValue(RuntimeState.DataSession:CurrentWorkarea) != NULL
+
+    PRIVATE STATIC METHOD AppendMatch() AS LOGIC
+        IF RecNo() == 55
+            DbAppend()
+            FieldPut(1, 5)
+            DbGoTo(55)
+        ENDIF
+        RETURN TRUE
+
     PRIVATE STATIC METHOD VerifyDbEvalChanges(predicate AS CODEBLOCK) AS VOID
+        VAR activeCount := 0
+        Check.True(DbEval({|| activeCount += IIF(EvalActive(), 1, 0), FieldPut(1, 222)}, predicate))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.Equal(10, activeCount)
+        Check.False(EvalActive())
+        Check.True(DbEval({|| FieldPut(1, 5)}, {|| items->id = 222}))
+        Check.Equal(10, RuntimeState.Tally)
         Check.True(DbEval({|| ChangeFutureKey()}, predicate))
         Check.Equal(11, RuntimeState.Tally)
         DbGoTo(60)
@@ -669,6 +688,10 @@ PUBLIC CLASS XBasePredicateTests
                 Verify("items->id=5 .OR. items->other=1 .XOR. .NOT.items->id<5 .AND. items->other=2", ;
                     {|| items->id = 5 .OR. items->other = 1 .XOR. .NOT. items->id < 5 .AND. items->other = 2})
             NEXT
+            SetDeleted(FALSE)
+            Check.True(DbEval({|| AppendMatch()}, {|| items->id = 5}))
+            Check.Equal(12, RuntimeState.Tally)
+            Check.Equal(1026, (INT)LastRec())
         FINALLY
             SetDeleted(deletedSetting)
             SetCollation(collation)

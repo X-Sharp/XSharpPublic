@@ -41,7 +41,8 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         IF !ExpressionParser.TryParseBlock(block:ToString(), OUT VAR expression)
             RETURN NULL
         ENDIF
-        VAR stable := area:DbEvalGuard()
+        VAR plan := DbEvalPlan{}
+        VAR stable := area:DbEvalGuard(plan)
         IF stable == NULL
             RETURN NULL
         ENDIF
@@ -60,7 +61,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         VAR delta := RuntimeState.FloatDelta
         VAR vo13 := RuntimeState.CompilerOptionVO13
         VAR vo14 := RuntimeState.CompilerOptionVO14
-        VAR plan := DbEvalPlan{}
+        plan:Changed := { rec => bitmap:SetMatchState(rec, RecordBitmap.RecordMatchState.Match) }
         plan:Valid := { rec => Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, area) .AND. ;
             stable() .AND. area:RecNo == rec .AND. area:Alias == aliasName .AND. area:FieldAliasVersion == fieldVersion .AND. ;
             !area:HasActiveFilter .AND. !area:HasRelations .AND. DbTransactionManager.CurrentLevel == 0 .AND. ;

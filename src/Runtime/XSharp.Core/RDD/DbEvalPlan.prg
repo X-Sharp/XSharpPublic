@@ -15,6 +15,27 @@ INTERNAL SEALED CLASS DbEvalPlan
     INTERNAL Contains AS Func<INT, LOGIC>
     INTERNAL Advance AS Func<INT, INT>
     INTERNAL Valid AS Func<DWORD, LOGIC>
+    INTERNAL Parent AS DbEvalPlan
+    INTERNAL Changed AS Action<INT>
+    INTERNAL Generation AS INT64
+    INTERNAL Invalid AS LOGIC
+
+    // A nested action can affect every enclosing evaluation on this area.
+    // Header and EOF writes advance the stream without changing membership.
+    INTERNAL METHOD Written(before AS INT64, after AS INT64, record AS DWORD) AS VOID
+        VAR plan := SELF
+        DO WHILE plan != NULL
+            IF plan:Generation != before .OR. record > Int32.MaxValue
+                plan:Invalid := TRUE
+            ELSEIF !plan:Invalid
+                plan:Generation := after
+                IF record > 0
+                    plan:Changed((INT)record)
+                ENDIF
+            ENDIF
+            plan := plan:Parent
+        ENDDO
+        RETURN
 
     PRIVATE STATIC INITONLY provider := Resolve() AS Func<Workarea, ICodeblock, DbEvalPlan>
 

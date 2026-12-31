@@ -1209,7 +1209,12 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // The end of the file is marked by a single byte, with the end-of-file marker, an OEM code page character value of 26 (0x1A).
         VAR lOffset   := SELF:_getRecordPos(SELF:_RecCount +1)
         // Note FoxPro does not write EOF character for files with 0 records
-        RETURN _oStream:SafeSetPos(lOffset) .AND. _oStream:SafeWriteByte(26) .AND. _oStream:SafeSetLength(lOffset+1)
+        VAR before := IIF(SELF:ActiveEval == NULL, 0L, _oStream:Generation)
+        VAR ok := _oStream:SafeSetPos(lOffset) .AND. _oStream:SafeWriteByte(26) .AND. _oStream:SafeSetLength(lOffset+1)
+        IF ok
+            SELF:ActiveEval?:Written(before, _oStream:Generation, 0)
+        ENDIF
+        RETURN ok
 
 
         // Create a DBF File, based on the DbOpenInfo Structure
@@ -1564,8 +1569,11 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // Update the number of records
             SELF:_Header:RecCount := SELF:_RecCount
             TRY
+                VAR before := IIF(SELF:ActiveEval == NULL, 0L, _oStream:Generation)
                 ret := SELF:_Header:Write()
-
+                IF ret
+                    SELF:ActiveEval?:Written(before, _oStream:Generation, 0)
+                ENDIF
             CATCH ex AS Exception
                 SELF:_dbfError( ex, ERDD.WRITE, XSharp.Gencode.EG_WRITE )
                 ret := FALSE
@@ -1769,6 +1777,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 SELF:_wasChanged := TRUE
                 // Write Current Data Buffer
                 VAR offSet  := SELF:_getRecordPos(SELF:_RecNo)
+                VAR before := IIF(SELF:ActiveEval == NULL, 0L, _oStream:Generation)
 #ifdef INPUTBUFFER
                 isOK := _inBuffer:Write(offSet, SELF:_RecordBuffer, SELF:_RecordLength, OUT VAR failure)
                 IF !isOK
@@ -1782,6 +1791,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 IF isOK
                     // A subsequent header failure must not undo the keys of a written row.
                     SELF:_recordWritten := TRUE
+                    SELF:ActiveEval?:Written(before, _oStream:Generation, SELF:_RecNo)
                     TRY
                         // Don't forget to Update Header (nkok: only if changed!)
                         IF SELF:Shared

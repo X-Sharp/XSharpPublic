@@ -59,16 +59,17 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_storageContext:Writer == NULL .OR. !SELF:_storageContext:Writer:IsHot
 
         // A callback can edit a later row, commit it and return to the same record.
-        INTERNAL OVERRIDE METHOD DbEvalGuard() AS System.Func<LOGIC>
+        INTERNAL OVERRIDE PROPERTY EvalPending AS LOGIC GET SELF:IsHot
+        INTERNAL OVERRIDE METHOD DbEvalGuard(plan AS DbEvalPlan) AS System.Func<LOGIC>
             IF SELF:IsAttachedReader .OR. SELF:IsHot .OR. !SELF:IsOpen
                 RETURN NULL
             ENDIF
             VAR stream := SELF:Stream
-            VAR generation := stream:Generation
+            plan:Generation := stream:Generation
             VAR tag := SELF:CurrentOrder
             VAR descending := tag != NULL .AND. tag:Descending
-            RETURN { => SELF:IsOpen .AND. !SELF:IsHot .AND. Object.ReferenceEquals(stream, SELF:Stream) .AND. ;
-                stream:Generation == generation .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder) .AND. ;
+            RETURN { => SELF:IsOpen .AND. !plan:Invalid .AND. Object.ReferenceEquals(stream, SELF:Stream) .AND. ;
+                stream:Generation == plan:Generation .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder) .AND. ;
                 (tag == NULL .OR. (tag:IsOpen .AND. !tag:HasScope .AND. tag:Descending == descending)) }
 
         PRIVATE METHOD CheckIndexState(tag AS CdxTag) AS VOID
@@ -604,7 +605,16 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN isOk
             #endregion
         #region Pack, Zap
+        PRIVATE METHOD InvalidateEvaluations() AS VOID
+            VAR plan := SELF:ActiveEval
+            DO WHILE plan != NULL
+                plan:Invalid := TRUE
+                plan := plan:Parent
+            ENDDO
+            RETURN
+
         OVERRIDE METHOD Pack() AS LOGIC
+            SELF:InvalidateEvaluations()
             LOCAL isOk AS LOGIC
 
             isOk := SUPER:Pack()
@@ -614,6 +624,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN isOk
 
         OVERRIDE METHOD Zap() AS LOGIC
+            SELF:InvalidateEvaluations()
             LOCAL isOk AS LOGIC
 
             isOk := SUPER:Zap()

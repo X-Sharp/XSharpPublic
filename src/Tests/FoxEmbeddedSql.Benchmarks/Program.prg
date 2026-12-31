@@ -378,13 +378,13 @@ INTERNAL DELEGATE ProbePredicate(area AS XSharp.RDD.IRdd, expression AS XSharp.P
 INTERNAL DELEGATE BindPredicate(expression AS XSharp.Parsers.SqlExpressionContext, area AS XSharp.RDD.IRdd) AS XSharp.Parsers.SqlExpressionContext
 
 STATIC FUNCTION MeasureDbEval(predicate AS CODEBLOCK, expected AS INT, warmups AS INT, iterations AS INT, ;
-    writeFirst := FALSE AS LOGIC) AS VOID
-    Console.WriteLine("  DbEval " + predicate:ToString() + IIF(writeFirst, " edit first match", " order " + OrdName()))
+    writeMatches := FALSE AS LOGIC) AS VOID
+    Console.WriteLine("  DbEval " + predicate:ToString() + IIF(writeMatches, " edit all matches", " order " + OrdName()))
     FOREACH VAR disabled IN <LOGIC>{TRUE, FALSE}
         VAR count := 0
         LOCAL action := {|| count += 1} AS CODEBLOCK
-        IF writeFirst
-            action := {|| IIF(++count == 1, FieldPut(2, 3 - (INT)FieldGet(2)), 0)}
+        IF writeMatches
+            action := {|| count += 1, FieldPut(2, 3 - (INT)FieldGet(2))}
         ENDIF
         VAR elapsed := MeasureStatement({ =>
             count := 0

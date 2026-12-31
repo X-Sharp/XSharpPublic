@@ -153,7 +153,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         INTERNAL PROPERTY FieldAliasVersion AS INT AUTO GET PRIVATE SET
 
-        INTERNAL VIRTUAL METHOD DbEvalGuard() AS Func<LOGIC>
+        INTERNAL ActiveEval AS DbEvalPlan
+        INTERNAL VIRTUAL PROPERTY EvalPending AS LOGIC GET FALSE
+        INTERNAL VIRTUAL METHOD DbEvalGuard(plan AS DbEvalPlan) AS Func<LOGIC>
             RETURN NULL
 
         /// <inheritdoc />
@@ -167,6 +169,7 @@ BEGIN NAMESPACE XSharp.RDD
             LOCAL cbFor     AS ICodeblock
             LOCAL cbEval    AS ICodeblock
             LOCAL nTally    := 0 AS LONG
+            VAR outer := SELF:ActiveEval
             TRY
                 info:ScopeInfo:Compile(SELF)
                 cbWhile  := info:ScopeInfo:WhileBlock
@@ -193,6 +196,10 @@ BEGIN NAMESPACE XSharp.RDD
                 IF isOk .AND. !SELF:EoF .AND. cbFor != NULL .AND. !info:NoOptimize .AND. ;
                     info:ScopeInfo:RecId == NULL .AND. RuntimeState.Optimize .AND. SELF IS IDbIndexCapabilities
                     plan := DbEvalPlan.Create(SELF, cbFor)
+                    IF plan != NULL
+                        plan:Parent := outer
+                        SELF:ActiveEval := plan
+                    ENDIF
                 ENDIF
                 // Evaluate the first visited row normally to preserve the block's result type.
                 LOCAL first := TRUE AS LOGIC
@@ -206,7 +213,7 @@ BEGIN NAMESPACE XSharp.RDD
                             plan := NULL
                         ENDIF
                     ENDIF
-                    IF plan != NULL .AND. !first .AND. !plan:Contains((INT)current)
+                    IF plan != NULL .AND. !first .AND. !SELF:EvalPending .AND. !plan:Contains((INT)current)
                         lRecordOk := FALSE
                     ELSEIF cbFor != NULL
                         lRecordOk := (LOGIC) SELF:EvalBlock(cbFor)
@@ -233,16 +240,25 @@ BEGIN NAMESPACE XSharp.RDD
                         IF plan != NULL .AND. lRecordOk .AND. !plan:Valid(current)
                             plan := NULL
                         ENDIF
-                        IF plan != NULL .AND. plan:Advance != NULL .AND. !lLimit .AND. cbWhile == NULL
+                        // Normal navigation owns pending writes, including validation and RI callbacks.
+                        VAR pending := plan != NULL .AND. SELF:EvalPending
+                        IF !pending .AND. plan != NULL .AND. plan:Advance != NULL .AND. !lLimit .AND. cbWhile == NULL
                             isOk := SELF:Skip(plan:Advance((INT)current))
                         ELSE
                             isOk := SELF:Skip(1)
+                            IF pending .AND. isOk .AND. !plan:Valid(SELF:RecNo)
+                                plan := NULL
+                            ENDIF
+                        ENDIF
+                        IF current != 0 .AND. plan == NULL
+                            SELF:ActiveEval := outer
                         ENDIF
                     ENDIF
                 ENDDO
             CATCH ex as Exception
                 XSharp.RuntimeState.LastRddError := ex
             FINALLY
+                SELF:ActiveEval := outer
                 RuntimeState.Tally := nTally
             END TRY
             RETURN isOk

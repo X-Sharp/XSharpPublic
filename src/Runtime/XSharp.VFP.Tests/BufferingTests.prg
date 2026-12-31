@@ -568,5 +568,36 @@ CLASS BufferingTests
             Check.Equal(1, TableRevert(TRUE, "edits"))
         }, FALSE)
 
+
+    [Fact];
+    METHOD BufferingPendingChecks() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I CHECK id > 0, qty I CHECK qty > 0)
+            INSERT INTO edits VALUES (1, 1)
+            INSERT INTO edits VALUES (2, 2)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => FieldPut(1, -1) }):SubCode)
+            FieldPut(2, 4)
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => DbGoTo(1) }):SubCode)
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => FieldPut(2, -2) }):SubCode)
+            FieldPut(1, 3)
+            Check.False(TableUpdate())
+            FieldPut(2, 5)
+            Check.True(TableUpdate())
+            Check.ThrowsAny<Error>((Action){ =>
+                INSERT INTO edits VALUES (-1, 1)
+            })
+            Check.Equal(2, (INT)RecCount())
+            DbAppend()
+            FieldPut(1, 4)
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => DbGoTo(1) }):SubCode)
+            Check.Equal(-1, FoxRecNo())
+            FieldPut(2, 7)
+            GO TOP
+            Check.True(TableUpdate(1))
+            Check.Equal(3, (INT)RecCount())
+        }, FALSE)
+
 END CLASS
 END NAMESPACE

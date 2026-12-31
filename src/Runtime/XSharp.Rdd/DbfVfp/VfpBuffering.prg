@@ -21,12 +21,15 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL Identity AS INT
     INTERNAL OwnsLock AS LOGIC
     INTERNAL Validated AS LOGIC
-    INTERNAL InvalidField AS INT
+    INTERNAL PendingChecks AS HashSet<INT>
 
     INTERNAL METHOD Copy() AS VfpEdit
         VAR copy := (VfpEdit)SELF:MemberwiseClone()
         copy:Image := (BYTE[])SELF:Image:Clone()
         copy:States := (BYTE[])SELF:States:Clone()
+        IF SELF:PendingChecks != NULL
+            copy:PendingChecks := HashSet<INT>{SELF:PendingChecks}
+        ENDIF
         IF SELF:Memos != NULL
             copy:Memos := Dictionary<INT,OBJECT>{SELF:Memos}
         ENDIF
@@ -240,9 +243,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         IF !SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .OR. row:Validated
             RETURN
         ENDIF
-        IF row:InvalidField > 0
-            VAR field := (DbfColumn)SELF:_GetColumn(row:InvalidField)
-            SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
+        IF row:PendingChecks != NULL
+            FOREACH VAR position IN row:PendingChecks
+                VAR field := (DbfColumn)SELF:_GetColumn(position)
+                SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
+            NEXT
         ENDIF
         SELF:CheckRecordRule()
         VAR bag := SELF:CandidateBag()
@@ -302,6 +307,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
                     RETURN FALSE
                 ENDIF
             NEXT
+            IF SELF:HasWriteRules
+                SELF:CheckBufferedAppend(row, SELF:_appendValueAt == NULL .AND. SELF:_appendValues == NULL)
+            ENDIF
         CATCH ex AS Exception
             SELF:_ReportVfpWriteError(ex, "DBFVFP.Append")
             RETURN FALSE
@@ -314,6 +322,30 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
         ENDIF
         edits:Appended++
         RETURN SUPER:GoTo(number)
+
+    PRIVATE METHOD CheckBufferedAppend(row AS VfpEdit, blank AS LOGIC) AS VOID
+        SELF:_ruleBuffer := row:Image
+        SELF:_imageMemos := row:Memos
+        TRY
+            FOR VAR i := 1 TO SELF:FieldCount
+                VAR field := (DbfColumn)SELF:_GetColumn(i)
+                IF String.IsNullOrEmpty(field:RuleExpression)
+                    LOOP
+                ENDIF
+                IF blank
+                    // APPEND BLANK allows the caller to fill required fields before leaving.
+                    row:PendingChecks ??= HashSet<INT>{}
+                    row:PendingChecks:Add(i)
+                ELSE
+                    SELF:CheckRule(field:RuleExpression, field:RuleText, field:ColumnName, 1582u)
+                ENDIF
+            NEXT
+        FINALLY
+            SELF:_ruleBuffer := NULL
+            SELF:_imageMemos := NULL
+            SELF:_NullColumn?:GetValue(SELF:_RecordBuffer)
+        END TRY
+        RETURN
 
     PRIVATE METHOD SubmitAppend(row AS VfpEdit) AS LOGIC
         SELF:_appendAccepted := FALSE
@@ -520,9 +552,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             IF state == 0 .AND. position > 0
                 VAR column := (DbfColumn)SELF:_GetColumn(position)
                 IF !String.IsNullOrEmpty(column:RuleExpression)
-                    row:InvalidField := position
-                    SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
-                    row:InvalidField := 0
+                    TRY
+                        SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+                        row:PendingChecks?:Remove(position)
+                    CATCH
+                        row:PendingChecks ??= HashSet<INT>{}
+                        row:PendingChecks:Add(position)
+                        THROW
+                    END TRY
                 ENDIF
             ENDIF
             RETURN TRUE

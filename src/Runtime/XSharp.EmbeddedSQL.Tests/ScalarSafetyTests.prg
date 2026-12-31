@@ -240,8 +240,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     IF suffix == nested + ")"
                         Check.Empty(DifferentialTests.Calls)
                     ELSE
-                        // WITH BUFFERING is also evaluated during validation.
-                        Check.Equal(IIF(suffix:Contains("BUFFERING"), 6, 5), DifferentialTests.Calls:Count)
+                        // VFP evaluates a buffering hint once per statement, even for a correlated derived table.
+                        Check.Equal(IIF(suffix:Contains("BUFFERING"), 1, 5), DifferentialTests.Calls:Count)
                         Check.Equal(plans, SqlOptimizationCount("CorrelatedScalarCachePlans"))
                     ENDIF
                 NEXT

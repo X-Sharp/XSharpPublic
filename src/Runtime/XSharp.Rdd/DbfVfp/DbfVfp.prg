@@ -1139,7 +1139,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF SELF:RejectTransactionCommand("DBFVFP.Pack")
             RETURN FALSE
         ENDIF
-        IF SELF:DeleteOnClose .AND. SELF:BufferMode < 4
+        IF SELF:DeleteOnClose .AND. SELF:BufferMode < 4 .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
             SELF:_dbfError(1115u, Gencode.EG_UNSUPPORTED, "DBFVFP.Pack", FALSE)
             RETURN FALSE
         ENDIF

@@ -1618,7 +1618,8 @@ CLASS XSharp.CoreDb
     STATIC METHOD Unlock(uRecno AS OBJECT) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
-        VAR result := oRdd:UnLock(uRecno)
+        VAR result := IIF(RuntimeState.Dialect == XSharpDialect.FoxPro .AND. oRdd IS IVfpBufferedDml VAR fox, ;
+            fox:UnlockShared(uRecno), oRdd:UnLock(uRecno))
         RAISE RecordUnLocked IIF(uRecno == NULL, oRdd:RecNo, uRecno)
         RETURN result
         })

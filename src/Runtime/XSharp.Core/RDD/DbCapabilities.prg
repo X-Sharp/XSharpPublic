@@ -46,7 +46,10 @@ BEGIN NAMESPACE XSharp.RDD
     END INTERFACE
 
     INTERNAL INTERFACE IVfpBufferedDml INHERIT IVfpBuffering
+        PROPERTY HasCurrentLock AS LOGIC GET
         METHOD HasSiblingLock(record AS DWORD, fileLock AS LOGIC) AS LOGIC
+        METHOD UnlockShared(record AS OBJECT) AS LOGIC
+        METHOD PromoteLock(record AS DWORD) AS VOID
         METHOD PrepareBufferedWrite() AS LOGIC
         METHOD ReplaceRow(assignments AS Action) AS LOGIC
         METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID

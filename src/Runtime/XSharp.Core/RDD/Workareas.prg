@@ -360,8 +360,9 @@ ABSTRACT CLASS XSharp.RDD.Workareas
             FOREACH VAR pair IN RDDs
                 IF pair:Value  != NULL
                     TRY
-                            VAR oRdd := pair:Value
-                        lResult := lResult .AND. oRdd:UnLock(0)
+                        VAR oRdd := pair:Value
+                        lResult := lResult .AND. IIF(RuntimeState.Dialect == XSharpDialect.FoxPro .AND. ;
+                            oRdd IS IVfpBufferedDml VAR fox, fox:UnlockShared(NULL), oRdd:UnLock(0))
                     CATCH e AS Exception
                         RuntimeState.LastRddError := e
                     END TRY

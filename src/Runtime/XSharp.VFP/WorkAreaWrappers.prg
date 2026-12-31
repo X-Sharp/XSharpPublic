@@ -178,6 +178,8 @@ FUNCTION LUpdate(uArea IN USUAL) AS DATE
 
 STATIC FUNCTION LockVfpRecords(rdd AS IRdd, header AS IVfpHeaderLock, records AS STRING) AS LOGIC
     VAR acquired := System.Collections.Generic.List<DWORD>{}
+    VAR buffer := rdd ASTYPE IVfpBufferedDml
+    LOCAL held := NULL AS System.Collections.Generic.List<DWORD>
     VAR lockedHeader := FALSE
     VAR success := FALSE
     TRY
@@ -186,15 +188,19 @@ STATIC FUNCTION LockVfpRecords(rdd AS IRdd, header AS IVfpHeaderLock, records AS
                 RETURN FALSE
             ENDIF
             IF number == 0
-                IF !header:HasExplicitHeaderLock
+                IF !header:HasExplicitHeaderLock .AND. (buffer == NULL .OR. !buffer:HasSiblingLock(0, FALSE))
                     IF !header:SetExplicitHeaderLock(TRUE)
                         RETURN FALSE
                     ENDIF
                     lockedHeader := TRUE
                 ENDIF
             ELSE
-                VAR held := (LOGIC)rdd:RecInfo(DBRI_LOCKED, number, NULL)
-                IF held .AND. !(rdd IS IVfpBufferedDml VAR buffer .AND. buffer:BufferMode > 1)
+                IF (LOGIC)rdd:RecInfo(DBRI_LOCKED, number, NULL) .OR. ;
+                        (buffer != NULL .AND. buffer:HasSiblingLock((DWORD)number, FALSE))
+                    IF buffer != NULL
+                        held ??= System.Collections.Generic.List<DWORD>{}
+                        held:Add((DWORD)number)
+                    ENDIF
                     LOOP
                 ENDIF
                 VAR info := DbLockInfo{}
@@ -203,17 +209,25 @@ STATIC FUNCTION LockVfpRecords(rdd AS IRdd, header AS IVfpHeaderLock, records AS
                 IF !rdd:Lock(REF info)
                     RETURN FALSE
                 ENDIF
-                IF !held
-                    acquired:Add((DWORD)number)
-                ENDIF
+                acquired:Add((DWORD)number)
             ENDIF
         NEXT
+        // Promote existing edit locks only after every requested lock succeeded.
+        IF held != NULL
+            FOREACH VAR number IN held
+                buffer:PromoteLock(number)
+            NEXT
+        ENDIF
         success := TRUE
         RETURN TRUE
     FINALLY
         IF !success
             FOREACH VAR number IN acquired
-                rdd:UnLock(number)
+                IF buffer != NULL .AND. buffer:HasSiblingLock(number, FALSE)
+                    buffer:UnlockShared(number)
+                ELSE
+                    rdd:UnLock(number)
+                ENDIF
             NEXT
             IF lockedHeader
                 header:SetExplicitHeaderLock(FALSE)
@@ -229,7 +243,7 @@ FUNCTION __VfpUnlockRecord(record AS INT, area := NIL AS USUAL) AS LOGIC
             DbSelectArea(area)
         ENDIF
         IF record == 0 .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpHeaderLock VAR header
-            RETURN header:SetExplicitHeaderLock(FALSE)
+            RETURN IIF(IsFlocked(), XSharp.RT.Functions.DbUnLock(), header:SetExplicitHeaderLock(FALSE))
         ENDIF
         RETURN XSharp.RT.Functions.DbUnLock(record)
     FINALLY

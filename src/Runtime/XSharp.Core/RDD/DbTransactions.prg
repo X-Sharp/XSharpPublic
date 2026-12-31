@@ -701,7 +701,7 @@ BEGIN NAMESPACE XSharp.RDD
         // Work-area edits can exist without a physical transaction participant.
         PRIVATE METHOD FinishBuffers(rollback AS LOGIC) AS VOID
             FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
-                IF rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+                IF rdd IS IVfpBuffering VAR buffer .AND. SELF:IsParticipatingRdd(rdd) != NULL
                     buffer:FinishBufferLevel(SELF:_level, rollback)
                 ENDIF
             NEXT

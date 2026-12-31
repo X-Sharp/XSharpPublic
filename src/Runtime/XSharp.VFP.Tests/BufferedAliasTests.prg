@@ -202,6 +202,246 @@ CLASS BufferedAliasTests
             Check.Equal(44, (INT)CurVal("id"))
         }, FALSE)
 
+    PRIVATE STATIC METHOD CheckExternalLock(path AS STRING, available AS LOGIC) AS VOID
+        VAR session := RuntimeState.DataSession
+        VAR observer := DataSession{"external lock"}
+        VAR tries := RuntimeState.LockTries
+        TRY
+            RuntimeState.SetDataSession(observer)
+            RuntimeState.LockTries := 1
+            Check.True(DbUseArea(TRUE, "DBFVFP", path, "observer", TRUE, FALSE))
+            Check.Equal(available, (LOGIC)DbRLock(1))
+        FINALLY
+            observer:CloseAll()
+            RuntimeState.SetDataSession(session)
+            RuntimeState.LockTries := tries
+        END TRY
+
+    [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(4, FALSE), InlineData(4, TRUE)];
+    METHOD BufferingCloseLockOwner(mode AS INT, promote AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(mode)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            FieldPut(1, 44)
+            DbSelectArea("writer")
+            IF promote
+                Check.True(RLock())
+            ENDIF
+            Check.True(DbCloseArea("edits"))
+            Check.False(Used("edits"))
+            GO 1
+            Check.Equal(IIF(mode == 2, 44, 1), (INT)FieldGet(1))
+            Check.Equal(promote .OR. mode == 4, IsRLocked())
+            CheckExternalLock(path, !promote .AND. mode == 2)
+            DbUnlock()
+            Check.False(IsRLocked())
+            CheckExternalLock(path, TRUE)
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingDetachedLock(fileLock AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(4)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbSelectArea("writer")
+            Check.True(IIF(fileLock, FLock(), RLock()))
+            Check.True(DbCloseArea())
+            DbSelectArea(2)
+            CREATE CURSOR writer (name C(8))
+            DbSelectArea("edits")
+            Check.True(IIF(fileLock, IsFLocked(), IsRLocked()))
+            CheckExternalLock(path, FALSE)
+            FieldPut(1, 44)
+            Check.True(TableUpdate())
+            Check.Equal(44, (INT)CurVal("id"))
+            Check.True(DbUseArea(TRUE, "DBFVFP", path, "third", TRUE, FALSE))
+            Check.True(DbCloseArea("edits"))
+            Check.True(IIF(fileLock, IsFLocked(), IsRLocked()))
+            CheckExternalLock(path, FALSE)
+            Check.True(DbCloseArea())
+            CheckExternalLock(path, TRUE)
+        }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingUnlockFromSibling(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(mode)
+            Check.True(RLock())
+            FieldPut(1, 44)
+            DbSelectArea("writer")
+            Check.True(DbUnlock())
+            Check.Equal("WRITER", Alias())
+            Check.False(IsRLocked())
+            DbSelectArea("edits")
+            Check.False(IsRLocked())
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert())
+            Check.Equal(IIF(mode < 4, 44, 1), (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingExplicitReplaceLock(fileLock AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(1)
+            Check.True(IIF(fileLock, FLock(), RLock()))
+            REPLACE id WITH 42
+            Check.True(IIF(fileLock, IsFLocked(), IsRLocked()))
+            DbSelectArea("writer")
+            Check.True(DbUnlock())
+            Check.False(IsRLocked())
+            Check.False(IsFLocked())
+            GO 1
+            Check.Equal(42, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingRecordListFailure() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(4)
+            DbSelectArea("writer")
+            INSERT INTO writer VALUES (2)
+            DbSelectArea("edits")
+            FieldPut(1, 44)
+            Check.False(RLock("1,2,99", "writer"))
+            Check.True(IsRLocked(1))
+            Check.False(IsRLocked(2))
+            Check.Equal(1, TableRevert())
+            Check.False(IsRLocked(1))
+            FieldPut(1, 55)
+            Check.True(RLock("1,2", "writer"))
+            Check.Equal(1, TableRevert())
+            Check.True(IsRLocked(1))
+            Check.True(IsRLocked(2))
+            UNLOCK RECORD 2 IN edits
+            Check.True(IsRLocked(1))
+            Check.False(IsRLocked(2))
+            UNLOCK RECORD 1 IN writer
+            Check.False(IsRLocked(1))
+            Check.Equal("EDITS", Alias())
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingLockUpgrade(header AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(4, FALSE, FALSE, TRUE)
+            VAR number := IIF(header, 0, 1)
+            Check.True(RLock(IIF(header, "0", "1"), "writer"))
+            BEGIN TRANSACTION
+                Check.False(FLock())
+                Check.Equal(1594u, ((Error)RuntimeState.LastRddError):SubCode)
+                Check.True(IsRLocked(number))
+                DbUnlock()
+                Check.False(FLock())
+                Check.Equal(1594u, ((Error)RuntimeState.LastRddError):SubCode)
+            ROLLBACK
+            Check.True(IsRLocked(number))
+            Check.True(FLock())
+            Check.True(IsFLocked("writer"))
+            Check.False(IsRLocked(number))
+            UNLOCK RECORD 1 IN writer
+            Check.False(IsFLocked())
+        }, FALSE)
+
+    [Theory, InlineData(0), InlineData(1), InlineData(2)];
+    METHOD BufferingReacquireDetachedLock(kind AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(4, FALSE, FALSE, TRUE)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            BEGIN TRANSACTION
+                DbSelectArea("writer")
+                Check.True(IIF(kind == 2, FLock(), RLock(kind:ToString(), "writer")))
+                Check.True(DbUnlock())
+                Check.True(DbCloseArea("writer"))
+                DbSelectArea("edits")
+                IF kind == 2
+                    Check.True(FLock())
+                ELSE
+                    Check.False(RLock(kind:ToString() + ",99", "edits"))
+                    Check.False(IsRLocked(kind))
+                    Check.True(RLock(kind:ToString(), "edits"))
+                ENDIF
+            END TRANSACTION
+            Check.True(IIF(kind == 2, IsFLocked(), IsRLocked(kind)))
+            IF kind != 0
+                CheckExternalLock(path, FALSE)
+            ENDIF
+            Check.True(DbUnlock())
+            Check.False(IIF(kind == 2, IsFLocked(), IsRLocked(kind)))
+            CheckExternalLock(path, TRUE)
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingHeaderLockOwner() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(4)
+            Check.True(RLock("0,1", "writer"))
+            Check.True(IsRLocked(0))
+            Check.True(DbCloseArea("writer"))
+            Check.True(IsRLocked(0))
+            UNLOCK RECORD 0
+            Check.False(IsRLocked(0))
+            Check.True(IsRLocked(1))
+            DbUnlockAll()
+            Check.False(IsRLocked(1))
+        }, FALSE)
+
+    [Theory, InlineData(TRUE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(FALSE, FALSE)];
+    METHOD BufferingNoWriteLockRollback(fileLock AS LOGIC, preexisting AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(4, FALSE, FALSE, TRUE)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            FOR VAR depth := 1 TO 2
+                IF preexisting
+                    Check.True(IIF(fileLock, FLock(), RLock()))
+                ENDIF
+                BEGIN TRANSACTION
+                IF depth == 2
+                    BEGIN TRANSACTION
+                ENDIF
+                IF preexisting
+                    DbUnlock()
+                ELSE
+                    Check.True(IIF(fileLock, FLock(), RLock()))
+                ENDIF
+                Check.Equal(!preexisting, IIF(fileLock, IsFLocked(), IsRLocked()))
+                CheckExternalLock(path, FALSE)
+                ROLLBACK
+                Check.Equal(preexisting, IIF(fileLock, IsFLocked(), IsRLocked()))
+                IF depth == 2
+                    END TRANSACTION
+                ENDIF
+                CheckExternalLock(path, !preexisting)
+                DbUnlock()
+            NEXT
+        }, FALSE)
+
+    [Theory, InlineData(TRUE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(FALSE, FALSE)];
+    METHOD BufferingDetachedLockTransaction(fileLock AS LOGIC, publish AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(4, FALSE, FALSE, TRUE)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbSelectArea("writer")
+            Check.True(IIF(fileLock, FLock(), RLock()))
+            BEGIN TRANSACTION
+                DbSelectArea("edits")
+                FieldPut(1, 44)
+                Check.True(TableUpdate())
+                Check.True(DbCloseArea("writer"))
+                Check.True(IIF(fileLock, IsFLocked(), IsRLocked()))
+                Check.True(DbUnlock())
+                Check.False(IIF(fileLock, IsFLocked(), IsRLocked()))
+                CheckExternalLock(path, FALSE)
+            IF publish
+                END TRANSACTION
+            ELSE
+                ROLLBACK
+            ENDIF
+            Check.Equal(!publish, IIF(fileLock, IsFLocked(), IsRLocked()))
+            CheckExternalLock(path, publish)
+            Check.Equal(IIF(publish, 44, 1), (INT)FieldGet(1))
+            DbUnlockAll()
+            CheckExternalLock(path, TRUE)
+        }, FALSE)
+
     [Theory, InlineData(2, FALSE), InlineData(5, TRUE)];
     METHOD BufferingSiblingFileLockedAppend(mode AS INT, transactional AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

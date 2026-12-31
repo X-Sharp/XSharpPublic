@@ -119,6 +119,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 ELSE
                     ROLLBACK
                 ENDIF
+                CheckLockByte(probe, 2147483646, !commitChanges)
+                DbUnlock()
                 CheckLockByte(probe, 2147483646, FALSE)
                 XunitAssert.Equal(IIF(commitChanges, 3, 2), (INT)RecCount())
             }, FALSE)
@@ -203,8 +205,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
             RETURN
 
-        [Theory, InlineData(FALSE), InlineData(TRUE)];
-        PUBLIC METHOD BorrowHeader(commitChanges AS LOGIC) AS VOID
+        [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD BorrowHeader(commitChanges AS LOGIC, explicitLock AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 CREATE TABLE shared_rows FREE (id I)
                 VAR path := ReopenLockTable()
@@ -213,7 +215,9 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 XunitAssert.True(MakeTransactable())
                 BEGIN TRANSACTION
                 INSERT INTO shared_rows VALUES (1)
-                XunitAssert.True(RLock("0", "second"))
+                IF explicitLock
+                    XunitAssert.True(RLock("0", "second"))
+                ENDIF
                 INSERT INTO second VALUES (2)
                 CheckLockByte(probe, 2147483646, TRUE)
                 IF commitChanges
@@ -221,7 +225,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 ELSE
                     ROLLBACK
                 ENDIF
-                CheckLockByte(probe, 2147483646, FALSE)
+                XunitAssert.Equal(commitChanges .AND. explicitLock, IsRLocked(0, "second"))
+                CheckLockByte(probe, 2147483646, commitChanges .AND. explicitLock)
                 XunitAssert.True(RLock("0", "second"))
                 CheckLockByte(probe, 2147483646, TRUE)
                 UNLOCK RECORD 0 IN second

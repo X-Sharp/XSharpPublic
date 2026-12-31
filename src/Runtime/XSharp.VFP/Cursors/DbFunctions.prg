@@ -139,9 +139,15 @@ FUNCTION IsReadOnly( uArea ) AS LOGIC CLIPPER
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/isrlocked/*" />
 [FoxProFunction("ISRLOCKED", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION IsRlocked( nRecordNumber, uArea ) AS LOGIC CLIPPER
-    RETURN _DoInArea(uArea, { => (LOGIC) DbRecordInfo(DBRI_LOCKED, nRecordNumber) .OR. ;
-        (RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml VAR buffer .AND. ;
-            buffer:HasSiblingLock(IIF(IsNil(nRecordNumber), 0u, (DWORD)nRecordNumber), FALSE)) }, FALSE,__FUNCTION__,2)
+    RETURN _DoInArea(uArea, { =>
+        VAR rdd := RuntimeState.Workareas:CurrentWorkarea
+        VAR number := IIF(IsNil(nRecordNumber), rdd:RecNo, (DWORD)nRecordNumber)
+        IF number == 0 .AND. rdd IS IVfpHeaderLock VAR header
+            RETURN header:HasExplicitHeaderLock .OR. (rdd IS IVfpBufferedDml VAR fox .AND. fox:HasSiblingLock(0, FALSE))
+        ENDIF
+        RETURN (LOGIC)DbRecordInfo(DBRI_LOCKED, nRecordNumber) .OR. ;
+            (rdd IS IVfpBufferedDml VAR buffer .AND. buffer:HasSiblingLock(number, FALSE))
+    }, FALSE, __FUNCTION__, 2)
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/key/*" />
 [FoxProFunction("KEY", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];

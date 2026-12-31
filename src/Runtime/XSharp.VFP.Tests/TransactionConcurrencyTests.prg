@@ -540,8 +540,17 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                         ROLLBACK
                     ENDIF
                     DbSelectArea("borrower")
-                    XunitAssert.Equal(0, (INT)ALen(DbRLockList()))
+                    // Reacquiring the same record is explicit. Protection borrowed
+                    // from an unlocked FLOCK only lasts for this transaction.
+                    VAR retained := commitChanges .AND. !fileLock
+                    XunitAssert.Equal(retained, IsRLocked(1))
                     RuntimeState.SetDataSession(observer)
+                    IF retained
+                        XunitAssert.False(DbRLock(1))
+                        RuntimeState.SetDataSession(session)
+                        XunitAssert.True(DbUnlock())
+                        RuntimeState.SetDataSession(observer)
+                    ENDIF
                     XunitAssert.True(DbRLock(1))
                     DbGoTo(1)
                     XunitAssert.Equal(IIF(commitChanges, 2, 1), (INT)FieldGet(1))

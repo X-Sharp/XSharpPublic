@@ -537,8 +537,9 @@ FUNCTION __VfpInsertBlank(lBefore AS LOGIC) AS LOGIC
 FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
     VAR rdd := RuntimeState.Workareas:CurrentWorkarea
     VAR buffered := rdd IS XSharp.RDD.IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+    VAR held := !buffered .AND. rdd IS XSharp.RDD.IVfpBufferedDml VAR fox .AND. fox:HasCurrentLock
     IF rdd IS XSharp.RDD.IDbWriteRules VAR rules .AND. (buffered .OR. rules:HasWriteRules)
-        LOCAL ownsLock := !buffered .AND. rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) AS LOGIC
+        LOCAL ownsLock := !buffered .AND. !held .AND. rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) AS LOGIC
         IF ownsLock
             DbAutoLock()
         ENDIF
@@ -553,6 +554,8 @@ FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
                 rdd:UnLock(rdd:RecNo)
             ENDIF
         END TRY
+    ELSEIF held
+        assignments()
     ELSE
         DbAutoLock()
         TRY

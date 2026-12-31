@@ -387,6 +387,18 @@ END CLASS
             SELF:_rebuildStreams:Add(stream)
             RETURN
 
+        INTERNAL PROPERTY HasRecordLocks AS LOGIC GET SELF:_lockedRecords:Count != 0
+
+        INTERNAL METHOD RetainedLockOwner(record AS DWORD, fileLock AS LOGIC) AS DBFCDX
+            IF fileLock
+                RETURN SELF:_fileLockOwner
+            ENDIF
+            IF record == 0
+                RETURN SELF:_headerLockOwner
+            ENDIF
+            SELF:_lockedRecords:TryGetValue(record, OUT VAR owner)
+            RETURN owner
+
         INTERNAL METHOD HasRecordLock(recNo AS DWORD) AS LOGIC
             RETURN SELF:_lockedRecords:ContainsKey(recNo)
 

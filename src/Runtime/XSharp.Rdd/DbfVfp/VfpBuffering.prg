@@ -80,6 +80,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
     // A dirty entry row is restored even if the transaction only moved the pointer.
     // Otherwise rollback keeps the current position, bounded by the restored EOF.
     PUBLIC METHOD BeginBufferLevel(level AS INT) AS VOID
+        IF SELF:SharedBufferArea
+            SELF:BeginLockLevel(level)
+        ENDIF
         IF SELF:_edits != NULL .AND. !SELF:_EoF .AND. SELF:_edits:Rows:ContainsKey(SELF:_RecNo)
             SELF:BufferFrame(level - 1):Position := SELF:_RecNo
         ENDIF
@@ -104,6 +107,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         RETURN
 
     PUBLIC METHOD FinishBufferLevel(level AS INT, rollback AS LOGIC) AS VOID
+        IF SELF:SharedBufferArea
+            SELF:FinishLockLevel(level, rollback)
+        ENDIF
         VAR edits := SELF:_edits
         IF edits == NULL .OR. edits:Frames == NULL
             RETURN

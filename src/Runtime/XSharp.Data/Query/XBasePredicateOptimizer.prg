@@ -27,8 +27,15 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             RETURN NULL
         ENDIF
         VAR kind := block:GetType()
-        IF !(kind:IsSealed .AND. kind:IsDefined(TYPEOF(System.Runtime.CompilerServices.CompilerGeneratedAttribute), FALSE)) .AND. ;
-           !(block IS XSharp._Codeblock .AND. kind:FullName == "XSharp.MacroCompiler.UsualMacro.MacroCodeblock")
+        // MCompile returns the usual-based block directly. Workarea.Compile wraps
+        // the object-based macro. Other wrappers can supply unrelated source text.
+        IF block IS XSharp._Codeblock VAR macro
+            IF kind:FullName != "XSharp.MacroCompiler.UsualMacro.MacroCodeblock" .AND. ;
+               !(kind == TYPEOF(XSharp._Codeblock) .AND. ;
+                 macro:InnerBlock?:GetType():FullName == "XSharp.MacroCompiler.ObjectMacro.MacroCodeblock")
+                RETURN NULL
+            ENDIF
+        ELSEIF !kind:IsSealed .OR. !kind:IsDefined(TYPEOF(System.Runtime.CompilerServices.CompilerGeneratedAttribute), FALSE)
             RETURN NULL
         ENDIF
         IF !ExpressionParser.TryParseBlock(block:ToString(), OUT VAR expression)
@@ -51,11 +58,14 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         VAR mode := RuntimeState.CollationMode
         VAR collation := RuntimeState.GetValue<STRING>(Set.CollateFox)
         VAR delta := RuntimeState.FloatDelta
+        VAR vo13 := RuntimeState.CompilerOptionVO13
+        VAR vo14 := RuntimeState.CompilerOptionVO14
         VAR plan := DbEvalPlan{}
         plan:Valid := { rec => Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, area) .AND. ;
             stable() .AND. area:RecNo == rec .AND. area:Alias == aliasName .AND. area:FieldAliasVersion == fieldVersion .AND. ;
             !area:HasActiveFilter .AND. !area:HasRelations .AND. DbTransactionManager.CurrentLevel == 0 .AND. ;
             RuntimeState.Optimize .AND. RuntimeState.Deleted == deleted .AND. RuntimeState.Dialect == dialect .AND. ;
+            RuntimeState.CompilerOptionVO13 == vo13 .AND. RuntimeState.CompilerOptionVO14 == vo14 .AND. ;
             RuntimeState.Exact == exact .AND. RuntimeState.FloatDelta == delta .AND. RuntimeState.CollationMode == mode .AND. ;
             RuntimeState.GetValue<STRING>(Set.CollateFox) == collation }
         plan:Contains := { rec => bitmap:GetMatchState(rec) == RecordBitmap.RecordMatchState.Match }

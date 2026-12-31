@@ -66,9 +66,10 @@ BEGIN NAMESPACE XSharp.RDD
             VAR stream := SELF:Stream
             VAR generation := stream:Generation
             VAR tag := SELF:CurrentOrder
+            VAR descending := tag != NULL .AND. tag:Descending
             RETURN { => SELF:IsOpen .AND. !SELF:IsHot .AND. Object.ReferenceEquals(stream, SELF:Stream) .AND. ;
                 stream:Generation == generation .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder) .AND. ;
-                (tag == NULL .OR. (tag:IsOpen .AND. !tag:HasScope)) }
+                (tag == NULL .OR. (tag:IsOpen .AND. !tag:HasScope .AND. tag:Descending == descending)) }
 
         PRIVATE METHOD CheckIndexState(tag AS CdxTag) AS VOID
             IF SELF:IsAttachedReader

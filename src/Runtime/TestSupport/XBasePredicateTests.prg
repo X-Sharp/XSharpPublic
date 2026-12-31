@@ -324,6 +324,43 @@ PUBLIC CLASS XBasePredicateTests
         Check.Equal(count, Candidates(dotted):CountMatches())
         RETURN
 
+    // Move away, change a future key and return with the original record cold.
+    PRIVATE STATIC METHOD ChangeFutureKey() AS LOGIC
+        IF RecNo() == 55
+            DbGoTo(60)
+            FieldPut(1, 5)
+            DbGoTo(55)
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD VerifyDbEvalChanges(predicate AS CODEBLOCK) AS VOID
+        Check.True(DbEval({|| ChangeFutureKey()}, predicate))
+        Check.Equal(11, RuntimeState.Tally)
+        DbGoTo(60)
+        FieldPut(1, 10)
+        DbGoTop()
+        Check.True(DbEval({|| TRUE}, predicate, {|| ChangeFutureKey()}))
+        Check.Equal(11, RuntimeState.Tally)
+        DbGoTo(60)
+        FieldPut(1, 10)
+        DbGoTop()
+
+        // A nested evaluation moves the cursor. The outer skip starts there.
+        Check.True(DbEval({|| IIF(RecNo() == 55, DbEval({|| TRUE}, NIL, NIL, NIL, 250), TRUE)}, predicate))
+        Check.Equal(9, RuntimeState.Tally)
+        Check.True(Eof())
+        DbGoTo(55)
+        DbDelete()
+        DbGoTop()
+        SetDeleted(TRUE)
+        Check.True(DbEval({|| TRUE}, predicate))
+        Check.Equal(9, RuntimeState.Tally)
+        SetDeleted(FALSE)
+        DbGoTo(55)
+        DbRecall()
+        DbGoTop()
+        RETURN
+
     PRIVATE STATIC METHOD VerifyDbEval() AS VOID
         VAR counter := TYPEOF(RecordBitmap):Assembly:GetType("XSharp.Data.Query.QueryOptimizerDiagnostics", TRUE):GetField( ;
             "IndexEqualitySeeks", BindingFlags.Static | BindingFlags.NonPublic)
@@ -338,7 +375,21 @@ PUBLIC CLASS XBasePredicateTests
             Check.True((INT)counter:GetValue(NULL) > before, condition:ToString())
         NEXT
 
+        VAR area := RuntimeState.DataSession:CurrentWorkarea
+        VAR info := XSharp.RDD.Support.DbEvalInfo{}
+        info:ScopeInfo:ForExpression := "id = 5"
+        VAR compiled := (INT)counter:GetValue(NULL)
+        Check.True(area:DbEval(info))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True((INT)counter:GetValue(NULL) > compiled)
+
         VAR seeks := (INT)counter:GetValue(NULL)
+        RuntimeState.Optimize := FALSE
+        Check.True(DbEval({|| TRUE}, predicate))
+        Check.Equal(10, RuntimeState.Tally)
+        RuntimeState.Optimize := TRUE
+        Check.True(DbEval({|| TRUE}, XSharp._Codeblock{{|| TRUE}, "id = 5", FALSE, FALSE}))
+        Check.Equal(1024, RuntimeState.Tally)
         Check.True(DbEval({|| TRUE}, predicate, NIL, NIL, NIL, FALSE, TRUE))
         Check.Equal(10, RuntimeState.Tally)
         Check.True(DbEval({|| TRUE}, {|| FieldGet(1) = 5}))
@@ -366,7 +417,10 @@ PUBLIC CLASS XBasePredicateTests
         Check.Equal(10, RuntimeState.Tally)
         Check.True(Eof())
         OrdSetFocus(0)
-        DbGoTop()
+        Check.True(DbEval({|| FALSE}, {|| FIELD->id = 987}))
+        Check.Equal(0, RuntimeState.Tally)
+        Check.True(Eof())
+        VerifyDbEvalChanges(predicate)
         RETURN
 
     PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID

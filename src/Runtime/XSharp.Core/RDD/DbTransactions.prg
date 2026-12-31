@@ -419,6 +419,11 @@ BEGIN NAMESPACE XSharp.RDD
                     SELF:_outcome := DbTransactionOutcome.None
                 ENDIF
                 SELF:_level += 1
+                FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                    IF rdd IS IVfpBufferTransaction VAR buffer .AND. SELF:IsParticipatingRdd(rdd) != NULL
+                        buffer:BeginBufferLevel(SELF:_level)
+                    ENDIF
+                NEXT
             FINALLY
                 SELF:FinishTransition()
             END TRY

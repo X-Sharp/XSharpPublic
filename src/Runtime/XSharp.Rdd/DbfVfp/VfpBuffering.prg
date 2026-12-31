@@ -56,7 +56,7 @@ INTERNAL SEALED CLASS VfpEdits
     INTERNAL Rows := SortedDictionary<DWORD,VfpEdit>{} AS SortedDictionary<DWORD,VfpEdit>
 END CLASS
 
-PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
+PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess, IVfpBufferTransaction
     PRIVATE _edits AS VfpEdits
     PRIVATE _submittingAppend AS VfpEdit
     // A physical append can fail after publication, e.g. on header unlock.
@@ -64,17 +64,28 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
     PRIVATE _appendUncertain AS LOGIC
     PRIVATE _pendingUnlock AS DWORD
 
+    PRIVATE METHOD BufferFrame(index AS INT) AS VfpEditFrame
+        VAR edits := SELF:_edits
+        edits:Frames ??= VfpEditFrame[]{DbTransactionSession.MaxNestingLevel}
+        edits:Frames[index] ??= VfpEditFrame{}{Appended := edits:Appended, NextId := edits:NextId}
+        RETURN edits:Frames[index]
+
+    // A dirty entry row is restored even if the transaction only moved the pointer.
+    // Otherwise rollback keeps the current position, bounded by the restored EOF.
+    PUBLIC METHOD BeginBufferLevel(level AS INT) AS VOID
+        IF SELF:_edits != NULL .AND. !SELF:_EoF .AND. SELF:_edits:Rows:ContainsKey(SELF:_RecNo)
+            SELF:BufferFrame(level - 1):Position := SELF:_RecNo
+        ENDIF
+        RETURN
+
     // Remember each entry only on its first change at a level. Recording the
     // parent image here also handles edits first made in a nested transaction.
     PRIVATE METHOD SaveBuffer(record AS DWORD) AS VOID
         VAR edits := SELF:_edits
         edits:Keys := NULL
         IF SELF:IsParticipatingInTransaction
-            edits:Frames ??= VfpEditFrame[]{DbTransactionSession.MaxNestingLevel}
             FOR VAR index := 0 TO DbTransactionManager.CurrentLevel - 1
-                edits:Frames[index] ??= VfpEditFrame{}{Position := SELF:_RecNo, ;
-                    Appended := edits:Appended, NextId := edits:NextId}
-                VAR prior := edits:Frames[index]:Prior
+                VAR prior := SELF:BufferFrame(index):Prior
                 IF !prior:ContainsKey(record)
                     edits:Rows:TryGetValue(record, OUT VAR row)
                     prior:Add(record, row)
@@ -109,9 +120,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering, IVfpBufferAccess
             edits:Appended := frame:Appended
             edits:NextId := frame:NextId
             edits:Keys := NULL
-            SELF:_RecNo := frame:Position
-            SELF:_SetEOF(FALSE)
-            SELF:_SetBOF(FALSE)
+            IF frame:Position != 0
+                SELF:_RecNo := frame:Position
+                SELF:_SetEOF(FALSE)
+                SELF:_SetBOF(FALSE)
+            ENDIF
             SELF:_BufferValid := FALSE
         ENDIF
         RETURN

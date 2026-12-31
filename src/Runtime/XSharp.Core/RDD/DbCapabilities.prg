@@ -40,6 +40,10 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS System.Collections.Generic.List<INT>) AS LOGIC
     END INTERFACE
 
+    INTERNAL INTERFACE IVfpBufferTransaction
+        METHOD BeginBufferLevel(level AS INT) AS VOID
+    END INTERFACE
+
     INTERFACE IVfpBufferAccess
         METHOD CopyBufferSnapshot(target AS IRdd, copyRows AS Action) AS LOGIC
         METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC

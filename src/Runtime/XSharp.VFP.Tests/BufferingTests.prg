@@ -815,5 +815,63 @@ CLASS BufferingTests
             Check.Equal(IIF(descending, 1, 5), FoxRecNo())
         }, FALSE)
 
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingRollbackPosition(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            SET MULTILOCKS ON
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", mode))
+            GO TOP
+            BEGIN TRANSACTION
+                FieldPut(2, 31)
+                GO 2
+                FieldPut(2, 32)
+            ROLLBACK
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(22, (INT)FieldGet(2))
+            FOR VAR submit := 0 TO 1
+                GO TOP
+                BEGIN TRANSACTION
+                    DbAppend()
+                    FieldPut(2, 42)
+                    IF submit == 1
+                        Check.True(TableUpdate())
+                    ENDIF
+                ROLLBACK
+                Check.True(Eof())
+                Check.Equal(3, FoxRecNo())
+                Check.Equal(2, (INT)RecCount())
+            NEXT
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingRollbackDirtyEntry() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            INSERT INTO edits VALUES (2)
+            SET MULTILOCKS ON
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 5))
+            GO TOP
+            FieldPut(1, 10)
+            BEGIN TRANSACTION
+                GO 2
+            ROLLBACK
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(10, (INT)FieldGet(1))
+            DbAppend()
+            FieldPut(1, 30)
+            BEGIN TRANSACTION
+                GO TOP
+                Check.True(TableUpdate(1))
+            ROLLBACK
+            Check.Equal(-1, FoxRecNo())
+            Check.Equal(30, (INT)FieldGet(1))
+        }, FALSE)
 END CLASS
 END NAMESPACE

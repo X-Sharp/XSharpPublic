@@ -66,8 +66,7 @@ CLASS XBaseLexer INHERIT XLexer
                     ENDIF
                 ELSEIF t == XTokenType.ADDROF
                     IF SELF:Expect(c'@')
-                        t := XTokenType.ID
-                        SELF:Consume()
+                        t := IIF(SELF:ExpectIdStart(), XTokenType.ID, XTokenType.ATAT)
                     ENDIF
                 ELSEIF t == XTokenType.DQUOTE
                     t := XTokenType.STRING_CONST

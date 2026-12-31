@@ -72,10 +72,23 @@ PUBLIC CLASS XBasePredicateTests
     [Theory, InlineData(""), InlineData(" "), InlineData("a b"), InlineData("x &name"), InlineData("a->"), ;
         InlineData("f(1,)"), InlineData("f(,2)"), InlineData("f(1"), InlineData("()"), InlineData("!"), ;
         InlineData("1..2"), InlineData("1e"), InlineData("a OR"), InlineData("a=1=2"), InlineData("a IN (1,2)"), InlineData("(SELECT a FROM t)"), ;
+        InlineData("@@"), InlineData("items->@@"), InlineData("@@ "), InlineData("@@1"), InlineData("@@+x"), ;
+        InlineData("items->@@ = 1"), InlineData("f(@@, 2)"), InlineData(".T. AND @@"), ;
         InlineData("'unclosed"), InlineData("{^2025-01-01"), InlineData("id=1 && comment"), InlineData("a; b")];
     PUBLIC METHOD RequireCompleteExpression(source AS STRING) AS VOID
         Check.False(ExpressionParser.TryParse(source, OUT VAR expression))
         Check.Null(expression)
+        RETURN
+
+    [Theory, InlineData("@@FALSE", 0), InlineData("@@_field", 0), InlineData("items->@@and", 7)];
+    PUBLIC METHOD EscapedIdentifier(source AS STRING, offset AS INT) AS VOID
+        VAR name := (SqlNameExpressionContext)Parse(source)
+        VAR token := name:Tokens[name:Tokens:Count - 1]
+        Check.Equal(XTokenType.ID, token:Type)
+        Check.Equal(offset, token:Start)
+        Check.Equal(source:Length - offset, token:Length)
+        Check.Equal(source:Substring(offset), token:Text)
+        Check.Equal(source, name:ToString())
         RETURN
 
     [Fact];
@@ -236,6 +249,8 @@ PUBLIC CLASS XBasePredicateTests
             DbClearFilter()
             FOREACH VAR source IN <STRING>{"id = 5", "m->id = 5", "otherarea->id = 5", "items->missing = 5", ;
                     "id", ".NULL.", "items->id = .T.", "items->id = 2147483648", "items->id=1.5.AND..T.", ;
+                    "items->id = 0x", "items->id = 0b", "items->id = 0x0F", "items->id = 0b101", ;
+                    "items->id = 0xU", "items->id = 0bU", "items->id = 0x1L", "items->id = 0b1U", ;
                     "items->id = 1.5", "items->id = SomeCall()", "items->id + 1 = 2", "items.id = 5", ;
                     "items->id != 5", "items->id # 5", "items->id <> 5", "'x' $ items->label", ;
                     ".F. .AND. SomeCall()", ".T. OR items->id != 5", "SomeCall() XOR .T.", ;

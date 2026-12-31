@@ -105,16 +105,23 @@ PUBLIC CLASS XBasePredicateTests
     PRIVATE STATIC METHOD Verify(source AS STRING, block AS CODEBLOCK) AS VOID
         VAR expression := Parse(source)
         Check.NotNull(expression)
+        VAR original := expression:ToString()
         VAR rows := Candidates(expression)
         Check.True(rows != NULL, source)
-        Check.Equal(1024, rows:Length)
+        Check.Equal((INT)RecCount(), rows:Length)
+        VAR count := 0
         DbGoTop()
         DO WHILE !Eof()
             VAR included := rows:GetMatchState((INT)RecNo()) == RecordBitmap.RecordMatchState.Match
             Check.Equal((LOGIC)Eval(block), included)
+            IF included
+                count++
+            ENDIF
             DbSkip()
         ENDDO
-        Check.Equal(rows:CountMatches(), Candidates(expression):CountMatches())
+        Check.Equal(count, rows:CountMatches())
+        Check.Equal(count, Candidates(expression):CountMatches())
+        Check.Equal(original, expression:ToString())
         RETURN
 
     PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID
@@ -136,8 +143,14 @@ PUBLIC CLASS XBasePredicateTests
             VAR expression := Parse("items->id = 5")
             Check.Null(Candidates(expression))
             IF driver == "DBF" .OR. driver == "DBFNTX"
+                Check.Null(Candidates(Parse(".T.")))
                 RETURN
             ENDIF
+            // These folds need no tags. Unsafe field bindings must still decline.
+            Verify(".T..AND..NOT..N.", {|| .T. .AND. .NOT. .N.})
+            Verify(".y. .XOR. .T.", {|| .Y. .XOR. .T.})
+            Verify("items->id = 5 .AND. .F.", {|| items->id = 5 .AND. .F.})
+            Verify(".T. .OR. items->id = 5", {|| .T. .OR. items->id = 5})
             Check.True(OrdCreate(path + ".cdx", "byid", "id", {|| FieldGet(1)}, FALSE))
             Check.Null(Candidates(expression))
             OrdScope(0, 7)
@@ -148,12 +161,14 @@ PUBLIC CLASS XBasePredicateTests
             OrdSetFocus(0)
             RuntimeState.Optimize := FALSE
             Check.Null(Candidates(expression))
+            Check.Null(Candidates(Parse(".T.")))
             RuntimeState.Optimize := TRUE
             IF driver == "DBFCDX"
                 RuntimeState.FloatDelta := 0.1
                 Check.Null(Candidates(expression))
                 RuntimeState.FloatDelta := 0
                 Check.Null(Candidates(Parse("items->id = 0")))
+                Check.Null(Candidates(Parse(".NOT. items->id = 0")))
             ENDIF
             SetDeleted(TRUE)
             Check.Null(Candidates(expression))
@@ -163,7 +178,9 @@ PUBLIC CLASS XBasePredicateTests
             Check.Equal("items->id = 5", DbFilter())
             DbClearFilter()
             FOREACH VAR source IN <STRING>{"id = 5", "m->id = 5", "otherarea->id = 5", "items->missing = 5", ;
-                    "items->label = 1", "items->other = 3", "items->id = 5 .OR. items->other = 3"}
+                    "items->label = 1", "items->other = 3", "items->id = 5 .OR. items->other = 3", ;
+                    ".F. .AND. id = 5", "items->missing = 5 .OR. .T.", ".T. .OR. items->label = 1", ;
+                    ".NOT. (items->id = 5 .AND. items->other = 1)", "items->id = 5 .XOR. items->other = 1"}
                 VAR unsupported := Parse(source)
                 Check.NotNull(unsupported)
                 Check.Null(Candidates(unsupported))
@@ -175,6 +192,12 @@ PUBLIC CLASS XBasePredicateTests
             VAR longList := Parse(many:ToString())
             Check.NotNull(longList)
             Check.Null(Candidates(longList))
+            Check.Null(Candidates(Parse(".NOT. (" + many:ToString() + ")")))
+            Check.Null(Candidates(Parse(many:ToString():Replace(".OR.", ".XOR."))))
+            // Exercise the unused bits in the last bitmap word.
+            DbAppend()
+            FieldPut(1, 5)
+            FieldPut(2, 1)
             Check.True(OrdCreate(path + ".cdx", "byother", "other", {|| FieldGet(2)}, FALSE))
             FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
                 OrdDescend("byid",, descending)
@@ -191,6 +214,24 @@ PUBLIC CLASS XBasePredicateTests
                 Verify("items->id = 3 .OR. items->id = 7", {|| items->id = 3 .OR. items->id = 7})
                 Verify("(-7 <= items->id) .AND. items->id < 9", {|| (-7 <= items->id) .AND. items->id < 9})
                 Verify("items->other = 1 .AND. items->id > 3", {|| items->other = 1 .AND. items->id > 3})
+                Verify(".F..OR.items->id=5.AND..Y.", {|| .F. .OR. items->id = 5 .AND. .Y.})
+                Verify(".T. .AND. items->id=5 .OR. .F.", {|| .T. .AND. items->id = 5 .OR. .F.})
+                Verify("items->id=5 .XOR. .T.", {|| items->id = 5 .XOR. .T.})
+                Verify(".F. .XOR. items->id=5", {|| .F. .XOR. items->id = 5})
+                Verify(".NOT..NOT.items->id=5", {|| .NOT. .NOT. items->id = 5})
+                Verify(".NOT. items->id=987", {|| .NOT. items->id = 987})
+                Verify(".NOT.(items->id>=-50)", {|| .NOT. (items->id >= -50)})
+                Verify(".NOT.(items->id=3.OR.items->id=5)", {|| .NOT. (items->id = 3 .OR. items->id = 5)})
+                Verify(".NOT.(items->id>3 .AND. items->other=1)", {|| .NOT. (items->id > 3 .AND. items->other = 1)})
+                Verify("items->id>3 .AND. .NOT. items->other=1", {|| items->id > 3 .AND. .NOT. items->other = 1})
+                Verify("items->id=5.OR.items->other=1", {|| items->id = 5 .OR. items->other = 1})
+                Verify("items->id<5 .OR. items->id>=5", {|| items->id < 5 .OR. items->id >= 5})
+                Verify("items->id=5 .XOR. items->other=1", {|| items->id = 5 .XOR. items->other = 1})
+                Verify("items->id=5 .XOR. items->id=5", {|| items->id = 5 .XOR. items->id = 5})
+                Verify("items->id=5 .XOR. items->id=3", {|| items->id = 5 .XOR. items->id = 3})
+                Verify(".T. .XOR. items->id=5 .XOR. .N.", {|| .T. .XOR. items->id = 5 .XOR. .N.})
+                Verify("items->id=5 .OR. items->other=1 .XOR. .NOT.items->id<5 .AND. items->other=2", ;
+                    {|| items->id = 5 .OR. items->other = 1 .XOR. .NOT. items->id < 5 .AND. items->other = 2})
             NEXT
         FINALLY
             SetDeleted(deletedSetting)

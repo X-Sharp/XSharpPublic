@@ -114,6 +114,13 @@ PUBLIC CLASS RecordBitmap
         ENDIF
         RETURN
 
+    // Both operands cover the same physical records and have clear tail bits.
+    INTERNAL METHOD Xor(other AS RecordBitmap) AS VOID
+        FOR VAR i := 1 TO SELF:WordCount
+            SELF:_words[i] ~= other:_words[i]
+        NEXT
+        RETURN
+
     PUBLIC METHOD Not() AS VOID
         FOR VAR i := 1 TO SELF:WordCount
             SELF:_words[i] := ~SELF:_words[i]

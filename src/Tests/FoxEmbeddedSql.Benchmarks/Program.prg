@@ -122,6 +122,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreMultiTag", { warmup, runs => RushmoreMultiTagBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreNegatedResidual", { warmup, runs => RushmoreNegatedResidualBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreStandaloneNot", { warmup, runs => RushmoreStandaloneNotBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"XBaseLogical", { warmup, runs => XBaseLogicalBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIndexedOrDense", { warmup, runs => RushmoreIndexedOrBenchmark(18000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIndexedOrSparse", { warmup, runs => RushmoreIndexedOrBenchmark(20, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreTypedOr", { warmup, runs => RushmoreTypedOrBenchmark(warmup, runs) }})
@@ -370,6 +371,61 @@ STATIC FUNCTION MacroOverloadsBenchmark(warmups AS INT, iterations AS INT) AS VO
     measure("MOD(-5,3)", 1)
     measure("TRANSFORM(1,'99')", Transform(1,"99"))
     measure("XSharp.Core.Functions.MOD(-5,3)", -2)
+    RETURN
+
+INTERNAL DELEGATE ProbePredicate(area AS XSharp.RDD.IRdd, expression AS XSharp.Parsers.SqlExpressionContext, ;
+    rows OUT RecordBitmap) AS LOGIC
+
+STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR path := System.IO.Path.Combine(SetDefault(), "items.dbf")
+    IF !DbCreate(path, {{"id", "I", 4, 0}, {"grp", "I", 4, 0}}, "DBFVFP", TRUE, "items")
+        THROW Exception{"Cannot create predicate table"}
+    ENDIF
+    FOR VAR i := 1 TO 4096
+        DbAppend()
+        FieldPut(1, i % 64)
+        FieldPut(2, i % 4)
+    NEXT
+    IF !OrdCreate(path + ".cdx", "byid", "id", {|| FieldGet(1)}, FALSE) .OR. ;
+       !OrdCreate(path + ".cdx", "bygrp", "grp", {|| FieldGet(2)}, FALSE)
+        THROW Exception{"Cannot create predicate tags"}
+    ENDIF
+    OrdSetFocus(0)
+    SetDeleted(FALSE)
+    // Resolve the internal entry points and parse once, outside the measured probes.
+    VAR assembly := TYPEOF(RecordBitmap):Assembly
+    VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+    VAR parser := assembly:GetType("XSharp.Parsers.XBasePredicateParser", TRUE):GetMethod("TryParse", flags)
+    VAR methodInfo := assembly:GetType("XSharp.Data.Query.XBasePredicateOptimizer", TRUE):GetMethod("TryGetCandidates", flags)
+    VAR probe := (ProbePredicate)methodInfo:CreateDelegate(TYPEOF(ProbePredicate))
+    VAR area := RuntimeState.DataSession:CurrentWorkarea
+    LOCAL measure := { source, expected =>
+        Console.WriteLine("  " + source)
+        VAR tree := (XSharp.Parsers.SqlExpressionContext)parser:Invoke(NULL, <OBJECT>{source})
+        LOCAL bitmap AS RecordBitmap
+        VAR elapsed := MeasureStatement({ =>
+            FOR VAR n := 1 TO 20
+                IF !probe(area, tree, OUT bitmap)
+                    THROW Exception{"Predicate probe declined"}
+                ENDIF
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF bitmap:CountMatches() != expected
+                THROW Exception{"Incorrect predicate count"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  20 probes median {elapsed:F3} ms")
+    } AS Action<STRING, INT>
+    VAR previous := RuntimeState.Optimize
+    TRY
+        RuntimeState.Optimize := TRUE
+        measure("items->id=5", 64)
+        measure(".NOT..N. .AND. items->id=5 .OR. .F.", 64)
+        measure("items->id=5 .AND. .F.", 0)
+        measure("items->id=5 .XOR. items->grp=1", 960)
+    FINALLY
+        RuntimeState.Optimize := previous
+    END TRY
     RETURN
 
 STATIC FUNCTION BitmapAccessPrimitivesBenchmark(warmups AS INT, iterations AS INT) AS VOID

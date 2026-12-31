@@ -25,8 +25,11 @@ INTERNAL SEALED CLASS VfpEdit
     INTERNAL PendingChecks AS HashSet<INT>
     INTERNAL ProbeRow AS VfpEdit
 
-    INTERNAL METHOD Copy() AS VfpEdit
+    INTERNAL METHOD Copy(metadataOnly := FALSE AS LOGIC) AS VfpEdit
         VAR copy := (VfpEdit)SELF:MemberwiseClone()
+        IF metadataOnly
+            RETURN copy
+        ENDIF
         copy:Image := (BYTE[])SELF:Image:Clone()
         copy:States := (BYTE[])SELF:States:Clone()
         IF SELF:PendingChecks != NULL
@@ -83,9 +86,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     // Remember each entry only on its first change at a level. Recording the
     // parent image here also handles edits first made in a nested transaction.
-    PRIVATE METHOD SaveBuffer(record AS DWORD) AS VOID
+    PRIVATE METHOD SaveBuffer(record AS DWORD, validating := FALSE AS LOGIC) AS VOID
         VAR edits := SELF:_edits
-        edits:Keys := NULL
+        IF !validating
+            edits:Keys := NULL
+        ENDIF
         IF SELF:IsParticipatingInTransaction
             FOR VAR index := 0 TO DbTransactionManager.CurrentLevel - 1
                 VAR prior := SELF:BufferFrame(index):Prior
@@ -335,6 +340,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 ENDIF
             NEXT
             SELF:_NullColumn?:GetValue(row:Image)
+        ENDIF
+        IF SELF:IsParticipatingInTransaction
+            // A nested rollback can restore the same row held by the parent frame.
+            VAR frame := SELF:BufferFrame(DbTransactionManager.CurrentLevel - 1)
+            IF !frame:Prior:TryGetValue(SELF:_RecNo, OUT VAR prior) .OR. row == prior
+                SELF:SaveBuffer(SELF:_RecNo, TRUE)
+                row := row:Copy(TRUE)
+                SELF:_edits:Rows[SELF:_RecNo] := row
+            ENDIF
         ENDIF
         row:ProbeRow := NULL
         row:Validated := TRUE
@@ -693,7 +707,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
-        IF SELF:_validatingRule .OR. SELF:EoF .OR. position < 0 .OR. position > SELF:FieldCount
+        IF SELF:_validatingRule .OR. SELF:EoF .OR. position < IIF(state == 0, 0, -1) .OR. position > SELF:FieldCount
             RETURN FALSE
         ENDIF
         VAR record := SELF:_RecNo
@@ -721,7 +735,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 edits:Tag := tag
             ENDIF
             SELF:SaveBuffer(SELF:_RecNo)
-            IF state > 0
+            IF position == -1
+                FOR VAR i := 0 TO SELF:FieldCount
+                    row:States[i] := (BYTE)state
+                NEXT
+            ELSEIF state > 0
                 row:States[position] := (BYTE)state
             ENDIF
             row:OwnsLock := row:OwnsLock .OR. acquire
@@ -863,9 +881,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF state != 0 .AND. SELF:EoF
             RETURN state
         ENDIF
-        VAR exists := SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
-        IF state == 0 .OR. (!exists .AND. state == 1)
-            RETURN IIF(exists, (INT)row:States[position], 1)
+        IF state == 0
+            RETURN IIF(SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row), (INT)row:States[position], 1)
         ENDIF
         RETURN IIF(SELF:BufferChange(position, NULL, state), state, 0)
 
@@ -884,12 +901,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF !noFire .AND. !SELF:TryValidatePendingRow()
             THROW RuntimeState.LastRddError
         ENDIF
-        FOREACH VAR row IN SELF:_edits:Rows:Values
-            IF !row:Listed
-                LOOP
-            ENDIF
-            IF record == 0 .OR. (record > 0 .AND. (row:Identity > record .OR. row:Identity < 0)) .OR. ;
-                    (record < 0 .AND. row:Identity < record)
+        // Positive offsets count visible slots. Negative append IDs survive holes left by reverts.
+        FOREACH VAR item IN SELF:_edits:Rows
+            VAR row := item:Value
+            IF row:Listed .AND. IIF(record < 0, row:Identity < record, item:Key > (DWORD)record)
                 RETURN row:Identity
             ENDIF
         NEXT

@@ -1068,5 +1068,100 @@ CLASS BufferingTests
             FieldPut(2, 20)
             Check.True(TableUpdate())
         }, FALSE)
+
+    [Fact];
+    METHOD BufferingAllFieldStates() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            Check.True(SetFldState("qty", 1))
+            Check.Equal("111", (STRING)GetFldState(-1))
+            Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
+            Check.Equal(1, (INT)GetNextModified(0))
+            Check.Equal(1, TableRevert())
+            Check.True(SetFldState(-1, 2))
+            Check.Equal("222", (STRING)GetFldState(-1))
+            Check.False(Deleted())
+            Check.Equal(1, (INT)GetNextModified(0))
+            Check.True(SetFldState(-1, 1))
+            Check.Equal("111", (STRING)GetFldState(-1))
+            Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => SetFldState(-1, 3) }):SubCode)
+            Check.True(TableUpdate())
+            DbAppend()
+            Check.True(SetFldState(-1, 4))
+            Check.Equal("444", (STRING)GetFldState(-1))
+            Check.False(Deleted())
+            Check.True(SetFldState(-1, 3))
+            Check.Equal("333", (STRING)GetFldState(-1))
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => SetFldState(-1, 1) }):SubCode)
+            Check.Equal(-1, (INT)GetNextModified(0))
+            Check.Equal(1, TableRevert())
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingAppendEnumeration() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            INSERT INTO edits VALUES (2)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            FOR VAR id := 3 TO 5
+                DbAppend()
+                FieldPut(1, id)
+            NEXT
+            Check.Equal(-1, (INT)GetNextModified(2))
+            Check.Equal(-2, (INT)GetNextModified(3))
+            Check.Equal(-3, (INT)GetNextModified(4))
+            Check.Equal(0, (INT)GetNextModified(5))
+            DbGoTo(-2)
+            Check.Equal(1, TableRevert())
+            Check.Equal(-3, (INT)GetNextModified(3))
+            Check.Equal(-3, (INT)GetNextModified(-1))
+            Check.Equal(-3, (INT)GetNextModified(-2))
+            Check.Equal(0, (INT)GetNextModified(4))
+            Check.Equal(0, (INT)GetNextModified(-3))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingRollbackValidation() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            INSERT INTO edits VALUES (2, 20)
+            INDEX ON qty TAG qty
+            SET MULTILOCKS ON
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", 5))
+            GO TOP
+            FieldPut(2, 17)
+            BEGIN TRANSACTION
+                BEGIN TRANSACTION
+                    GO 2
+                    Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
+                ROLLBACK
+                Check.Equal(1, FoxRecNo())
+                Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
+                GO 2
+            ROLLBACK
+            Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(17, (INT)FieldGet(2))
+            Check.Equal("112", (STRING)GetFldState(-1))
+            Check.Equal(1, (INT)GetNextModified(0))
+            FieldPut(2, 19)
+            Check.True(IndexSeek(17, FALSE))
+            BEGIN TRANSACTION
+                GO 2
+                Check.True(IndexSeek(19, FALSE))
+            ROLLBACK
+            Check.Equal(19, (INT)FieldGet(2))
+            Check.True(IndexSeek(17, FALSE))
+            Check.False(IndexSeek(19, FALSE))
+            Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
+        }, FALSE)
 END CLASS
 END NAMESPACE

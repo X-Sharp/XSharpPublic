@@ -311,11 +311,14 @@ PUBLIC CLASS XBasePredicateTests
             RuntimeState.FloatDelta := 0
             VAR kind := IIF(driver == "DBFVFP", "I", "N")
             VAR width := IIF(driver == "DBFVFP", 4, 9)
-            Check.True(DbCreate(path, {{"id", kind, width, 0}, {"other", kind, width, 0}, {"label", "C", 10, 0}}, driver, TRUE, "items"))
+            Check.True(DbCreate(path, {{"id", kind, width, 0}, {"other", kind, width, 0}, {"label", "C", 10, 0}, ;
+                {"qty", "N", 12, 2}, {"dayval", "D", 8, 0}}, driver, TRUE, "items"))
             FOR VAR i := 1 TO 1024
                 DbAppend()
                 FieldPut(1, (i % 101) - 50)
                 FieldPut(2, i % 4)
+                FieldPut(4, IIF(i % 2 == 0, 1.14, -1.36))
+                FieldPut(5, DATE{2024, 2, 27} + i % 4)
             NEXT
             DbGoTop()
             VAR expression := Parse("items->id = 5")
@@ -402,7 +405,24 @@ PUBLIC CLASS XBasePredicateTests
             FieldPut(1, 5)
             FieldPut(2, 1)
             Check.True(OrdCreate(path + ".cdx", "byother", "other", {|| FieldGet(2)}, FALSE))
+            Check.True(OrdCreate(path + ".cdx", "byqty", "qty", {|| FieldGet(4)}, FALSE))
+            Check.True(OrdCreate(path + ".cdx", "byday", "dayval", {|| FieldGet(5)}, FALSE))
             OrdSetFocus(0)
+            Check.Null(Candidates(Parse("qty = -0.00")))
+            Check.Null(Candidates(Parse("qty = 9007199254740992.0")))
+            Check.Null(Candidates(Parse("qty = {^2024-02-29}")))
+            Check.Null(Candidates(Parse("dayval = {^2023-02-29}")))
+            Check.Null(Candidates(Parse("dayval = {^2024-02-29 12:00:00}")))
+            Check.Null(Candidates(Parse("dayval = 2024")))
+            Verify("qty = 1.14", {|| FIELD->qty = 1.14})
+            Verify("qty <> -1.36", {|| FIELD->qty <> -1.36})
+            Verify("-1.36 <= qty AND qty < 1.14", {|| -1.36 <= FIELD->qty .AND. FIELD->qty < 1.14})
+            Verify("qty = 1.145", {|| FIELD->qty = 1.145})
+            Verify("dayval = {^2024-02-29}", {|| FIELD->dayval = DATE{2024, 2, 29}})
+            Verify("{^2024-02-28} <= dayval AND dayval < {^2024-03-01}", ;
+                {|| DATE{2024, 2, 28} <= FIELD->dayval .AND. FIELD->dayval < DATE{2024, 3, 1}})
+            Verify("dayval < {^2024-03-01} AND qty = 1.14", ;
+                {|| FIELD->dayval < DATE{2024, 3, 1} .AND. FIELD->qty = 1.14})
             VerifyFieldNames(path, driver, kind, width)
             FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
                 OrdDescend("byid",, descending)

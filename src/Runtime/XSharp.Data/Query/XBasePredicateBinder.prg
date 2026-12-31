@@ -9,12 +9,13 @@ USING System.Collections.Generic
 USING XSharp.Parsers
 USING XSharp.RDD
 USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.Data.Query
 
 // Execution-local values are never written into the parsed expression.
 INTERNAL SEALED CLASS XBaseBoundValue INHERIT SqlLiteralExpressionContext
-    INTERNAL Value AS USUAL
+    INTERNAL Key AS OBJECT
 END CLASS
 
 INTERNAL STATIC CLASS XBasePredicateBinder
@@ -108,25 +109,52 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             ENDIF
         ENDIF
         VAR name := (SqlNameExpressionContext)IIF(fieldOnLeft, lhs, rhs)
-        VAR bound := BindField(name, rdd, pos)
+        VAR field := rdd:GetField(pos)
+        VAR bound := BindField(name, rdd, field)
         IF bound == NULL
             RETURN NULL
         ENDIF
         VAR operand := IIF(fieldOnLeft, rhs, lhs)
-        IF operand IS SqlNameExpressionContext VAR variable
-            IF !TryValue(variable, rdd, values, REF memory, OUT VAR raw) .OR. UsualType(raw) != __UsualType.Long
+        IF (field:FieldType == DbFieldType.Integer .OR. field:FieldType == DbFieldType.Number) .AND. ;
+           ExpressionAnalysis.TryExtractIntLiteral(operand, OUT VAR _)
+            IF !negate .AND. bound == name
+                RETURN cmp
+            ENDIF
+        ELSE
+            LOCAL raw AS USUAL
+            IF operand IS SqlNameExpressionContext VAR variable
+                IF !TryValue(variable, rdd, values, REF memory, OUT raw) .OR. !MatchesType(field, raw)
+                    RETURN NULL
+                ENDIF
+            ELSEIF field:FieldType == DbFieldType.Date .AND. operand IS SqlLiteralExpressionContext VAR literal .AND. ;
+                   ExpressionAnalysis.TryDateLiteral(literal, OUT VAR day)
+                raw := DATE{day}
+            ELSEIF field:FieldType == DbFieldType.Number .AND. field:Decimals > 0 .AND. ;
+                   ExpressionAnalysis.TryDecimalLiteral(operand, OUT VAR number)
+                raw := number
+            ELSE
                 RETURN NULL
             ENDIF
-            operand := XBaseBoundValue{}{Value := raw}
-        ELSEIF !ExpressionAnalysis.TryExtractIntLiteral(operand, OUT VAR _)
-            RETURN NULL
-        ELSEIF !negate .AND. bound == name
-            RETURN cmp
+            IF !SqlSelectIndexTerms.SelectKeyValue(field, raw, OUT VAR key)
+                RETURN NULL
+            ENDIF
+            operand := XBaseBoundValue{}{Key := key}
         ENDIF
         VAR token := IIF(negate, XToken{NULL, XTokenType.EQ, 0, 0, NULL, XChannel.Default}, cmp:Op)
         LOCAL comparison := SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, operand), Op := token, ;
             Right := IIF(fieldOnLeft, operand, bound)} AS SqlExpressionContext
         RETURN IIF(negate, Negate(comparison), comparison)
+
+    PRIVATE STATIC METHOD MatchesType(field AS RddFieldInfo, value AS USUAL) AS LOGIC
+        SWITCH field:FieldType
+        CASE DbFieldType.Integer
+            RETURN UsualType(value) == __UsualType.Long
+        CASE DbFieldType.Number
+            RETURN UsualType(value) == __UsualType.Long .OR. UsualType(value) == __UsualType.Float
+        CASE DbFieldType.Date
+            RETURN UsualType(value) == __UsualType.Date
+        END SWITCH
+        RETURN FALSE
 
     PRIVATE STATIC METHOD TryValue(name AS SqlNameExpressionContext, rdd AS IRdd, ;
         values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>, value OUT USUAL) AS LOGIC
@@ -161,14 +189,10 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         ENDIF
         RETURN 0
 
-    PRIVATE STATIC METHOD BindField(name AS SqlNameExpressionContext, rdd AS IRdd, pos AS INT) AS SqlExpressionContext
-        VAR field := rdd:GetField(pos)
-        // Classic DBFCDX stores integral values in Numeric columns. The
-        // shared key binder also rejects signed-zero boundaries for these.
+    PRIVATE STATIC METHOD BindField(name AS SqlNameExpressionContext, rdd AS IRdd, field AS RddFieldInfo) AS SqlExpressionContext
         VAR integral := field:FieldType == DbFieldType.Integer .AND. field:Length == 4
-        VAR numericKey := field:FieldType == DbFieldType.Number .AND. field:Decimals == 0 .AND. ;
-            field:Length <= 9 .AND. RuntimeState.FloatDelta == 0
-        IF field:IsNullable .OR. !(integral .OR. numericKey)
+        VAR numericKey := field:FieldType == DbFieldType.Number .AND. RuntimeState.FloatDelta == 0
+        IF field:IsNullable .OR. !(integral .OR. numericKey .OR. field:FieldType == DbFieldType.Date)
             RETURN NULL
         ENDIF
 
@@ -177,7 +201,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         IF physical .AND. String.Equals(name:Table, rdd:Alias, StringComparison.OrdinalIgnoreCase)
             RETURN name
         ENDIF
-        IF !physical .AND. rdd:FieldIndex(field:Name) != pos
+        IF !physical .AND. rdd:FieldIndex(field:Name) != field:Ordinal
             RETURN NULL
         ENDIF
         RETURN SqlNameExpressionContext{}{Table := rdd:Alias, Name := field:Name, Tokens := name:Tokens}

@@ -93,7 +93,8 @@ INTERNAL STRUCTURE SqlIndexBinding
         value := NULL
         IF SELF:IsStandalone
             IF expression IS XBaseBoundValue VAR bound
-                RETURN SqlSelectIndexTerms.SelectKeyValue(field, bound:Value, OUT value)
+                value := bound:Key
+                RETURN TRUE
             ENDIF
             RETURN ExpressionAnalysis.TryExtractIntLiteral(expression, OUT VAR number) .AND. ;
                 SqlSelectIndexTerms.SelectKeyValue(field, number, OUT value)

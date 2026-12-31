@@ -37,6 +37,24 @@ INTERNAL STATIC CLASS ExpressionAnalysis
         ENDIF
         RETURN TRUE
 
+    INTERNAL STATIC METHOD TryDateLiteral(literal AS SqlLiteralExpressionContext, day OUT DateTime) AS LOGIC
+        day := DateTime.MinValue
+        RETURN literal:Token:Type == XTokenType.DATE_CONST .AND. ;
+            DateTime.TryParseExact(literal:Token:Text, "'{^'yyyy-M-d'}'", CultureInfo.InvariantCulture, DateTimeStyles.None, OUT day)
+
+    INTERNAL STATIC METHOD TryDecimalLiteral(expression AS SqlExpressionContext, number OUT REAL8) AS LOGIC
+        number := 0
+        VAR literal := IndexLiteral(expression, TRUE)
+        IF literal == NULL .OR. literal:Token:Type != XTokenType.NUMERIC_CONST .OR. ;
+           !literal:Token:Text:Contains(".") .OR. ;
+           !Double.TryParse(literal:Token:Text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, OUT number)
+            RETURN FALSE
+        ENDIF
+        IF expression IS SqlPrefixExpressionContext VAR prefix .AND. prefix:Op:Type == XTokenType.MINUS
+            number := -number
+        ENDIF
+        RETURN TRUE
+
     INTERNAL STATIC METHOD CanonicalOperator(op AS XTokenType) AS XTokenType
         SWITCH op
         CASE XTokenType.POUND

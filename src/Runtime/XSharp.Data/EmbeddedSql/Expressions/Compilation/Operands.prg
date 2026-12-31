@@ -138,9 +138,7 @@ INTERNAL PARTIAL STATIC CLASS SqlExpressionExecutor
                     ENDIF
                     RETURN SqlExpressionPlan.ForLiteral(DATE{})
                 ENDIF
-                IF literal:Token:Type == XTokenType.DATE_CONST .AND. ;
-                   DateTime.TryParseExact(text, "'{^'yyyy-M-d'}'", System.Globalization.CultureInfo.InvariantCulture, ;
-                       System.Globalization.DateTimeStyles.None, OUT VAR day)
+                IF ExpressionAnalysis.TryDateLiteral(literal, OUT VAR day)
                     RETURN SqlExpressionPlan.ForLiteral(DATE{day})
                 ENDIF
             END SWITCH

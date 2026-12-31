@@ -266,22 +266,26 @@ BEGIN NAMESPACE XSharp.Core.Tests
         [Fact];
         PUBLIC METHOD SqlOptimizeExpressionIndexes_IsThreadLocal() AS VOID
             VAR original := RuntimeState.SqlOptimizeExpressionIndexes
+            VAR trust := RuntimeState.SqlTrustExpressionIndexes
             VAR temporary := RuntimeState.SqlOptimizeTemporaryIndexes
             VAR session := RuntimeState.DataSession
             VAR defaults := FALSE
             VAR afterSwitch := FALSE
             TRY
                 RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                RuntimeState.SqlTrustExpressionIndexes := TRUE
                 RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
                 VAR worker := Thread{ThreadStart{ { =>
-                    defaults := !RuntimeState.SqlOptimizeExpressionIndexes .AND. RuntimeState.SqlOptimizeTemporaryIndexes
+                    defaults := !RuntimeState.SqlTrustExpressionIndexes .AND. !RuntimeState.SqlOptimizeExpressionIndexes .AND. RuntimeState.SqlOptimizeTemporaryIndexes
                     RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
                     RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VAR previous := RuntimeState.SetDataSession(session)
                     TRY
-                        afterSwitch := RuntimeState.SqlOptimizeExpressionIndexes .AND. !RuntimeState.SqlOptimizeTemporaryIndexes
+                        afterSwitch := RuntimeState.SqlTrustExpressionIndexes .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. !RuntimeState.SqlOptimizeTemporaryIndexes
                         RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
                         RuntimeState.SqlOptimizeExpressionIndexes := FALSE
+                        RuntimeState.SqlTrustExpressionIndexes := FALSE
                     FINALLY
                         RuntimeState.SetDataSession(previous)
                     END TRY
@@ -291,9 +295,11 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 Assert.True(defaults)
                 Assert.True(afterSwitch)
                 Assert.True(RuntimeState.SqlOptimizeExpressionIndexes)
+                Assert.True(RuntimeState.SqlTrustExpressionIndexes)
                 Assert.False(RuntimeState.SqlOptimizeTemporaryIndexes)
             FINALLY
                 RuntimeState.SqlOptimizeExpressionIndexes := original
+                RuntimeState.SqlTrustExpressionIndexes := trust
                 RuntimeState.SqlOptimizeTemporaryIndexes := temporary
             END TRY
         END METHOD

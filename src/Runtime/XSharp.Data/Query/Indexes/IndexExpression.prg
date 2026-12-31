@@ -17,6 +17,8 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.Data.Query
 
 INTERNAL STATIC CLASS SqlIndexExpression
+    INTERNAL STATIC PROPERTY Trusted AS LOGIC GET RuntimeState.SqlOptimizeExpressionIndexes .AND. RuntimeState.SqlTrustExpressionIndexes
+
     INTERNAL STATIC METHOD TokenizeMeaningful(exprText AS STRING) AS List<XToken>
         VAR result := List<XToken>{}
         IF String.IsNullOrWhiteSpace(exprText)
@@ -177,7 +179,7 @@ INTERNAL STATIC CLASS SqlIndexExpression
                     LOOP
                 ENDIF
                 LOCAL argCount := CountCallArguments(tokens, i + 1) AS INT
-                IF !(wholeKey .AND. tok:Type == XTokenType.ID) .AND. !SqlFunctionClassification.IsPureFunction(tok:Type, argCount)
+                IF !(wholeKey .AND. Trusted .AND. tok:Type == XTokenType.ID) .AND. !SqlFunctionClassification.IsPureFunction(tok:Type, argCount)
                     RETURN FALSE
                 ENDIF
                 LOOP

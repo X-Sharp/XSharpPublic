@@ -178,7 +178,7 @@ INTERNAL PARTIAL STATIC CLASS SqlJoinPlanner
 
         // Keep the full predicates even when only a prefix supplies lookup keys.
         VAR opaque := effectiveScope:HasVolatileExpressions .AND. SqlTemporaryIndexStore.Enabled .AND. ;
-            RuntimeState.SqlOptimizeExpressionIndexes .AND. effectiveScope:Parent == NULL .AND. selectCtx:WhereClause == NULL
+            SqlIndexExpression.Trusted .AND. effectiveScope:Parent == NULL .AND. selectCtx:WhereClause == NULL
         IF EmbeddedSqlRuntimeOptions.OptimizationsEnabled() .AND. (!effectiveScope:HasVolatileExpressions .OR. opaque) .AND. ;
            !selectCtx:HasNestedJoinGroups .AND. ;
            tableNames:Count == 2 .AND. selectCtx:Joins:Count == 1 .AND. ;

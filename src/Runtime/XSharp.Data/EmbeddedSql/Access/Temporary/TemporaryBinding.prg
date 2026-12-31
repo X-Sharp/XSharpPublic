@@ -23,7 +23,7 @@ END CLASS
 
 INTERNAL STATIC CLASS SqlTemporaryBinding
     PRIVATE STATIC METHOD TemporaryOperand(expr AS SqlExpressionContext, aliases AS SqlAliasScope) AS STRING
-        IF RuntimeState.SqlOptimizeExpressionIndexes .AND. expr IS SqlSimpleExpressionContext
+        IF SqlIndexExpression.Trusted .AND. expr IS SqlSimpleExpressionContext
             RETURN "X"
         ENDIF
         RETURN SqlExpressionSafety.SafeOperandType(expr, aliases, SqlPredicateUse.Candidate)
@@ -32,7 +32,7 @@ INTERNAL STATIC CLASS SqlTemporaryBinding
     // identify one physical source before evaluating it away from the join loop.
     PRIVATE STATIC METHOD TemporaryDependencies(expr AS SqlExpressionContext, aliases AS SqlAliasScope) AS IList<STRING>
         VAR deps := SqlAliasScope.GetEffectiveTableDependencies(expr, aliases)
-        IF RuntimeState.SqlOptimizeExpressionIndexes .AND. expr IS SqlSimpleExpressionContext VAR macro
+        IF SqlIndexExpression.Trusted .AND. expr IS SqlSimpleExpressionContext VAR macro
             VAR tokens := macro:Tokens
             FOR VAR i := 0 TO tokens:Count - 1
                 LOCAL table AS STRING

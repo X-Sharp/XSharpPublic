@@ -561,6 +561,12 @@ CLASS XSharp.RuntimeState
         ENDIF
         RETURN bytes
 
+    PRIVATE _sqlTrustExpressionIndexes AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlTrustExpressionIndexes/*" />
+    PUBLIC STATIC PROPERTY SqlTrustExpressionIndexes AS LOGIC ;
+        GET GetInstance():_sqlTrustExpressionIndexes ;
+        SET GetInstance():_sqlTrustExpressionIndexes := value
+
     PRIVATE _sqlOptimizeExpressionIndexes AS LOGIC
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeExpressionIndexes/*" />
     PUBLIC STATIC PROPERTY SqlOptimizeExpressionIndexes AS LOGIC ;

@@ -110,8 +110,7 @@ PUBLIC PARTIAL CLASS QueryOptimizer
         RETURN TryExtractFunctionTarget(unwrapped, tableAliases, OUT target) .OR. ;
             TryMatchExpressionOrder(unwrapped, tableAliases, OUT target)
 
-    // The opt-in trusts a complete tag expression. Keep these probes separate from
-    // field keys, whose storage width and exact-coverage guarantees can differ.
+    // SQL owns dependency resolution and source stability. Other consumers supply physical names.
     INTERNAL STATIC METHOD TryMatchExpressionOrder(expression AS SqlExpressionContext, ;
         tableAliases AS IDictionary<STRING, STRING>, target OUT SqlOptimizableTarget) AS LOGIC
         target := NULL
@@ -133,9 +132,17 @@ PUBLIC PARTIAL CLASS QueryOptimizer
            SqlWorkarea.GetOrderIntDirect(rdd, DBOI_ORDERCOUNT) == 0
             RETURN FALSE
         ENDIF
-        VAR key := SqlIndexExpression.ExpressionKey(expression:ToResolvedString(tableAliases), table)
-        VAR tag := SqlIndexHelper.FindMatchingOrder(table, key, FALSE, 0, FALSE, TRUE, SetDeleted(), TRUE)
-        IF tag == NULL
+        RETURN SqlIndexExpression.Trusted .AND. MatchExpressionOrder(rdd, expression:ToResolvedString(tableAliases), ;
+            SetDeleted(), NULL, 0, OUT target)
+
+    INTERNAL STATIC METHOD MatchExpressionOrder(rdd AS IRdd, source AS STRING, allowDeletedFilter AS LOGIC, ;
+        resultType AS STRING, width AS INT, target OUT SqlOptimizableTarget) AS LOGIC
+        target := NULL
+        VAR table := rdd:Alias
+        VAR key := SqlIndexExpression.ExpressionKey(source, table)
+        VAR tag := SqlIndexHelper.FindMatchingOrder(table, key, FALSE, width, FALSE, TRUE, allowDeletedFilter, TRUE)
+        IF tag == NULL .OR. tag:MatchKind != SqlIndexMatchKind.Expression .OR. ;
+           (resultType != NULL .AND. tag:ExpressionType != resultType)
             RETURN FALSE
         ENDIF
         target := SqlOptimizableTarget{}{TableName := table, CanonicalExpression := key, ExpressionOrder := tag}

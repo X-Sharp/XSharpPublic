@@ -695,14 +695,18 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 USE IN ti_out
                 Check.Equal(before + 1, SqlOptimizationCount("TemporaryDiskBuilds"))
                 VAR expressions := RuntimeState.SqlOptimizeExpressionIndexes
+                VAR trust := RuntimeState.SqlTrustExpressionIndexes
                 TRY
                     VAR opaque := "FROM ti_left a JOIN ti_large b ON @@UPPER(ti_large->Code) = a.Code"
                     RuntimeState.SqlOptimizeExpressionIndexes := FALSE
                     VerifyTemporary(opaque, 2048, FALSE)
                     RuntimeState.SqlOptimizeExpressionIndexes := TRUE
+                    VerifyTemporary(opaque, 2048, FALSE)
+                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VerifyTemporary(opaque, 2048)
                 FINALLY
                     RuntimeState.SqlOptimizeExpressionIndexes := expressions
+                    RuntimeState.SqlTrustExpressionIndexes := trust
                 END TRY
             })
             RETURN
@@ -1039,6 +1043,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
                 VAR expressions := RuntimeState.SqlOptimizeExpressionIndexes
+                VAR trust := RuntimeState.SqlTrustExpressionIndexes
                 VAR delta := RuntimeState.FloatDelta
                 VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
                 TRY
@@ -1070,6 +1075,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyTemporary(join + "a.Id <= b.Id AND b.Id < a.Hi WHERE a.Id = 1", 2)
                     FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE, FALSE}
                         RuntimeState.SqlOptimizeExpressionIndexes := enabled
+                        RuntimeState.SqlTrustExpressionIndexes := TRUE
                         VerifyTemporary(join + "@@UPPER(ti_right->Code) = a.Code", 128, enabled)
                     NEXT
                     VerifyTemporary("FROM ti_left a FULL JOIN ti_right b ON b.Id > a.Id AND b.Id <= a.Hi", 129)
@@ -1100,6 +1106,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.FloatDelta := delta
                     RuntimeState.SetValue(Set.SqlAnsi, ansi)
                     RuntimeState.SqlOptimizeExpressionIndexes := expressions
+                    RuntimeState.SqlTrustExpressionIndexes := trust
                     RuntimeState.SqlOptimizeTemporaryIndexes := saved
                 END TRY
             })
@@ -1293,10 +1300,12 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD ExpressionIndexes(disabled AS LOGIC, optimize AS LOGIC, enabled AS LOGIC) AS VOID
             WithOptimizer(disabled, optimize, { =>
                 VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+                VAR trust := RuntimeState.SqlTrustExpressionIndexes
                 VAR mode := RuntimeState.CollationMode
                 VAR ansi := RuntimeState.GetValue<LOGIC>(Set.SqlAnsi)
                 TRY
                     RuntimeState.SqlOptimizeExpressionIndexes := enabled
+                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     RuntimeState.CollationMode := CollationMode.Ordinal
                     RuntimeState.SetValue(Set.SqlAnsi, TRUE)
                     VAR seek := enabled .AND. optimize .AND. !disabled
@@ -1353,6 +1362,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     RuntimeState.SetValue(Set.SqlAnsi, ansi)
                     RuntimeState.CollationMode := mode
                     RuntimeState.SqlOptimizeExpressionIndexes := saved
+                    RuntimeState.SqlTrustExpressionIndexes := trust
                 END TRY
             })
             RETURN
@@ -1361,6 +1371,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD ExpressionIndexGuards() AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+                VAR trust := RuntimeState.SqlTrustExpressionIndexes
                 TRY
                     RuntimeState.SqlOptimizeExpressionIndexes := TRUE
                     PRIVATE exprOffset := 10
@@ -1378,6 +1389,8 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     OrdSetFocus(0)
                     exprOffset := 100
                     VerifyExpression("Id + exprOffset = 102", FALSE, 2)
+                    VerifyExpression("TokenIndexTestUdf(Code) = 'ab01'", FALSE, 1)
+                    RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VerifyExpression("TokenIndexTestUdf(Code) = 'ab01'", TRUE, 1)
                     VerifyExpression("Id + RECNO() = 4", FALSE, 2)
                     VerifyExpression("Id * 2 = 4", FALSE, 2)
@@ -1386,6 +1399,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     VerifyExpression("Id * 3 = 6", TRUE, 2)
                 FINALLY
                     RuntimeState.SqlOptimizeExpressionIndexes := saved
+                    RuntimeState.SqlTrustExpressionIndexes := trust
                 END TRY
             })
             RETURN
@@ -1394,6 +1408,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
         PUBLIC METHOD OpaqueExpressionIndex() AS VOID
             WithOptimizer(FALSE, TRUE, { =>
                 VAR saved := RuntimeState.SqlOptimizeExpressionIndexes
+                VAR trust := RuntimeState.SqlTrustExpressionIndexes
                 TRY
                     CREATE CURSOR op_expr (Id I, Code C(4))
                     INSERT INTO op_expr VALUES (1, "ab01")
@@ -1404,6 +1419,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     Check.IsType<SqlSimpleExpressionContext>(((SqlCompareExpressionContext)query:WhereClause):Left)
                     FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE, FALSE}
                         RuntimeState.SqlOptimizeExpressionIndexes := enabled
+                        RuntimeState.SqlTrustExpressionIndexes := TRUE
                         VAR before := QueryOptimizerDiagnostic("ExpressionIndexSeeks")
                         FoxEmbeddedSQL.ExecuteSelect(query)
                         VerifyTable(1, "Opaque key", TRUE, {{2}})
@@ -1411,6 +1427,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     NEXT
                 FINALLY
                     RuntimeState.SqlOptimizeExpressionIndexes := saved
+                    RuntimeState.SqlTrustExpressionIndexes := trust
                 END TRY
             })
             RETURN

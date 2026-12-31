@@ -57,9 +57,6 @@ BEGIN NAMESPACE XSharp.VFP.UI
 					fieldName := fieldName:Substring(fieldName:IndexOf(".") + 1)
 				ENDIF
 				SELF:DataPropertyName := fieldName
-				IF fieldName:Length > 0 .AND. SELF:HeaderCell IS Header VAR oHeader .AND. oHeader:_HasDefaultCaption
-					oHeader:_SetFieldCaption( fieldName )
-				ENDIF
 			END SET
 		END PROPERTY
 
@@ -218,7 +215,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		INTERNAL METHOD _SetDefaultHeader() AS VOID
 			SELF:_IsNew := TRUE
-			SELF:Header:_SetDefaultCaption()
+			SELF:Header:Caption := "Header1"
 
 		// oColumn.Header1
 		PRIVATE METHOD __NamedMembers() AS List<NameValuePair>

@@ -217,6 +217,9 @@ INTERNAL METHOD AppendRecord() AS LOGIC
 INTERNAL METHOD SavePosition() AS DWORD
     RETURN SELF:_oRDD:RecNo
 
+/// <summary>Is the work area still open? It is not after <c>USE</c>, or when another cursor with the same alias was created.</summary>
+INTERNAL PROPERTY IsOpen AS LOGIC GET Object.ReferenceEquals(XSharp.RuntimeState.Workareas:GetRDD(SELF:_oRDD:Area), SELF:_oRDD)
+
 /// <summary>Current RDD BOF flag — saved by <c>Grid.Refresh()</c> alongside <see cref="SavePosition"/>.</summary>
 INTERNAL PROPERTY BoF AS LOGIC GET SELF:_oRDD:BoF
 

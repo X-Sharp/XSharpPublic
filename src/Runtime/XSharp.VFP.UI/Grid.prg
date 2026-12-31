@@ -161,6 +161,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
             SELF:ColumnCount := -1
             // No RecordMark row yet — set after data binds
             SELF:_recordMarkRow := -1
+            // Without RecordSource the grid shows the table that is open now
+            SELF:_initialAlias := Alias()
 
             //
             SELF:SelectionChanged += System.EventHandler{ SELF, @VFPSelectionChanged() }
@@ -206,6 +208,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
         /// </summary>
         PUBLIC NEW PROPERTY ColumnCount AS LONG
             GET
+                SELF:_CheckSource()
                 IF SELF:_autoColumns
                     RETURN -1
                 ENDIF
@@ -215,6 +218,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
                 IF VALUE < -1
                     THROW ArgumentOutOfRangeException{ "ColumnCount" }
                 ENDIF
+                SELF:_CheckSource()
+                SELF:_sourceWasClosed := FALSE
                 IF VALUE == -1
                     // VFP ColumnCount = -1 means auto-generate when the record source is set. The existing columns are removed
                     SELF:_autoColumns := TRUE
@@ -228,7 +233,6 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 
         // Like in VFP a new column gets the first free name (Column1, Column2, ..), and the caption Header1
-        // until the column shows a field
         PRIVATE METHOD _NewColumn() AS Column
             VAR oCol := Column{}
             oCol:Name := SELF:__FreeMemberName( "Column" )
@@ -279,27 +283,116 @@ BEGIN NAMESPACE XSharp.VFP.UI
         PRIVATE _inRefreshRows     AS LOGIC      // .T. while the visible records are read again
         PROTECTED _nameOfTable		AS STRING
         PROTECTED _bindingSource	AS System.Windows.Forms.BindingSource
+        PRIVATE _initialAlias      AS STRING     // the current work area when the grid was created
+        PRIVATE _hadSource         AS LOGIC      // .T. when the columns have shown the fields of a record source
+        PRIVATE _disconnecting     AS LOGIC      // .T. while the grid is disconnected from its table
+        PRIVATE _sourceWasClosed   AS LOGIC      // .T. when the columns were removed because the table was closed
 
             /// <summary>
         /// Name of the VFP work area (alias) that provides data for the grid.<br/>
         /// When set at runtime (not in design mode), <see cref="ApplyRecordSource"/> is called
         /// immediately: it opens the alias, creates a <see cref="VFPDbDataSource"/> and a
         /// <see cref="System.Windows.Forms.BindingSource"/>, binds them as the grid's <c>DataSource</c>,
-        /// and calls <c>CreateDataColumns</c> to set header text for bound columns.
+        /// and calls <c>CreateDataColumns</c> to set header text for bound columns.<br/>
+        /// Like in VFP a grid that already shows a table keeps its columns when it gets another record source: the first
+        /// column then shows the first field, and so on. With an empty string, or a table that is not open, the columns
+        /// stay in the grid without a field.
         /// </summary>
         PROPERTY RecordSource AS STRING
             SET
-                IF !String.IsNullOrEmpty( VALUE )
-                    SELF:_nameOfTable := VALUE
-                    IF !SELF:DesignMode
-                        SELF:ApplyRecordSource()
+                IF SELF:DesignMode
+                    IF !String.IsNullOrEmpty( VALUE )
+                        SELF:_nameOfTable := VALUE
                     ENDIF
+                    RETURN
                 ENDIF
+                SELF:_CheckSource()
+                IF SELF:_sourceWasClosed
+                    // The columns have been removed: start again with a column for every field
+                    SELF:_sourceWasClosed := FALSE
+                    SELF:_autoColumns := TRUE
+                ENDIF
+                SELF:_ReleaseSource()
+                SELF:_nameOfTable := VALUE
+                SELF:ApplyRecordSource()
             END SET
             GET
                 RETURN IIF( String.IsNullOrEmpty(SELF:_nameOfTable), String.Empty, SELF:_nameOfTable )
             END GET
         END PROPERTY
+
+        // Disconnects the grid from its table. The columns stay, but they do not show a field anymore
+        PRIVATE METHOD _ReleaseSource() AS VOID
+            IF SELF:_currentSource == NULL
+                RETURN
+            ENDIF
+            IF SELF:IsCurrentCellInEditMode
+                SELF:EndEdit()
+            ENDIF
+            VAR oSource := SELF:_currentSource
+            VAR nRecno := oSource:SavePosition()
+            VAR lEof := oSource:EoF
+            VAR lBof := oSource:BoF
+            SELF:_DisconnectSource()
+            oSource:RestorePosition( nRecno, lEof, lBof )
+            FOREACH oCol AS System.Windows.Forms.DataGridViewColumn IN SELF:Columns
+                oCol:DataPropertyName := ""
+            NEXT
+
+        PRIVATE METHOD _DisconnectSource() AS VOID
+            VAR oBinding := SELF:_bindingSource
+            SELF:_disconnecting := TRUE
+            SELF:_currentSource := NULL
+            SELF:_bindingSource := NULL
+            SELF:_pendingNewRow := FALSE
+            SELF:_formHasSave := FALSE
+            SELF:_recordMarkRow := -1
+            TRY
+                SELF:DataSource := NULL
+                oBinding?:Dispose()
+            FINALLY
+                SELF:_disconnecting := FALSE
+            END TRY
+
+        // DataGridView shows a dialog when it cannot read a cell. Not when the table has been closed: the cells
+        // are about to disappear, see _CheckSource()
+        PROTECTED OVERRIDE METHOD OnDataError(displayErrorDialogIfNoHandler AS LOGIC, e AS System.Windows.Forms.DataGridViewDataErrorEventArgs) AS VOID
+            IF SELF:_disconnecting .OR. ( SELF:_currentSource != NULL .AND. ! SELF:_currentSource:IsOpen )
+                e:ThrowException := FALSE
+                RETURN
+            ENDIF
+            SUPER:OnDataError(displayErrorDialogIfNoHandler, e)
+
+        // Like in VFP the columns are removed when the table of the grid has been closed
+        PRIVATE METHOD _CheckSource() AS VOID
+            IF SELF:_currentSource != NULL .AND. ! SELF:_currentSource:IsOpen
+                IF SELF:IsCurrentCellInEditMode
+                    SELF:CancelEdit()
+                ENDIF
+                SELF:_DisconnectSource()
+                SELF:Columns:Clear()
+                SELF:_autoColumns := FALSE
+                SELF:_hadSource := FALSE
+                SELF:_sourceWasClosed := TRUE
+            ENDIF
+
+        // Like in VFP a grid without RecordSource shows the table that was open in the current work area
+        // when the grid was created.
+        INTERNAL METHOD _UseWorkArea() AS VOID
+            IF ! SELF:DesignMode .AND. String.IsNullOrEmpty( SELF:_nameOfTable ) .AND. ! SELF:_hadSource .AND. ;
+                ! String.IsNullOrEmpty( SELF:_initialAlias ) .AND. Used( SELF:_initialAlias )
+                SELF:RecordSource := SELF:_initialAlias
+            ENDIF
+
+        /// <summary>
+        /// Shows the current work area when there is no <see cref="RecordSource"/>. A form with a
+        /// <see cref="DataEnvironment"/> sets the record source itself, see <see cref="Form.DoBindings"/>.
+        /// </summary>
+        PROTECTED OVERRIDE METHOD OnHandleCreated(e AS System.EventArgs) AS VOID
+            SUPER:OnHandleCreated(e)
+            IF ! ( SELF:FindForm() IS Form VAR oForm .AND. oForm:DataEnvironment != NULL )
+                SELF:_UseWorkArea()
+            ENDIF
 
         METHOD ApplyRecordSource() AS VOID
             IF String.IsNullOrEmpty(SELF:_nameOfTable) .OR. SELF:_currentSource != NULL
@@ -315,12 +408,22 @@ BEGIN NAMESPACE XSharp.VFP.UI
                         SELF:_currentSource:ShowRecno := FALSE
                         SELF:_currentSource:RowCondition := SELF:_rowCondition
                         DbSelectArea( current )
+                        // Like in VFP the record pointer does not move
+                        VAR nRecno := SELF:_currentSource:SavePosition()
+                        VAR lEof := SELF:_currentSource:EoF
+                        VAR lBof := SELF:_currentSource:BoF
                         SELF:_bindingSource := System.Windows.Forms.BindingSource{}
                         SELF:_bindingSource:DataSource := SELF:_currentSource
                         SELF:DataSource := SELF:_bindingSource
                         SELF:CreateDataColumns()
-                        // After binding, row 0 is the current record.
+                        // Row 0 is the current one after binding: go to the row of the current record
+                        VAR nRow := SELF:_currentSource:RowOf( nRecno )
+                        IF nRow > 0 .AND. nRow < SELF:_currentSource:Count
+                            SELF:_bindingSource:Position := nRow
+                        ENDIF
                         SELF:_recordMarkRow := 0
+                        SELF:_UpdateRecordMark( nRecno )
+                        SELF:_currentSource:RestorePosition( nRecno, lEof, lBof )
                     ENDIF
                 ENDIF
             CATCH
@@ -374,6 +477,11 @@ BEGIN NAMESPACE XSharp.VFP.UI
         PROPERTY RowHeight AS INT GET SELF:RowTemplate:Height SET SELF:RowTemplate:Height := VALUE
 
         PROTECTED METHOD CreateDataColumns() AS VOID
+            IF SELF:_hadSource .AND. SELF:ColumnCount > 0
+                SELF:_ShowFields()
+                RETURN
+            ENDIF
+            SELF:_hadSource := TRUE
             // When no columns were defined in the SCX (VFP auto-column mode), generate one per field.
             IF SELF:ColumnCount < 0 .AND. SELF:_currentSource != NULL
                 SELF:_AutoGenerateColumns()
@@ -391,6 +499,18 @@ BEGIN NAMESPACE XSharp.VFP.UI
                     IF String.IsNullOrEmpty( oCol:HeaderText ) .OR. oCol:HeaderText == oCol:Name
                         oCol:HeaderText := oCol:DataPropertyName
                     ENDIF
+                ENDIF
+            NEXT
+
+        // The grid has another record source: like in VFP every column shows the field with the same number, also when
+        // it had another ControlSource. Only the captions that were made by the grid change.
+        PRIVATE METHOD _ShowFields() AS VOID
+            FOR VAR f := 1 UPTO SELF:ColumnCount
+                VAR oCol := SELF:Columns[ f-1 ]
+                VAR cField := SELF:_FieldName( f )
+                oCol:DataPropertyName := cField
+                IF oCol:HeaderCell IS Header VAR oHeader .AND. oHeader:_HasFieldCaption
+                    oHeader:_SetFieldCaption( cField )
                 ENDIF
             NEXT
 
@@ -418,6 +538,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
                     VAR nLen  := (INT) DbFieldInfo( DBS_LEN, i )
                     VAR oCol := SELF:_NewColumn()
                     oCol:ControlSource := cName
+                    oCol:Header:_SetFieldCaption( cName )
                     oCol:Width := _ColumnWidth( cType, nLen )
                     SELF:Columns:Add( oCol )
                 NEXT
@@ -627,6 +748,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             // Update the RecordMark ▶ position from the current RDD state.
             // Save/restore of the RDD pointer is handled in WndProc (WM_PAINT), which fires
             // for every repaint regardless of whether Refresh() or a form-level cascade caused it.
+            SELF:_CheckSource()
             IF SELF:_currentSource != NULL
                 SELF:_RefreshRows()
                 SELF:_UpdateRecordMark( SELF:_currentSource:RecNo )
@@ -646,6 +768,9 @@ BEGIN NAMESPACE XSharp.VFP.UI
         /// (which bypasses the <c>Refresh()</c> virtual method entirely).
         /// </summary>
         PROTECTED OVERRIDE METHOD WndProc(m REF System.Windows.Forms.Message) AS VOID
+            IF m:Msg == 0x000F .AND. !SELF:_inWmPaint
+                SELF:_CheckSource()
+            ENDIF
             IF m:Msg == 0x000F .AND. !SELF:_inWmPaint .AND. SELF:_currentSource != NULL
                 LOCAL nSavedRecno := SELF:_currentSource:SavePosition() AS DWORD
                 LOCAL lSavedEof   := SELF:_currentSource:EoF           AS LOGIC
@@ -668,6 +793,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
         /// bypass <see cref="WndProc"/>'s own save/restore).
         /// </summary>
         INTERNAL METHOD SaveRDDPosition() AS VOID
+            SELF:_CheckSource()
             IF SELF:_currentSource != NULL
                 SELF:_formSaveRecno := SELF:_currentSource:SavePosition()
                 SELF:_formSaveEof   := SELF:_currentSource:EoF

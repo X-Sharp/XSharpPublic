@@ -34,7 +34,7 @@ INTERNAL STATIC CLASS SqlDmlPredicate
         VAR context := SqlExpressionEvaluationContext{scope:AliasScope, plan:SubqueryResults, NULL, scope:NullExtendedTables}
         IF BufferedTarget(target) != NULL
             plan:BufferedTarget := TRUE
-        ELSEIF target != NULL .AND. !plan:WhereFacts:ContainsSubquery .AND. SqlOptimizationEligibility.CanOptimize(scope) .AND. StableDmlTarget(target)
+        ELSEIF scope:OwnAliases:Count == 1 .AND. !plan:WhereFacts:ContainsSubquery .AND. SqlOptimizationEligibility.CanOptimize(scope) .AND. StableDmlTarget(target)
             context:DirectFieldScope := scope:AliasScope
         ENDIF
         RETURN context
@@ -75,9 +75,9 @@ INTERNAL STATIC CLASS SqlDmlPredicate
             plan:HasCorrelatedSubquery := plan:Filter:PrepareSubqueries(whereClause, plan:OuterScope, plan:SubqueryResults, plan IS SqlUpdatePlan)
         ENDIF
         // For a buffered target the last visited candidate determines which write remains pending.
-        VAR canProbe := IIF(!plan:BufferedTarget, SqlOptimizationEligibility.CanOptimize(plan:OuterScope), ;
-            !plan:OuterScope:HasVolatileExpressions .AND. !plan:WhereFacts:ContainsSubquery)
-        IF !hasSetSubquery .AND. !plan:Filter:NeedsRefresh .AND. canProbe
+        VAR canProbe := IIF(plan:BufferedTarget, !plan:OuterScope:HasVolatileExpressions, ;
+            !hasSetSubquery .AND. !plan:Filter:NeedsRefresh .AND. SqlOptimizationEligibility.CanOptimize(plan:OuterScope))
+        IF canProbe
             VAR candidate := SqlExpressionSafety.CandidatePredicate(whereClause, plan:OuterScope:AliasScope, plan:SubqueryResults, ;
                 plan:OuterScope:AliasScope:Count == 1)
             IF evaluationContext:NullExtendedTables == NULL .OR. candidate == whereClause

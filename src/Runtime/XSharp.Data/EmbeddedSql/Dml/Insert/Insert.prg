@@ -142,6 +142,7 @@ INTERNAL STATIC CLASS SqlInsertExecution
                 THROW Error{"Could not open INSERT target: " + sTable}
             ENDIF
             VAR targetAlias := targetRdd:Alias
+            SqlDmlExecution.SubmitBufferedRow(targetRdd)
             areaScope:Restore()
             VAR columns := SqlInsertColumn.Bind(targetRdd, fields, TRUE)
             ExecuteInsertSource(selectContext, REF sourceCursor)

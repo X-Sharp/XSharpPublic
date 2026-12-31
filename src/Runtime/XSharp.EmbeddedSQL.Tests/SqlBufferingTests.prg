@@ -337,6 +337,117 @@ CLASS SqlBufferingTests
             Check.Equal(0, TableRevert(TRUE))
         })
 
+    [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE)];
+    METHOD BufferingJoinedTargets(mode AS INT, disabled AS LOGIC) AS VOID
+        WithBufferedTarget(mode, disabled, { =>
+            SET SQLBUFFERING OFF
+            GO 2
+            FieldPut(2, 99)
+            UPDATE a SET qty = b.qty FROM edits a, edits b WHERE a.id = 1 AND b.id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(99, (INT)FieldGet(2))
+            Check.Equal("112", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert(TRUE))
+            Check.Equal(11, (INT)FieldGet(2))
+            DELETE a FROM edits a, edits b WHERE a.id = 1 AND b.qty = 99
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal("211", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert(TRUE))
+            GO 2
+            FieldPut(2, 77)
+            UPDATE a SET qty = b.qty FROM edits a, edits b WHERE a.id = 9 AND b.id = 2
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+
+            CREATE CURSOR feed (id I, qty I)
+            INSERT INTO feed VALUES (2, 92)
+            INSERT INTO feed VALUES (2, 93)
+            DbSelectArea("edits")
+            UPDATE edits SET qty = feed.qty FROM feed WHERE edits.id = feed.id AND edits.id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(92, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert(TRUE))
+            // A rejected last candidate still submits the preceding write.
+            UPDATE edits SET qty = feed.qty FROM feed WHERE edits.id = feed.id AND edits.id >= 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(0, TableRevert(TRUE))
+        })
+
+    [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE)];
+    METHOD BufferingSubqueryTargets(mode AS INT, disabled AS LOGIC) AS VOID
+        WithBufferedTarget(mode, disabled, { =>
+            CREATE CURSOR feed (id I, qty I)
+            INSERT INTO feed VALUES (1, 91)
+            INSERT INTO feed VALUES (2, 92)
+            DbSelectArea("edits")
+            UPDATE edits SET qty = (SELECT MAX(qty) FROM feed) WHERE id = 1
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal(92, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert(TRUE))
+            UPDATE edits SET qty = 88 WHERE id = 1 AND id IN (SELECT id FROM feed)
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal("112", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert(TRUE))
+            UPDATE edits SET qty = 88 WHERE id = 2 AND id IN (SELECT id FROM feed WHERE feed.id = edits.id)
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(1, TableRevert(TRUE))
+            DELETE FROM edits WHERE id = 1 AND id IN (SELECT id FROM feed)
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            Check.Equal("211", (STRING)GetFldState(-1))
+            Check.Equal(1, TableRevert(TRUE))
+        })
+
+    [Theory, InlineData(2, FALSE), InlineData(3, TRUE), InlineData(4, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingInsertSelect(mode AS INT, disabled AS LOGIC) AS VOID
+        WithBufferedTarget(mode, disabled, { =>
+            GO 2
+            FieldPut(2, 99)
+            INSERT INTO edits (id, qty) SELECT 4, qty FROM edits WITH (BUFFERING = .F.) WHERE id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(IIF(mode < 4, 4, -1), FoxRecNo())
+            Check.Equal(IIF(mode < 4, 99, 22), (INT)FieldGet(2))
+            Check.Equal(IIF(mode < 4, "111", "344"), (STRING)GetFldState(-1))
+            Check.Equal(IIF(mode < 4, 0, 2), TableRevert(TRUE))
+            IF mode < 4
+                CREATE CURSOR feed (id I, qty I NULL)
+                INSERT INTO feed VALUES (5, 55)
+                INSERT INTO feed VALUES (6, 66)
+                DbSelectArea("edits")
+                FieldPut(2, 45)
+                Check.ThrowsAny<Error>((System.Action){ =>
+                    INSERT INTO edits (id, missing) SELECT id, qty FROM feed
+                })
+                Check.Equal(0, TableRevert(TRUE))
+                FieldPut(2, 44)
+                INSERT INTO edits SELECT id, qty FROM feed WHERE id = 9
+                Check.Equal(0, (INT)_TALLY)
+                Check.Equal(4, FoxRecNo())
+                Check.Equal(0, TableRevert(TRUE))
+                INSERT INTO edits SELECT id, qty FROM feed
+                Check.Equal(2, (INT)_TALLY)
+                Check.Equal(6, FoxRecNo())
+                Check.Equal(0, TableRevert(TRUE))
+                INSERT INTO edits VALUES (7, 77)
+                Check.Equal(1, TableRevert(TRUE))
+                INSERT INTO feed VALUES (8, .NULL.)
+                Check.ThrowsAny<Error>((System.Action){ =>
+                    INSERT INTO edits SELECT id, qty FROM feed WHERE id > 5 ORDER BY id
+                })
+                Check.Equal(1, (INT)_TALLY)
+                Check.Equal(66, (INT)FieldGet(2))
+                Check.Equal(0, TableRevert(TRUE))
+            ENDIF
+        })
+
     [Theory, InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
     METHOD BufferingTableTargets(mode AS INT, disabled AS LOGIC) AS VOID
         WithBufferedTarget(mode, disabled, { =>

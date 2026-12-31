@@ -57,7 +57,7 @@ INTERNAL STATIC CLASS SqlUpdateExecution
         hasVolatileExpressions AS LOGIC, sources AS SqlDmlSources) AS SqlUpdatePlan
         VAR nullExtendedTables := sources?:OuterState?:NullExtendedTables
         VAR plan := SqlUpdatePlan{aliases, hasVolatileExpressions, updateContext:WhereClause, nullExtendedTables}
-        VAR evaluationContext := SqlDmlPredicate.DmlEvaluationContext(plan, IIF(sources == NULL, targetInfo:Target, NULL))
+        VAR evaluationContext := SqlDmlPredicate.DmlEvaluationContext(plan, targetInfo:Target)
         // A subquery in a later assignment also prevents binding earlier operands.
         VAR facts := SqlExpressionFacts[]{updateContext:ColumnList:Count}
         LOCAL setSubqueryCount := 0 AS INT

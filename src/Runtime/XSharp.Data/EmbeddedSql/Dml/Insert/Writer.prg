@@ -158,6 +158,8 @@ INTERNAL STATIC CLASS SqlInsertWriter
                         SqlWorkarea.PutValueChecked(targetRdd, columns[columnIndex]:Position, values[columnIndex])
                     NEXT
                 })
+                // A later conversion failure must leave each completed row submitted.
+                SqlDmlExecution.SubmitBufferedRow(targetRdd)
                 tally++
 
                 IF rowIndex < rowCount

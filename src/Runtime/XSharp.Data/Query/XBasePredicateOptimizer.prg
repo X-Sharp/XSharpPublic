@@ -21,9 +21,8 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         candidates := Plan(rdd, predicate):Bitmap
         RETURN candidates != NULL
 
-    // Called by Workarea.DbEval through its optional, runtime-local provider.
-    INTERNAL STATIC METHOD PlanDbEval(area AS Workarea, block AS ICodeblock, jump AS LOGIC) AS DbEvalPlan
-        IF !(block IS XSharp.Codeblock) .OR. area:RecCount < SqlBitmapAccess.MinCdxProbeRows
+    PRIVATE STATIC METHOD BlockExpression(block AS ICodeblock) AS SqlExpressionContext
+        IF !(block IS XSharp.Codeblock)
             RETURN NULL
         ENDIF
         VAR kind := block:GetType()
@@ -38,7 +37,19 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         ELSEIF !kind:IsSealed .OR. !kind:IsDefined(TYPEOF(System.Runtime.CompilerServices.CompilerGeneratedAttribute), FALSE)
             RETURN NULL
         ENDIF
-        IF !ExpressionParser.TryParseBlock(block:ToString(), OUT VAR expression)
+        ExpressionParser.TryParseBlock(block:ToString(), OUT VAR expression)
+        RETURN expression
+
+    // Called by Workarea.DbEval through its optional, runtime-local provider.
+    INTERNAL STATIC METHOD PlanDbEval(area AS Workarea, block AS ICodeblock, jump AS LOGIC) AS DbEvalPlan
+        IF area:EvalProbe .OR. area:RecCount < SqlBitmapAccess.MinCdxProbeRows .OR. ;
+           !SqlSourceStability.HasStableFields(area) .OR. SqlSourceStability.IsMemoryVariableAlias(area)
+            RETURN NULL
+        ENDIF
+        VAR filter := area:EvalFilterBlock
+        VAR condition := BlockExpression(filter)
+        VAR expression := BlockExpression(block)
+        IF (area:HasActiveFilter .AND. condition == NULL) .OR. (condition == NULL .AND. expression == NULL)
             RETURN NULL
         ENDIF
         VAR plan := DbEvalPlan{}
@@ -47,7 +58,33 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             RETURN NULL
         ENDIF
         VAR bindings := XBasePredicateBindings{}{Block := block}
-        VAR bitmap := PlanCore(area, expression, bindings):Bitmap
+        VAR relations := area:HasRelations
+        LOCAL bitmap := NULL AS RecordBitmap
+        // Internal seeks must not run the filter or synchronize children.
+        VAR suspended := area:SuspendFilter(OUT VAR savedFilter)
+        area:EvalProbe := TRUE
+        TRY
+            IF suspended
+                VAR fields := XBasePredicateBindings{}{Filter := TRUE}
+                IF XBasePredicateBinder.BindPredicate(condition, area, fields) == NULL
+                    RETURN NULL
+                ENDIF
+                bitmap := PlanCore(area, condition, fields):Bitmap
+            ENDIF
+            IF expression != NULL
+                VAR candidates := PlanCore(area, expression, bindings):Bitmap
+                IF bitmap == NULL
+                    bitmap := candidates
+                ELSEIF candidates != NULL
+                    bitmap:And(candidates)
+                ENDIF
+            ENDIF
+        FINALLY
+            area:EvalProbe := FALSE
+            IF suspended
+                area:RestoreFilter(savedFilter)
+            ENDIF
+        END TRY
         IF bitmap == NULL .OR. bitmap:CountMatches() > (bitmap:Length >> 1)
             RETURN NULL
         ENDIF
@@ -71,13 +108,14 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         }
         plan:Valid := { rec => Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, area) .AND. ;
             stable() .AND. bindings:Stable() .AND. area:RecNo == rec .AND. area:Alias == aliasName .AND. area:FieldAliasVersion == fieldVersion .AND. ;
-            !area:HasActiveFilter .AND. !area:HasRelations .AND. DbTransactionManager.CurrentLevel == 0 .AND. ;
+            Object.ReferenceEquals(area:EvalFilterBlock, filter) .AND. area:HasRelations == relations .AND. ;
+            DbTransactionManager.CurrentLevel == 0 .AND. ;
             RuntimeState.Optimize .AND. RuntimeState.Deleted == deleted .AND. RuntimeState.Dialect == dialect .AND. ;
             RuntimeState.CompilerOptionVO13 == vo13 .AND. RuntimeState.CompilerOptionVO14 == vo14 .AND. ;
             RuntimeState.Exact == exact .AND. RuntimeState.FloatDelta == delta .AND. RuntimeState.CollationMode == mode .AND. ;
             RuntimeState.GetValue<STRING>(Set.CollateFox) == collation }
         plan:Contains := { rec => bitmap:GetMatchState(rec) == RecordBitmap.RecordMatchState.Match }
-        IF jump
+        IF jump .AND. !relations
             LOCAL following := { rec => bitmap:NextMatch(rec + 1) } AS Func<INT, INT>
             IF !ordered
                 plan:Advance := following
@@ -104,7 +142,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         bindings AS XBasePredicateBindings) AS SqlPredicateResult
         IF !RuntimeState.Optimize .OR. predicate == NULL .OR. rdd == NULL .OR. ;
            !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd) .OR. ;
-           DbTransactionManager.CurrentLevel != 0 .OR. !SqlSourceStability.CanBindFields(rdd) .OR. ;
+           DbTransactionManager.CurrentLevel != 0 .OR. (bindings:Block == NULL .AND. !bindings:Filter .AND. !SqlSourceStability.CanBindFields(rdd)) .OR. ;
            (rdd:Driver != "DBFCDX" .AND. rdd:Driver != "DBFVFP")
             RETURN SqlPredicateResult{}
         ENDIF

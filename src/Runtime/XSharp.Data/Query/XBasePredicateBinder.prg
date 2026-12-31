@@ -23,6 +23,7 @@ END CLASS
 // Bind once per invocation. Read only compiler-generated storage, never user properties.
 INTERNAL SEALED CLASS XBasePredicateBindings
     INTERNAL Block AS ICodeblock
+    INTERNAL Filter AS LOGIC
     INTERNAL Values AS IReadOnlyDictionary<STRING, OBJECT>
     PRIVATE memory AS Dictionary<STRING, USUAL>
     PRIVATE checks AS List<Func<LOGIC>>
@@ -38,6 +39,10 @@ INTERNAL SEALED CLASS XBasePredicateBindings
         RETURN TRUE
 
     INTERNAL METHOD ReadMemory(key AS STRING, value OUT USUAL) AS LOGIC
+        IF SELF:Filter
+            value := NIL
+            RETURN FALSE
+        ENDIF
         SELF:memory ??= Dictionary<STRING, USUAL>{StringComparer.OrdinalIgnoreCase}
         IF !SELF:memory:TryGetValue(key, OUT value)
             IF !XSharp.MemVar.TryGet(key, OUT value)

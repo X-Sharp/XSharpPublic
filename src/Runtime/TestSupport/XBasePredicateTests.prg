@@ -316,6 +316,16 @@ PUBLIC CLASS XBasePredicateTests
             Check.Null(Candidates(Parse("items->id = 1")))
             Check.Null(Candidates(Parse("memv->id = 1")))
             Check.Null(Candidates(Parse("@@MEMV.id = 1")))
+            VAR child := Select()
+            DbSelectArea(previous)
+            TRY
+                Check.True(DbSetRelation("MEMV", {|| RecNo()}, "RecNo()"))
+                Check.True(DbEval({|| EvalActive()}, {|| items->id = 5}))
+                Check.Equal(11, RuntimeState.Tally)
+            FINALLY
+                DbClearRelation()
+                DbSelectArea(child)
+            END TRY
         FINALLY
             DbCloseArea()
             DbSelectArea(previous)
@@ -475,6 +485,23 @@ PUBLIC CLASS XBasePredicateTests
         Check.True(DbEval({|| MemVarPut("cutoff", 6)}, MCompile("id = M->cutoff")))
         Check.Equal(11, RuntimeState.Tally)
         Check.True((INT)counter:GetValue(NULL) > probes)
+        Check.True(DbSetFilter(predicate, "id = 6"))
+        TRY
+            Check.True(DbEval({|| EvalActive()}))
+            Check.Equal(10, RuntimeState.Tally)
+            Check.True(DbEval({|| TRUE}, {|| items->id = 6}))
+            Check.Equal(0, RuntimeState.Tally)
+            Check.Equal("id = 6", DbFilter())
+        FINALLY
+            DbClearFilter()
+        END TRY
+        Check.True(DbSetFilter({|| FieldGet(1) = 5}, "id = 6"))
+        TRY
+            Check.True(DbEval({|| !EvalActive()}, predicate))
+            Check.Equal(10, RuntimeState.Tally)
+        FINALLY
+            DbClearFilter()
+        END TRY
         VerifyDbEvalChanges(predicate)
         RETURN
 
@@ -728,6 +755,19 @@ PUBLIC CLASS XBasePredicateTests
             Check.True(DbEval({|| AppendMatch()}, {|| items->id = 5}))
             Check.Equal(12, RuntimeState.Tally)
             Check.Equal(1026, (INT)LastRec())
+            DbCloseArea()
+            Check.True(DbUseArea(TRUE, driver, path, "items", TRUE, FALSE))
+            Check.True(OrdListAdd(path + ".cdx"))
+            OrdSetFocus(0)
+            Check.True(DbEval({|| !EvalActive()}, {|| items->id = 5}))
+            Check.Equal(12, RuntimeState.Tally)
+            Check.True(FLock())
+            TRY
+                Check.True(DbEval({|| EvalActive()}, {|| items->id = 5}))
+                Check.Equal(12, RuntimeState.Tally)
+            FINALLY
+                DbUnlock()
+            END TRY
         FINALLY
             SetDeleted(deletedSetting)
             SetCollation(collation)

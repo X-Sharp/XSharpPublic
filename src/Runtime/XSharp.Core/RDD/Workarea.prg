@@ -154,6 +154,8 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL PROPERTY FieldAliasVersion AS INT AUTO GET PRIVATE SET
 
         INTERNAL ActiveEval AS DbEvalPlan
+        INTERNAL EvalProbe AS LOGIC
+        INTERNAL PROPERTY EvalFilterBlock AS ICodeblock GET IIF(SELF:HasActiveFilter, SELF:_FilterInfo:FilterBlock, NULL)
         INTERNAL VIRTUAL PROPERTY EvalPending AS LOGIC GET FALSE
         INTERNAL VIRTUAL METHOD DbEvalOrder(following AS Func<INT, INT>) AS Func<INT, INT>
             RETURN NULL
@@ -196,7 +198,7 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                 ENDIF
                 LOCAL plan := NULL AS DbEvalPlan
-                IF isOk .AND. !SELF:EoF .AND. cbFor != NULL .AND. !info:NoOptimize .AND. ;
+                IF isOk .AND. !SELF:EoF .AND. (cbFor != NULL .OR. SELF:HasActiveFilter) .AND. !info:NoOptimize .AND. ;
                     info:ScopeInfo:RecId == NULL .AND. RuntimeState.Optimize .AND. SELF IS IDbIndexCapabilities
                     plan := DbEvalPlan.Create(SELF, cbFor, !lLimit .AND. cbWhile == NULL)
                     IF plan != NULL
@@ -249,10 +251,11 @@ BEGIN NAMESPACE XSharp.RDD
                         IF !pending .AND. plan != NULL .AND. plan:Advance != NULL
                             REPEAT
                                 isOk := SELF:GoTo((DWORD)plan:Advance((INT)SELF:RecNo))
-                            UNTIL !isOk .OR. SELF:EoF .OR. !RuntimeState.Deleted .OR. !SELF:Deleted
+                            UNTIL !isOk .OR. SELF:EoF .OR. ((!RuntimeState.Deleted .OR. !SELF:Deleted) .AND. ;
+                                (!SELF:HasActiveFilter .OR. SELF:EvalFilter(SELF:EvalFilterBlock)))
                         ELSE
                             isOk := SELF:Skip(1)
-                            IF pending .AND. isOk .AND. !plan:Valid(SELF:RecNo)
+                            IF plan != NULL .AND. (pending .OR. SELF:HasRelations) .AND. isOk .AND. !plan:Valid(SELF:RecNo)
                                 plan := NULL
                             ENDIF
                         ENDIF

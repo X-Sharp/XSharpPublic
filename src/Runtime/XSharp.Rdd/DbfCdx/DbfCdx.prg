@@ -64,14 +64,17 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN SELF:CurrentOrder:OrderCandidates(following)
 
         INTERNAL OVERRIDE METHOD DbEvalGuard(plan AS DbEvalPlan) AS System.Func<LOGIC>
-            IF SELF:IsAttachedReader .OR. SELF:IsHot .OR. !SELF:IsOpen
+            IF SELF:IsAttachedReader .OR. SELF:IsHot .OR. !SELF:IsOpen .OR. !SELF:HoldsFileWriteProtection .OR. ;
+                SELF:_Parents != 0 .OR. SELF:MustForceRel
                 RETURN NULL
             ENDIF
             VAR stream := SELF:Stream
+            VAR lockVersion := SELF:FileLockVersion
             plan:Generation := stream:Generation
             VAR tag := SELF:CurrentOrder
             VAR descending := tag != NULL .AND. tag:Descending
             RETURN { => SELF:IsOpen .AND. !plan:Invalid .AND. Object.ReferenceEquals(stream, SELF:Stream) .AND. ;
+                SELF:HoldsFileWriteProtection .AND. SELF:FileLockVersion == lockVersion .AND. SELF:_Parents == 0 .AND. ;
                 stream:Generation == plan:Generation .AND. Object.ReferenceEquals(tag, SELF:CurrentOrder) .AND. ;
                 (tag == NULL .OR. (tag:IsOpen .AND. !tag:HasScope .AND. tag:Descending == descending)) }
 

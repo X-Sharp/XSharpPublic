@@ -28,6 +28,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 #endregion
     PROTECT _Extension      := ".DBF" AS STRING
     PROTECT _oStream        AS XSharp.IO.DbStream
+    INTERNAL FileLockVersion AS INT64
     PROTECT _RelInfoPending AS DbRelInfo
 
     PROTECT _Header			AS DbfHeader
@@ -234,7 +235,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     SELF:_SetBOF(nCount == 0)
                     SELF:_isValid := FALSE
                 ENDIF
-                IF SELF:_Relations:Count != 0
+                IF SELF:_Relations:Count != 0 .AND. !SELF:EvalProbe
                     SELF:SyncChildren()
                 ENDIF
                 SELF:_CheckEofBof()
@@ -780,6 +781,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 SELF:_Locks:Clear()
             ENDIF
             SELF:_fLocked := SELF:_lockFile()
+            IF SELF:_fLocked
+                SELF:FileLockVersion++
+            ENDIF
 #ifdef INPUTBUFFER
             IF _inBuffer != NULL_OBJECT
                 _inBuffer:Invalidate()

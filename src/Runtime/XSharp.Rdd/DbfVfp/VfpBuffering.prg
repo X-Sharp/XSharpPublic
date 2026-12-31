@@ -164,7 +164,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             RETURN TRUE
         FINALLY
             SELF:_edits := edits
-            SELF:_RecCount += edits:Appended
             SELF:_RestoreRecordBufferAfterReplay(saved)
             SELF:Found := found
         END TRY
@@ -222,7 +221,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             edits:FirstAppend := number
         ENDIF
         edits:Appended++
-        SELF:_RecCount := number
         RETURN SUPER:GoTo(number)
 
     PRIVATE METHOD SubmitAppend(row AS VfpEdit) AS LOGIC
@@ -501,10 +499,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             SELF:_edits:NextId := 0
         ENDIF
         SELF:_RecCount := SELF:_calculateRecCount()
-        IF SELF:_RecNo > SELF:_RecCount
-            SELF:_RecNo := SELF:_RecCount + 1
+        VAR visible := SELF:NavigationCount
+        IF SELF:_RecNo > visible
+            SELF:_RecNo := visible + 1
             SELF:_SetEOF(TRUE)
-            SELF:_SetBOF(SELF:_RecCount == 0)
+            SELF:_SetBOF(visible == 0)
         ENDIF
         RETURN
 
@@ -524,7 +523,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             SELF:SaveBuffer(record)
             TRY
                 SELF:_edits := NULL
-                SELF:_RecCount -= edits:Appended
                 VAR append := row:Original == NULL
                 IF IIF(append, SELF:SubmitAppend(row), SELF:GoTo(record) .AND. SELF:SubmitEdit(row, force))
                     edits:Rows:Remove(record)
@@ -538,7 +536,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
                 ENDIF
             FINALLY
                 SELF:_edits := edits
-                SELF:_RecCount += edits:Appended
                 SELF:_BufferValid := FALSE
             END TRY
             failed ??= row
@@ -580,7 +577,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
             IF SELF:EoF .OR. !SELF:_readRecord()
                 RETURN FALSE
             ENDIF
-            IF !force .AND. !Enumerable.SequenceEqual<BYTE>(SELF:_RecordBuffer, row:Original)
+            IF !force .AND. SELF:HasConflict(row)
                 SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
                 RETURN FALSE
             ENDIF
@@ -595,6 +592,20 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBuffering
                 SELF:UnLock(record)
             ENDIF
         END TRY
+
+    PRIVATE METHOD HasConflict(row AS VfpEdit) AS LOGIC
+        IF !Enumerable.SequenceEqual<BYTE>(SELF:_RecordBuffer, row:Original)
+            RETURN TRUE
+        ENDIF
+        // An FPT write can replace a block without changing its DBF pointer.
+        IF row:OriginalMemos != NULL
+            FOREACH VAR memo IN row:OriginalMemos
+                IF !System.Collections.StructuralComparisons.StructuralEqualityComparer:Equals(memo:Value, SELF:GetValue(memo:Key))
+                    RETURN TRUE
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN FALSE
 
     PRIVATE METHOD ApplyEdit(row AS VfpEdit) AS VOID
         // Preserve the current memo pointers until StageRuleValue replaces them.

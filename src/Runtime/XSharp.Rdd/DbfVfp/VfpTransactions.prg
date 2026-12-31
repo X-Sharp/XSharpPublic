@@ -294,10 +294,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:_storageContext != NULL
             SELF:ClearRecordList()
         ENDIF
-        IF SELF:_RecNo > SELF:_RecCount .OR. (SELF:IsAttachedReader .AND. SELF:_EoF)
-            SELF:_RecNo := SELF:_RecCount + 1
+        VAR visible := SELF:NavigationCount
+        IF SELF:_RecNo > visible .OR. (SELF:IsAttachedReader .AND. SELF:_EoF)
+            SELF:_RecNo := visible + 1
             SELF:_SetEOF(TRUE)
-            SELF:_SetBOF(SELF:_RecCount == 0)
+            SELF:_SetBOF(visible == 0)
             SELF:_isValid := FALSE
         ENDIF
         FOREACH VAR bag IN SELF:_indexList:Bags
@@ -492,7 +493,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 RETURN 0
             ENDIF
             USING VAR lease := operation
-            RETURN SUPER:RecCount
+            RETURN SELF:VisibleCount(SUPER:RecCount)
         END GET
     END PROPERTY
 
@@ -537,11 +538,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         ENDIF
         USING VAR lease := operation
         VAR txn := SELF:GetActiveTxnTable(FALSE)
-        VAR count := IIF(txn != NULL .AND. txn:HasStagedRecCount, txn:StagedRecCount, SUPER:_calculateRecCount())
-        IF SELF:_edits != NULL .AND. SELF:_edits:Appended > 0
-            RETURN SELF:AdjustAppends(count)
-        ENDIF
-        RETURN count
+        RETURN IIF(txn != NULL .AND. txn:HasStagedRecCount, txn:StagedRecCount, SUPER:_calculateRecCount())
+
+    INTERNAL OVERRIDE PROPERTY NavigationCount AS DWORD GET SELF:VisibleCount(SELF:_RecCount)
+
+    PRIVATE METHOD VisibleCount(count AS DWORD) AS DWORD
+        RETURN IIF(SELF:_edits != NULL .AND. SELF:_edits:Appended > 0, SELF:AdjustAppends(count), count)
 
     OVERRIDE PROTECTED METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
         VAR txn := SELF:GetActiveTxnTable(TRUE)
@@ -566,6 +568,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             RETURN FALSE
         ENDIF
         USING VAR lease := operation
+        IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(record, OUT VAR pending)
+            RETURN pending:Image[0] != (BYTE)c'*'
+        ENDIF
         IF SELF:_Hot .AND. SELF:_RecNo == record
             RETURN !SELF:_Deleted
         ENDIF
@@ -874,6 +879,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SUPER:GoTo(recordNumber)
 
     OVERRIDE METHOD SkipRaw(count AS LONG) AS LOGIC
+        IF count == 0 .AND. SELF:_edits != NULL .AND. SELF:_edits:Rows:ContainsKey(SELF:_RecNo)
+            RETURN TRUE
+        ENDIF
         IF SELF:_edits != NULL .AND. count != 0 .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF

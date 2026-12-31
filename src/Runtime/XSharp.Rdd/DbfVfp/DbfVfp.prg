@@ -569,7 +569,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         LOCAL lOk AS LOGIC
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
-        IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:_RecCount
+        IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:NavigationCount
             IF SELF:_edits != NULL .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR pending)
                 SELF:LoadRecordImage(pending:Image)
                 RETURN TRUE

@@ -292,5 +292,53 @@ CLASS BufferingTests
             Check.True(TableUpdate())
             Check.Equal(33, (INT)CurVal("qty"))
         }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingFlush(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE physical FREE (id I, qty I)
+            INSERT INTO physical VALUES (1, 11)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            DbAppend()
+            FieldPut(1, 2)
+            DbCommit()
+            DbSkip(0)
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(1, TableRevert(TRUE))
+            Check.Equal(1, (INT)RecCount())
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "reopened", FALSE, FALSE)
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(11, (INT)FieldGet(2))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingMemoConflict() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE edits FREE (id I, note M)
+            INSERT INTO edits VALUES (1, "abc")
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "edits", TRUE, FALSE)
+            DbUseArea(TRUE, "DBFVFP", path, "other", TRUE, FALSE)
+            SET MULTILOCKS ON
+            DbSelectArea("edits")
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(1, 9)
+            DbSelectArea("other")
+            Check.True(RLock())
+            FieldPut(2, "xyz")
+            DbUnlock()
+            DbSelectArea("edits")
+            Check.False(TableUpdate())
+            Check.Equal(1585u, ((Error)RuntimeState.LastRddError):SubCode)
+            Check.Equal("abc", (STRING)OldVal("note"))
+            Check.Equal("xyz", (STRING)CurVal("note"))
+            Check.Equal(9, (INT)FieldGet(1))
+            Check.Equal(1, TableRevert())
+            Check.Equal("xyz", (STRING)FieldGet(2))
+        }, FALSE)
 END CLASS
 END NAMESPACE

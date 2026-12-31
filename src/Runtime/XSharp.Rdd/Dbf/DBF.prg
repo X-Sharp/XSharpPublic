@@ -89,8 +89,11 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     INTERNAL _recordList AS RecordList
 
+    // Private appends participate in navigation only. Storage uses _RecCount.
+    INTERNAL VIRTUAL PROPERTY NavigationCount AS DWORD GET SELF:_RecCount
+
     INTERNAL METHOD _CheckEofBof() AS VOID
-        VAR nRecs := SELF:_RecCount
+        VAR nRecs := SELF:NavigationCount
         IF nRecs == 0
             SELF:_SetEOF(TRUE)
             SELF:_SetBOF(TRUE)
@@ -117,7 +120,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             SELF:EoF := lNewValue
             IF lNewValue
                 Array.Copy(SELF:_BlankBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
-                SELF:_RecNo := SELF:_RecCount+1
+                SELF:_RecNo := SELF:NavigationCount+1
             ENDIF
         ENDIF
 
@@ -208,7 +211,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 IF SELF:Shared .AND. nRec > SELF:_RecCount
                     SELF:_RecCount := SELF:_calculateRecCount()
                 ENDIF
-                VAR nCount := SELF:_RecCount
+                VAR nCount := SELF:NavigationCount
                 IF nRec == UInt32.MaxValue  // -1
                     nRec := 0
                 ENDIF
@@ -303,7 +306,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                         SELF:BoF := TRUE
                     ENDIF
                     // when we land at EOF then do not reset the EOF flag
-                    IF nToSkip < 0 .AND. SELF:RecNo < SELF:_RecCount
+                    IF nToSkip < 0 .AND. SELF:RecNo < SELF:NavigationCount
                         SELF:_SetEOF(FALSE)
                     ELSEIF nToSkip > 0
                         SELF:BoF := FALSE

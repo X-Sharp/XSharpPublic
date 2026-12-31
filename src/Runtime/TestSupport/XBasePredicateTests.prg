@@ -5,6 +5,7 @@
 //
 
 USING System
+USING System.Collections.Generic
 USING System.Reflection
 USING XSharp
 USING XSharp.Data
@@ -213,6 +214,40 @@ PUBLIC CLASS XBasePredicateTests
         Check.Equal(original, expression:ToString())
         RETURN
 
+    PRIVATE STATIC METHOD Planned(expression AS SqlExpressionContext, exact AS LOGIC, ;
+        values := NULL AS IReadOnlyDictionary<STRING, OBJECT>) AS RecordBitmap
+        VAR optimizer := TYPEOF(SQLParser):Assembly:GetType("XSharp.Data.Query.XBasePredicateOptimizer", TRUE)
+        VAR plan := optimizer:GetMethod("Plan", BindingFlags.Static | BindingFlags.NonPublic)
+        VAR result := plan:Invoke(NULL, <OBJECT>{RuntimeState.DataSession:CurrentWorkarea, expression, values})
+        VAR flags := BindingFlags.Instance | BindingFlags.NonPublic
+        Check.Equal(exact, (LOGIC)result:GetType():GetField("Exact", flags):GetValue(result))
+        RETURN result:GetType():GetField("Bitmap", flags):GetValue(result) ASTYPE RecordBitmap
+
+    PRIVATE STATIC METHOD VerifyBounds() AS VOID
+        PRIVATE cutoff := 5
+        VAR expression := Parse("id = m.cutoff")
+        VAR count := Candidates(Parse("id = 5")):CountMatches()
+        Check.Equal(count, Planned(expression, TRUE):CountMatches())
+        Verify("m->cutoff = id", {|| 5 = FIELD->id})
+        Verify("id >= MEMVAR->cutoff AND id <= _MEMVAR->cutoff", {|| FIELD->id = 5})
+        cutoff := 999
+        Check.Equal(0, Planned(expression, TRUE):CountMatches())
+        cutoff := "5"
+        Check.Null(Candidates(expression))
+        Check.Null(Candidates(Parse("id = m.absent")))
+        Check.Null(Candidates(Parse("id = cutoff")))
+        VAR values := Dictionary<STRING, OBJECT>{StringComparer.OrdinalIgnoreCase}
+        values["limit"] := 5
+        values["other"] := 5
+        VAR supplied := Parse("Limit == id")
+        Check.Equal(count, Planned(supplied, TRUE, values):CountMatches())
+        Check.Null(Planned(Parse("other = id"), FALSE, values))
+        values["limit"] := 999
+        Check.Equal(0, Planned(supplied, TRUE, values):CountMatches())
+        values["limit"] := NULL
+        Check.Null(Planned(supplied, FALSE, values))
+        RETURN
+
     PRIVATE STATIC METHOD VerifyFieldNames(path AS STRING, driver AS STRING, kind AS STRING, width AS INT) AS VOID
         PRIVATE id := 999
         Check.Equal(999, (INT)MemVarGet("id"))
@@ -340,6 +375,14 @@ PUBLIC CLASS XBasePredicateTests
                 Check.NotNull(unsupported)
                 Check.Null(Candidates(unsupported))
             NEXT
+            VerifyBounds()
+            VAR expected := Candidates(expression):CountMatches()
+            Check.Equal(expected, Planned(Parse("id=5 AND other=1"), FALSE):CountMatches())
+            Check.Equal(expected, Planned(Parse("other=1 AND id=5"), FALSE):CountMatches())
+            Check.Equal(expected, Planned(Parse("(id=5 AND other=1) OR id=5"), FALSE):CountMatches())
+            Check.Null(Candidates(Parse("id=5 AND SomeCall()")))
+            Check.Null(Candidates(Parse("id=5 AND missing=1")))
+            Check.Null(Candidates(Parse("(id=5 AND other=1) XOR id=1")))
             VAR many := System.Text.StringBuilder{"items->id = 1"}
             FOR VAR n := 2 TO 65
                 many:Append(" .OR. items->id = "):Append(n)

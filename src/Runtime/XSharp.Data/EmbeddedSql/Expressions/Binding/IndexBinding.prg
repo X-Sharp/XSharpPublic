@@ -16,7 +16,6 @@ BEGIN NAMESPACE XSharp.Data.Sql
 // A default binding is syntax-only. Early probes may compile a checked literal,
 // but must never evaluate a row expression or read an unprepared subquery.
 INTERNAL STRUCTURE SqlIndexBinding
-    // Standalone predicates can only supply signed integer literals.
     INTERNAL STATIC INITONLY Standalone := SqlIndexBinding{TRUE} AS SqlIndexBinding
     INTERNAL INITONLY IsStandalone AS LOGIC
     PRIVATE INITONLY _node AS SqlExpressionPlan
@@ -93,6 +92,9 @@ INTERNAL STRUCTURE SqlIndexBinding
     INTERNAL METHOD TryGetKey(field AS RddFieldInfo, expression AS SqlExpressionContext, value OUT OBJECT) AS LOGIC
         value := NULL
         IF SELF:IsStandalone
+            IF expression IS XBaseBoundValue VAR bound
+                RETURN SqlSelectIndexTerms.SelectKeyValue(field, bound:Value, OUT value)
+            ENDIF
             RETURN ExpressionAnalysis.TryExtractIntLiteral(expression, OUT VAR number) .AND. ;
                 SqlSelectIndexTerms.SelectKeyValue(field, number, OUT value)
         ENDIF

@@ -21,7 +21,8 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         candidates := Plan(rdd, predicate):Bitmap
         RETURN candidates != NULL
 
-    INTERNAL STATIC METHOD Plan(rdd AS IRdd, predicate AS SqlExpressionContext) AS SqlPredicateResult
+    INTERNAL STATIC METHOD Plan(rdd AS IRdd, predicate AS SqlExpressionContext, ;
+        values := NULL AS IReadOnlyDictionary<STRING, OBJECT>) AS SqlPredicateResult
         IF !RuntimeState.Optimize .OR. predicate == NULL .OR. rdd == NULL .OR. ;
            !Object.ReferenceEquals(RuntimeState.DataSession:CurrentWorkarea, rdd) .OR. ;
            DbTransactionManager.CurrentLevel != 0 .OR. !SqlSourceStability.HasStableFields(rdd) .OR. ;
@@ -33,7 +34,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         IF !SqlBitmapAccess.CanProbe(rdd, records)
             RETURN SqlPredicateResult{}
         ENDIF
-        VAR bound := XBasePredicateBinder.Bind(predicate, rdd)
+        VAR bound := XBasePredicateBinder.BindPredicate(predicate, rdd, values)
         IF bound == NULL
             RETURN SqlPredicateResult{}
         ENDIF
@@ -46,7 +47,21 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
         ENDIF
         VAR aliases := Dictionary<STRING, STRING>{StringComparer.OrdinalIgnoreCase}
         aliases[rdd:Alias] := rdd:Alias
-        RETURN SqlBitmapAccess.PlanTerms(bound, SqlIndexBinding.Standalone, aliases, rdd, records)
+        VAR result := SqlBitmapAccess.PlanTerms(bound, SqlIndexBinding.Standalone, aliases, rdd, records)
+        IF !result:Exact .AND. result:Coverage:IndexTerms != NULL
+            // Folding can remove leaves. Never attribute a probe to the wrong original slot.
+            VAR leaves := List<SqlExpressionContext>{}
+            QueryOptimizer.FlattenLogicalTerms(predicate, XTokenType.AND, leaves)
+            VAR terms := result:Coverage:IndexTerms
+            IF leaves:Count != terms:Count
+                result:Coverage := SqlPredicateCoverage{}
+            ELSE
+                FOR VAR i := 0 TO terms:Count - 1
+                    terms[i] := SqlSelectIndexSlot{leaves[i], terms[i]:Probe}
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN result
 END CLASS
 
 END NAMESPACE

@@ -12,6 +12,11 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Query
 
+// Execution-local values are never written into the parsed expression.
+INTERNAL SEALED CLASS XBaseBoundValue INHERIT SqlLiteralExpressionContext
+    INTERNAL Value AS USUAL
+END CLASS
+
 INTERNAL STATIC CLASS XBasePredicateBinder
     // The compiler recognizes abbreviated memory-variable qualifiers in several dialects.
     PRIVATE STATIC INITONLY ReservedAliases := HashSet<STRING>{<STRING>{ ;
@@ -20,18 +25,27 @@ INTERNAL STATIC CLASS XBasePredicateBinder
 
     // Validate both sides before folding. A constant must never hide an unsafe binding.
     INTERNAL STATIC METHOD Bind(expression AS SqlExpressionContext, rdd AS IRdd) AS SqlExpressionContext
+        RETURN BindPredicate(expression, rdd, NULL)
+
+    INTERNAL STATIC METHOD BindPredicate(expression AS SqlExpressionContext, rdd AS IRdd, ;
+        values AS IReadOnlyDictionary<STRING, OBJECT>) AS SqlExpressionContext
+        LOCAL memory := NULL AS Dictionary<STRING, USUAL>
+        RETURN BindExpression(expression, rdd, values, REF memory)
+
+    PRIVATE STATIC METHOD BindExpression(expression AS SqlExpressionContext, rdd AS IRdd, ;
+        values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>) AS SqlExpressionContext
         expression := SqlExpressionContext.Unwrap(expression)
         IF expression IS SqlLiteralExpressionContext VAR literal
             RETURN IIF(literal:Token:Type == XTokenType.TRUE_CONST .OR. literal:Token:Type == XTokenType.FALSE_CONST, literal, NULL)
         ENDIF
         IF expression IS SqlPrefixExpressionContext VAR prefix .AND. ;
            ExpressionAnalysis.CanonicalOperator(prefix:Op:Type) == XTokenType.NOT
-            RETURN Negate(Bind(prefix:Expr, rdd))
+            RETURN Negate(BindExpression(prefix:Expr, rdd, values, REF memory))
         ENDIF
         IF expression IS SqlLogicExpressionContext VAR pair
             VAR op := pair:Op:Type
-            VAR lhs := Bind(pair:Left, rdd)
-            VAR rhs := Bind(pair:Right, rdd)
+            VAR lhs := BindExpression(pair:Left, rdd, values, REF memory)
+            VAR rhs := BindExpression(pair:Right, rdd, values, REF memory)
             IF lhs == NULL .OR. rhs == NULL .OR. ;
                (op != XTokenType.AND .AND. op != XTokenType.OR .AND. op != XTokenType.LOGIC_XOR)
                 RETURN NULL
@@ -48,7 +62,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             RETURN pair
         ENDIF
         IF expression IS SqlCompareExpressionContext VAR cmp
-            RETURN BindComparison(cmp, rdd)
+            RETURN BindComparison(cmp, rdd, values, REF memory)
         ENDIF
         RETURN NULL
 
@@ -76,37 +90,75 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         ENDIF
         RETURN SqlPrefixExpressionContext{}{Op := XToken{NULL, XTokenType.NOT, 0, 0, NULL, XChannel.Default}, Expr := expression}
 
-    PRIVATE STATIC METHOD BindComparison(cmp AS SqlCompareExpressionContext, rdd AS IRdd) AS SqlExpressionContext
+    PRIVATE STATIC METHOD BindComparison(cmp AS SqlCompareExpressionContext, rdd AS IRdd, ;
+        values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>) AS SqlExpressionContext
         VAR op := cmp:Op:Type
         IF op != XTokenType.EQ .AND. op != XTokenType.EEQ .AND. !QueryOptimizer.IsRangeOperator(op)
             RETURN NULL
         ENDIF
-        VAR fieldOnLeft := ExpressionAnalysis.TryExtractIntLiteral(cmp:Right, OUT VAR _)
-        IF !fieldOnLeft .AND. !ExpressionAnalysis.TryExtractIntLiteral(cmp:Left, OUT VAR _)
-            RETURN NULL
+        VAR lhs := SqlExpressionContext.Unwrap(cmp:Left)
+        VAR rhs := SqlExpressionContext.Unwrap(cmp:Right)
+        VAR pos := FieldPosition(lhs, rdd)
+        VAR fieldOnLeft := pos > 0
+        IF !fieldOnLeft
+            pos := FieldPosition(rhs, rdd)
+            IF pos <= 0
+                RETURN NULL
+            ENDIF
         ENDIF
-        VAR operand := SqlExpressionContext.Unwrap(IIF(fieldOnLeft, cmp:Left, cmp:Right))
-        IF !(operand IS SqlNameExpressionContext VAR name)
-            RETURN NULL
-        ENDIF
-        VAR bound := BindField(name, rdd)
+        VAR name := (SqlNameExpressionContext)IIF(fieldOnLeft, lhs, rhs)
+        VAR bound := BindField(name, rdd, pos)
         IF bound == NULL
             RETURN NULL
         ENDIF
-        IF bound == name
+        VAR operand := IIF(fieldOnLeft, rhs, lhs)
+        IF operand IS SqlNameExpressionContext VAR variable
+            IF !TryValue(variable, rdd, values, REF memory, OUT VAR raw) .OR. UsualType(raw) != __UsualType.Long
+                RETURN NULL
+            ENDIF
+            operand := XBaseBoundValue{}{Value := raw}
+        ELSEIF !ExpressionAnalysis.TryExtractIntLiteral(operand, OUT VAR _)
+            RETURN NULL
+        ELSEIF bound == name
             RETURN cmp
         ENDIF
-        RETURN SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, cmp:Left), Op := cmp:Op, ;
-            Right := IIF(fieldOnLeft, cmp:Right, bound)}
+        RETURN SqlCompareExpressionContext{}{Left := IIF(fieldOnLeft, bound, operand), Op := cmp:Op, ;
+            Right := IIF(fieldOnLeft, operand, bound)}
 
-    PRIVATE STATIC METHOD BindField(name AS SqlNameExpressionContext, rdd AS IRdd) AS SqlExpressionContext
-        IF !TargetsCurrentArea(name, rdd:Alias)
-            RETURN NULL
+    PRIVATE STATIC METHOD TryValue(name AS SqlNameExpressionContext, rdd AS IRdd, ;
+        values AS IReadOnlyDictionary<STRING, OBJECT>, memory REF Dictionary<STRING, USUAL>, value OUT USUAL) AS LOGIC
+        value := NIL
+        VAR key := Identifier(name:Name)
+        IF name:Tokens?:Count == 1
+            IF values == NULL .OR. rdd:FieldIndex(key) > 0 .OR. !values:TryGetValue(key, OUT VAR item) .OR. item == NULL
+                RETURN FALSE
+            ENDIF
+            value := USUAL{item}
+            RETURN TRUE
         ENDIF
-        VAR pos := rdd:FieldIndex(Identifier(name:Name))
-        IF pos <= 0
-            RETURN NULL
+        IF name:Tokens == NULL .OR. name:Tokens:Count != 3 .OR. ;
+           !(String.Equals(name:Table, "M", StringComparison.OrdinalIgnoreCase) .OR. ;
+             String.Equals(name:Table, "MEMVAR", StringComparison.OrdinalIgnoreCase) .OR. ;
+             String.Equals(name:Table, "_MEMVAR", StringComparison.OrdinalIgnoreCase)) .OR. ;
+           (name:Tokens[1]:Type != XTokenType.DOT .AND. name:Tokens[1]:Type != XTokenType.ALIAS)
+            RETURN FALSE
         ENDIF
+        memory ??= Dictionary<STRING, USUAL>{StringComparer.OrdinalIgnoreCase}
+        IF !memory:TryGetValue(key, OUT value)
+            IF !XSharp.MemVar.TryGet(key, OUT value)
+                RETURN FALSE
+            ENDIF
+            memory:Add(key, value)
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE STATIC METHOD FieldPosition(expression AS SqlExpressionContext, rdd AS IRdd) AS INT
+        IF expression IS SqlNameExpressionContext VAR name .AND. TargetsCurrentArea(name, rdd:Alias)
+            RETURN rdd:FieldIndex(Identifier(name:Name))
+        ENDIF
+        RETURN 0
+
+    PRIVATE STATIC METHOD BindField(name AS SqlNameExpressionContext, rdd AS IRdd, pos AS INT) AS SqlExpressionContext
         VAR field := rdd:GetField(pos)
         // Classic DBFCDX stores integral values in Numeric columns. The
         // shared key binder also rejects signed-zero boundaries for these.

@@ -884,19 +884,18 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PUBLIC METHOD EvaluateBuffer(expression AS STRING, original AS LOGIC) AS OBJECT
         SELF:ResolveBufferRelation()
-        IF SELF:EoF
-            RETURN DBNull.Value
-        ENDIF
         VAR edits := SELF:_edits
         VAR saved := SELF:_ruleBuffer
         VAR memos := SELF:_imageMemos
         VAR validating := SELF:_validatingRule
         TRY
-            VAR row := SELF:ValueImage(original)
+            VAR row := IIF(SELF:EoF, NULL, SELF:ValueImage(original))
+            IF SELF:EoF .OR. (row != NULL .AND. row:Original == NULL)
+                // VFP still evaluates expressions and reports invalid names without an original record.
+                SELF:EvalRuleExpression(expression)
+                RETURN DBNull.Value
+            ENDIF
             IF row != NULL
-                IF row:Original == NULL
-                    RETURN DBNull.Value
-                ENDIF
                 SELF:_ruleBuffer := row:Original
                 SELF:_imageMemos := row:OriginalMemos
             ELSE

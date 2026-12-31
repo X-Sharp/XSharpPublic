@@ -1276,5 +1276,98 @@ CLASS BufferingTests
             INSERT INTO invalidrow (id) VALUES (10)
             Check.Equal(12, (INT)FieldGet(2))
         }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingReset(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            SET MULTILOCKS ON
+            VAR previous := (INT)CursorGetProp("Buffering", 0)
+            TRY
+                Check.True(CursorSetProp("Buffering", 3, 0))
+                Check.True(CursorSetProp("Buffering", mode))
+                FieldPut(1, 2)
+                Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", , "edits") }):SubCode)
+                Check.Equal(1469u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", FALSE) }):SubCode)
+                IF mode > 3
+                    Check.Equal(1545u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering") }):SubCode)
+                    Check.Equal(1, TableRevert())
+                ENDIF
+                Check.True(CursorSetProp("Buffering"))
+                Check.Equal(1, (INT)CursorGetProp("Buffering"))
+                Check.Equal(IIF(mode < 4, 2, 1), (INT)FieldGet(1))
+                Check.Equal(3, (INT)CursorGetProp("Buffering", 0))
+                Check.True(CursorSetProp("Buffering", mode))
+                Check.True(CursorSetProp("Buffering", DBNull.Value))
+                Check.Equal(1, (INT)CursorGetProp("Buffering"))
+                Check.True(CursorSetProp("Buffering", TRUE))
+                Check.True(CursorSetProp("Buffering", DBNull.Value, 0))
+                Check.Equal(1, (INT)CursorGetProp("Buffering", 0))
+            FINALLY
+                CursorSetProp("Buffering", previous, 0)
+            END TRY
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingLocalProperties(cursor AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            IF cursor
+                CREATE CURSOR edits (id I, qty I)
+            ELSE
+                CREATE TABLE edits FREE (id I, qty I)
+            ENDIF
+            CREATE CURSOR caller (id I)
+            FOREACH VAR name IN <STRING>{"CompareMemo", "WhereType", "SendUpdates", "BatchUpdateCount", "UpdatableFieldList", "SQL", "Tables"}
+                Check.Equal(1468u, Check.ThrowsAny<Error>((Action){ => CursorGetProp(name, "edits") }):SubCode)
+                Check.Equal(1468u, Check.ThrowsAny<Error>((Action){ => CursorSetProp(name, 1, "edits") }):SubCode)
+            NEXT
+            Check.True((LOGIC)CursorGetProp("CompareMemo", 0))
+            Check.Equal(1473u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("KeyFieldList", "id", 0) }):SubCode)
+            Check.Equal(1473u, Check.ThrowsAny<Error>((Action){ => CursorGetProp("SendUpdates", 0) }):SubCode)
+            Check.Equal(1470u, Check.ThrowsAny<Error>((Action){ => CursorGetProp("missing", "edits") }):SubCode)
+            Check.Equal(1467u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("ConnectName", "x", "edits") }):SubCode)
+            Check.Equal(1533u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Database", "x", "edits") }):SubCode)
+            Check.Equal("", (STRING)CursorGetProp("KeyFieldList", "edits"))
+            Check.True(CursorSetProp("KeyFieldList", "qty, ID,qty", "edits"))
+            Check.Equal("id,qty", (STRING)CursorGetProp("KeyFieldList", "edits"))
+            Check.Equal(1479u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("KeyFieldList", "oops", "edits") }):SubCode)
+            Check.Equal("id,qty", (STRING)CursorGetProp("KeyFieldList", "edits"))
+            Check.Equal("", (STRING)CursorGetProp("KeyFieldList"))
+            Check.True(CursorSetProp("KeyFieldList", DBNull.Value, "edits"))
+            Check.Equal("", (STRING)CursorGetProp("KeyFieldList", "edits"))
+            Check.True((LOGIC)CursorGetProp("AutoIncError"))
+            Check.True(CursorSetProp("AutoIncError", 0))
+            Check.False((LOGIC)CursorGetProp("AutoIncError"))
+            Check.True(CursorSetProp("Refresh", 3600))
+            Check.Equal(3600, (INT)CursorGetProp("Refresh"))
+            Check.Equal(1469u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Refresh", 3601) }):SubCode)
+            Check.True(CursorSetProp("Refresh"))
+            Check.Equal(-2, (INT)CursorGetProp("Refresh"))
+            Check.Equal("CALLER", Alias())
+        }, FALSE)
+
+    [Theory, InlineData(3), InlineData(5)];
+    METHOD BufferingMissingOriginal(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I, qty I)
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            FOR VAR stepNo := 1 TO 3
+                IF stepNo == 2
+                    DbAppend()
+                ELSEIF stepNo == 3
+                    Check.True(TableUpdate())
+                    SKIP
+                ENDIF
+                VAR before := FoxRecNo()
+                Check.True(IsNull(OldVal("id")))
+                Check.True(IsNull(CurVal("qty + 2")))
+                Check.True(IsNull(OldVal("edits.id")))
+                Check.Equal(12u, Check.ThrowsAny<Error>((Action){ => CurVal("unknownfield") }):SubCode)
+                Check.Equal(12u, Check.ThrowsAny<Error>((Action){ => OldVal("unknownfield + 1") }):SubCode)
+                Check.Equal(before, FoxRecNo())
+            NEXT
+        }, FALSE)
 END CLASS
 END NAMESPACE

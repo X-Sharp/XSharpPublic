@@ -377,8 +377,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.True(IsString(cSrc))
                 Assert.True(((STRING) cSrc):Contains(".DBF"))
                 Assert.Equal("", (STRING) CursorGetProp("Database"))
-                Assert.Equal("", (STRING) CursorGetProp("SQL"))
-                Assert.Equal(0, (INT) CursorGetProp("ConnectHandle"))
+                Assert.Equal(1468u, Assert.ThrowsAny<Error>((Action){ => CursorGetProp("SQL") }):SubCode)
+                Assert.Equal(1467u, Assert.ThrowsAny<Error>((Action){ => CursorGetProp("ConnectHandle") }):SubCode)
 
                 // Cargo cleared on close
                 Assert.True(CursorSetProp("Buffering", 5))

@@ -395,8 +395,9 @@ INTERNAL STATIC CLASS _CursorPropDefaults
     STATIC CONSTRUCTOR
         _defaults := Dictionary<CursorProperty, OBJECT>{}
         _defaults:Add(CursorProperty.Buffering, 1)
-        _defaults:Add(CursorProperty.AutoIncError, FALSE)
-        _defaults:Add(CursorProperty.FetchMemo, FALSE)
+        _defaults:Add(CursorProperty.AllowSimultaneousFetch, FALSE)
+        _defaults:Add(CursorProperty.AutoIncError, TRUE)
+        _defaults:Add(CursorProperty.FetchMemo, TRUE)
         _defaults:Add(CursorProperty.FetchSize, 100)
         _defaults:Add(CursorProperty.MapBinary, FALSE)
         _defaults:Add(CursorProperty.MapVarchar, FALSE)
@@ -405,12 +406,68 @@ INTERNAL STATIC CLASS _CursorPropDefaults
         _defaults:Add(CursorProperty.CompareMemo, TRUE)
         _defaults:Add(CursorProperty.FetchAsNeeded, FALSE)
         _defaults:Add(CursorProperty.Prepared, FALSE)
-        _defaults:Add(CursorProperty.SendUpdates, FALSE)
         _defaults:Add(CursorProperty.UpdateType, 1)
         _defaults:Add(CursorProperty.WhereType, 3)
         _defaults:Add(CursorProperty.UseMemoSize, 255)
         _defaults:Add(CursorProperty.BatchUpdateCount, 1)
     END CONSTRUCTOR
+
+    INTERNAL STATIC METHOD Resolve(name AS STRING, session AS LOGIC) AS CursorProperty
+        VAR number := GetCursorProperty(name)
+        IF number < 0
+            THROW DbTransactionManager.CreateError(1470u, "Incorrect property name.")
+        ENDIF
+        VAR prop := (CursorProperty)number
+        IF session .AND. !_defaults:ContainsKey(prop)
+            THROW DbTransactionManager.CreateError(1473u, "Environment-level property is invalid.")
+        ENDIF
+        RETURN prop
+
+    INTERNAL STATIC METHOD CheckLocal(prop AS CursorProperty, writing AS LOGIC) AS VOID
+        SWITCH prop
+        CASE CursorProperty.Buffering
+        CASE CursorProperty.AutoIncError
+        CASE CursorProperty.Refresh
+        CASE CursorProperty.KeyFieldList
+            RETURN
+        CASE CursorProperty.SourceName
+        CASE CursorProperty.SourceType
+        CASE CursorProperty.Database
+            IF writing
+                THROW DbTransactionManager.CreateError(1533u, "Property is read-only.")
+            ENDIF
+        CASE CursorProperty.ADOBookmark
+        CASE CursorProperty.ADOCodePage
+        CASE CursorProperty.ADORecordset
+        CASE CursorProperty.AllowSimultaneousFetch
+        CASE CursorProperty.ConnectHandle
+        CASE CursorProperty.ConnectName
+            THROW DbTransactionManager.CreateError(1467u, "Property is invalid for local cursors.")
+        OTHERWISE
+            THROW DbTransactionManager.CreateError(1468u, "Property is invalid for local tables.")
+        END SWITCH
+        RETURN
+
+    INTERNAL STATIC METHOD KeyFields(names AS STRING) AS STRING
+        IF String.IsNullOrWhiteSpace(names)
+            RETURN ""
+        ENDIF
+        VAR fields := SortedSet<INT>{}
+        FOREACH VAR name IN names:Split(<CHAR>{c',', c' '}, StringSplitOptions.RemoveEmptyEntries)
+            VAR position := (INT)FieldPos(name)
+            IF position == 0
+                THROW DbTransactionManager.CreateError(1479u, "Invalid update column name: " + name)
+            ENDIF
+            fields:Add(position)
+        NEXT
+        VAR result := StringBuilder{}
+        FOREACH VAR position IN fields
+            IF result:Length != 0
+                result:Append(c',')
+            ENDIF
+            result:Append(((STRING)FieldName((DWORD)position)):ToLowerInvariant())
+        NEXT
+        RETURN result:ToString()
 
     INTERNAL STATIC METHOD GetDefault(prop AS CursorProperty) AS OBJECT
         IF RuntimeState.DataSession != NULL .AND. ;
@@ -451,17 +508,26 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
     IF !IsString(cProperty)
         RETURN FALSE
     ENDIF
-    VAR cProp := (STRING) cProperty
-    VAR nProp := GetCursorProperty(cProp)
-    VAR prop := (CursorProperty) nProp
-    VAR lSessionDefault := IsNumeric(uArea) .AND. (INT) uArea == 0
+    VAR lSessionDefault := IsNumeric(uArea) .AND. (INT)uArea == 0
+    VAR prop := _CursorPropDefaults.Resolve((STRING)cProperty, lSessionDefault)
+    IF PCount() > 1 .AND. IsNil(eExpression)
+        THROW _BufferArgumentError()
+    ENDIF
+    VAR reset := PCount() == 1 .OR. IsNull(eExpression)
     LOCAL nBuff := 0 AS INT
     IF prop == CursorProperty.Buffering
+        IF reset .OR. (IsLogic(eExpression) .AND. (LOGIC)eExpression)
+            eExpression := 1
+        ENDIF
         IF !IsNumeric(eExpression) .OR. eExpression < 1 .OR. eExpression >= 6
             THROW DbTransactionManager.CreateError(1469u, "Property value is out of bounds.")
         ENDIF
         nBuff := (INT)Math.Truncate((REAL8)eExpression)
         eExpression := nBuff
+    ELSEIF reset .AND. prop == CursorProperty.AutoIncError
+        eExpression := FALSE
+    ELSEIF reset .AND. _CursorPropDefaults._defaults:TryGetValue(prop, OUT VAR initial)
+        eExpression := initial
     ENDIF
     IF lSessionDefault
         _CursorPropDefaults.SetDefault(prop, eExpression)
@@ -476,6 +542,9 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
     TRY
         IF !Used()
             RETURN FALSE
+        ENDIF
+        IF RuntimeState.Workareas:GetRDD(nArea) IS IVfpBuffering
+            _CursorPropDefaults.CheckLocal(prop, TRUE)
         ENDIF
         SWITCH prop
         CASE CursorProperty.Buffering
@@ -494,21 +563,20 @@ FUNCTION CursorSetProp(cProperty, eExpression, uArea) AS LOGIC CLIPPER
             ENDIF
             RETURN FALSE
         CASE CursorProperty.AutoIncError
-            IF !IsLogic(eExpression)
-                RETURN FALSE
-            ENDIF
-            _SetCursorProp(nArea, CursorProperty.AutoIncError, eExpression)
-            RETURN TRUE
+            eExpression := (IsLogic(eExpression) .AND. (LOGIC)eExpression) .OR. (IsNumeric(eExpression) .AND. eExpression == 1)
         CASE CursorProperty.Refresh
-            IF !IsNumeric(eExpression)
-                RETURN FALSE
+            IF !IsNumeric(eExpression) .OR. eExpression < -2 .OR. eExpression > 3600 .OR. ;
+                    (eExpression < 0 .AND. eExpression != -1 .AND. eExpression != -2)
+                THROW DbTransactionManager.CreateError(1469u, "Property value is out of bounds.")
             ENDIF
-            _SetCursorProp(nArea, CursorProperty.Refresh, eExpression)
-            RETURN TRUE
-        OTHERWISE
-            _SetCursorProp(nArea, prop, eExpression)
-            RETURN TRUE
+        CASE CursorProperty.KeyFieldList
+            IF !reset .AND. !IsString(eExpression)
+                THROW DbTransactionManager.CreateError(1469u, "Property value is out of bounds.")
+            ENDIF
+            eExpression := _CursorPropDefaults.KeyFields(IIF(reset, "", (STRING)eExpression))
         END SWITCH
+        _SetCursorProp(nArea, prop, eExpression)
+        RETURN TRUE
     FINALLY
         RuntimeState.CurrentWorkarea := nOldArea
     END TRY
@@ -519,10 +587,8 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
     IF !IsString(cProperty)
         RETURN NIL
     ENDIF
-    VAR cProp := (STRING) cProperty
-    VAR nProp := GetCursorProperty(cProp)
-    VAR prop := (CursorProperty) nProp
-    VAR lSessionDefault := IsNumeric(uArea) .AND. (INT) uArea == 0
+    VAR lSessionDefault := IsNumeric(uArea) .AND. (INT)uArea == 0
+    VAR prop := _CursorPropDefaults.Resolve((STRING)cProperty, lSessionDefault)
     IF lSessionDefault
         RETURN _CursorPropDefaults.GetDefault(prop)
     ENDIF
@@ -535,6 +601,9 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
     TRY
         IF !Used()
             RETURN FALSE
+        ENDIF
+        IF RuntimeState.Workareas:GetRDD(nArea) IS IVfpBuffering
+            _CursorPropDefaults.CheckLocal(prop, FALSE)
         ENDIF
         SWITCH prop
         CASE CursorProperty.Buffering
@@ -561,7 +630,7 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
         CASE CursorProperty.Tables
             RETURN ""
         CASE CursorProperty.KeyFieldList
-            RETURN ""
+            RETURN IIF(_GetWorkareaCargo(nArea):cursorProps:TryGetValue(prop, OUT VAR names), names, "")
         CASE CursorProperty.UpdatableFieldList
             RETURN ""
         CASE CursorProperty.UpdateNameList

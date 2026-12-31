@@ -47,7 +47,7 @@ PARTIAL CLASS SQLParser
         marker:StrValue := IIF(negative .AND. amount != 0, "(-" + literal + ")", literal)
         RETURN SqlLiteralExpressionContext{} { Token := marker }
 
-    PRIVATE METHOD ParsePrimaryExpression() AS SqlExpressionContext
+    INTERNAL OVERRIDE METHOD ParsePrimaryExpression() AS SqlExpressionContext
         IF !SELF:_parsingAutoIncrement .AND. SELF:La1 == XTokenType.DOLLAR
             RETURN SELF:ParseCurrencyLiteral()
         ENDIF
@@ -65,19 +65,10 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Expected expression", "SQLParser"}
         ENDIF
 
-        IF SELF:Matches(XTokenType.LPAREN)
-            IF SELF:La2 == XTokenType.SELECT
-                VAR openParen := SELF:ConsumeAndGet()
-                RETURN SqlSubqueryExpressionContext{} { ;
-                    LeadingToken := openParen, Subquery := SELF:ParseSubquery("scalar") }
-            ENDIF
-            VAR expressionOpenParen := SELF:ConsumeAndGet()
-            VAR expression := SELF:ParseExpressionContext()
-            IF !SELF:Matches(XTokenType.RPAREN)
-                THROW ArgumentException{"Expected closing parenthesis in expression", "SQLParser"}
-            ENDIF
-            VAR closeParen := SELF:ConsumeAndGet()
-            RETURN SqlParenExpressionContext{} { Open := expressionOpenParen, Expr := expression, Close := closeParen }
+        IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
+            VAR openParen := SELF:ConsumeAndGet()
+            RETURN SqlSubqueryExpressionContext{} { ;
+                LeadingToken := openParen, Subquery := SELF:ParseSubquery("scalar") }
         ENDIF
 
         // XSqlLexer classifies quoted text with double quotes as ID so it can
@@ -110,54 +101,41 @@ PARTIAL CLASS SQLParser
             IF SELF:PromoteSelectJoinModifierAhead()
                 THROW ArgumentException{"Expected expression before SELECT join modifier", "SQLParser"}
             ENDIF
-            VAR idTokens := List<XToken>{}
-            DO WHILE (SELF:La2 == XTokenType.DOT .OR. SELF:La2 == XTokenType.ALIAS) .AND. SELF:TryPromoteIdentifier(3)
-                idTokens:Add(SELF:ConsumeAndGet())
-                idTokens:Add(SELF:ConsumeAndGet())
-            ENDDO
-            idTokens:Add(SELF:ConsumeAndGet())
-            IF SELF:_parsingAutoIncrement
-                // The SQL lexer returns a bracketed subscript as one quoted identifier.
-                IF SELF:La1 == XTokenType.ID .AND. SELF:Lt1:Text:StartsWith("[")
-                    idTokens:Add(SELF:ConsumeAndGet())
-                    RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
-                ENDIF
-                IF idTokens:Count == 3 .AND. SELF:La1 == XTokenType.LPAREN
-                    VAR qualified := SqlNameExpressionContext{} { Table := idTokens[0]:Text, Name := idTokens[2]:Text }
-                    IF qualified:IsMemoryVariable(NULL)
-                        VAR indexed := SELF:ParseFunctionArguments(idTokens[2])
-                        indexed:QualifiedArray := TRUE
-                        RETURN indexed
-                    ENDIF
-                ENDIF
-            ENDIF
-            IF idTokens:Count == 1
-                RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := NULL, Name := idTokens[0]:Text }
-            ELSEIF idTokens:Count == 3
-                RETURN SqlNameExpressionContext{} { Tokens := idTokens, Table := idTokens[0]:Text, Name := idTokens[2]:Text }
-            ENDIF
-            RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
         ENDIF
-
-        IF SELF:IsLiteralToken(SELF:La1)
-            RETURN SqlLiteralExpressionContext{} { Token := SELF:ConsumeAndGet() }
+        IF SELF:Matches(XTokenType.ID) .OR. SELF:Matches(XTokenType.LPAREN) .OR. SELF:IsLiteralToken(SELF:La1)
+            RETURN SUPER:ParsePrimaryExpression()
         ENDIF
-
         RETURN SELF:ParseOpaqueMacroExpression()
 
-    PRIVATE METHOD IsLiteralToken(tokenType AS XTokenType) AS LOGIC
-        SWITCH tokenType
-        CASE XTokenType.NUMERIC_CONST
-        CASE XTokenType.STRING_CONST
-        CASE XTokenType.DATE_CONST
-        CASE XTokenType.DATETIME_CONST
-        CASE XTokenType.TRUE_CONST
-        CASE XTokenType.FALSE_CONST
-        CASE XTokenType.NULL
-            RETURN TRUE
-        OTHERWISE
-            RETURN FALSE
-        END SWITCH
+    INTERNAL OVERRIDE METHOD MakeName(idTokens AS List<XToken>) AS SqlExpressionContext
+        IF SELF:_parsingAutoIncrement
+            // The SQL lexer returns a bracketed subscript as one quoted identifier.
+            IF SELF:La1 == XTokenType.ID .AND. SELF:Lt1:Text:StartsWith("[")
+                idTokens:Add(SELF:ConsumeAndGet())
+                RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
+            ENDIF
+            IF idTokens:Count == 3 .AND. SELF:La1 == XTokenType.LPAREN
+                VAR qualified := SqlNameExpressionContext{} { Table := idTokens[0]:Text, Name := idTokens[2]:Text }
+                IF qualified:IsMemoryVariable(NULL)
+                    VAR indexed := SELF:ParseFunctionArguments(idTokens[2])
+                    indexed:QualifiedArray := TRUE
+                    RETURN indexed
+                ENDIF
+            ENDIF
+        ENDIF
+        IF idTokens:Count > 3
+            RETURN SqlSimpleExpressionContext{} { Tokens := idTokens }
+        ENDIF
+        RETURN SUPER:MakeName(idTokens)
+
+    INTERNAL OVERRIDE METHOD MakePower(lhs AS SqlExpressionContext, op AS XToken, rhs AS SqlExpressionContext) AS SqlExpressionContext
+        IF SELF:_parsingAutoIncrement .AND. RuntimeState.Dialect != XSharpDialect.FoxPro
+            VAR power := SqlFunctionCallExpressionContext{} { FunctionToken := XSqlLexer{"Pow"}:NextToken() }
+            power:Exprs:Add(lhs)
+            power:Exprs:Add(rhs)
+            RETURN power
+        ENDIF
+        RETURN SUPER:MakePower(lhs, op, rhs)
 
     PRIVATE METHOD IsDoubleQuotedString(text AS STRING) AS LOGIC
         RETURN text != NULL .AND. text:Length >= 2 .AND. ;

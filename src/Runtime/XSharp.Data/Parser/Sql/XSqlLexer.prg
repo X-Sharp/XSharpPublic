@@ -90,22 +90,7 @@ CLASS XSqlLexer INHERIT XLexer
                     t := IIF(SELF:ScanQuoted(c'"'), XTokenType.ID, XTokenType.INCOMPLETE_ID)
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
                 CASE XTokenType.LCURLY
-                    IF SELF:La() == c'}'
-                        SELF:Consume()
-                        t := XTokenType.DATE_CONST
-                        strValue := SELF:_Source:Substring(start, SELF:_index - start)
-                    ELSEIF SELF:La() == c'^' .OR. SELF:La() == c'/'
-                        DO WHILE !SELF:Reach(c'}')
-                            NOP
-                        ENDDO
-                        IF SELF:Expect(c'}')
-                            strValue := SELF:_Source:Substring(start, SELF:_index - start)
-                            t := IIF(strValue:Contains(":"), XTokenType.DATETIME_CONST, XTokenType.DATE_CONST)
-                        ELSE
-                            strValue := SELF:_Source:Substring(start, SELF:_index - start)
-                            t := XTokenType.INVALID_STRING_CONST
-                        ENDIF
-                    ENDIF
+                    t := SELF:ScanDate(start, OUT strValue)
                 CASE XTokenType.LBRKT
                     t := XTokenType.ID
                     DO WHILE !SELF:Reach(c']')
@@ -169,20 +154,6 @@ CLASS XSqlLexer INHERIT XLexer
             RETURN XToken{SELF, XTokenType.EOS, SELF:_index, 0, NULL, XChannel.Default}
         ENDIF
         RETURN NULL
-
-    PRIVATE METHOD ScanQuoted(delimiter AS CHAR) AS LOGIC
-        DO WHILE TRUE
-            DO WHILE !SELF:Reach(delimiter)
-                NOP
-            ENDDO
-            IF !SELF:Expect(delimiter)
-                RETURN FALSE
-            ENDIF
-            IF SELF:La() != delimiter
-                RETURN TRUE
-            ENDIF
-            SELF:Consume()
-        ENDDO
 
     PRIVATE METHOD ScanNumber(c AS CHAR, start AS INT, strValue OUT STRING) AS XTokenType
         LOCAL t := XTokenType.NUMERIC_CONST AS XTokenType

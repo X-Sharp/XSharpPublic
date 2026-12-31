@@ -311,7 +311,9 @@ ABSTRACT CLASS XLexer
         ENDIF
         RETURN SELF:ScanAndOr()
 
-    INTERNAL METHOD ScanDecimal(separators AS LOGIC) AS VOID
+    INTERNAL METHOD ScanDecimal(separators AS LOGIC) AS LOGIC
+        LOCAL hasDot := SELF:Lb() == c'.' AS LOGIC
+        LOCAL valid := TRUE AS LOGIC
         LOCAL hasExponent := FALSE AS LOGIC
         DO WHILE TRUE
             IF SELF:ExpectRange(c'0', c'9') .OR. (separators .AND. SELF:Expect(c'_'))
@@ -323,6 +325,8 @@ ABSTRACT CLASS XLexer
                     SELF:Rewind(dot)
                     EXIT
                 ENDIF
+                valid := valid .AND. !hasDot .AND. !hasExponent
+                hasDot := TRUE
                 LOOP
             ENDIF
             IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')
@@ -331,11 +335,41 @@ ABSTRACT CLASS XLexer
                    SELF:La(2) >= c'0' .AND. SELF:La(2) <= c'9'
                     SELF:Consume()
                 ENDIF
+                valid := valid .AND. SELF:InRange(SELF:La(), c'0', c'9')
                 LOOP
             ENDIF
             EXIT
         ENDDO
-        RETURN
+        RETURN valid
+
+    INTERNAL METHOD ScanQuoted(delimiter AS CHAR, doubled := TRUE AS LOGIC) AS LOGIC
+        DO WHILE TRUE
+            DO WHILE !SELF:Reach(delimiter)
+                NOP
+            ENDDO
+            IF !SELF:Expect(delimiter)
+                RETURN FALSE
+            ENDIF
+            IF !doubled .OR. SELF:La() != delimiter
+                RETURN TRUE
+            ENDIF
+            SELF:Consume()
+        ENDDO
+
+    INTERNAL METHOD ScanDate(start AS INT, strValue OUT STRING) AS XTokenType
+        strValue := NULL
+        IF SELF:La() != c'}' .AND. SELF:La() != c'^' .AND. SELF:La() != c'/'
+            RETURN XTokenType.LCURLY
+        ENDIF
+        DO WHILE !SELF:Reach(c'}')
+            NOP
+        ENDDO
+        VAR closed := SELF:Expect(c'}')
+        strValue := SELF:_Source:Substring(start, SELF:_index - start)
+        IF !closed
+            RETURN XTokenType.INVALID_STRING_CONST
+        ENDIF
+        RETURN IIF(strValue:Contains(":"), XTokenType.DATETIME_CONST, XTokenType.DATE_CONST)
 
     METHOD Reset() AS VOID
         SELF:_lastToken := XTokenType.NL

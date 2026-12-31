@@ -12,18 +12,6 @@ USING XSharp.Data.Sql
 BEGIN NAMESPACE XSharp.Parsers
 
 PARTIAL CLASS SQLParser
-    PRIVATE METHOD AddExpressionNames(expression AS SqlExpressionContext, ;
-        names AS IList<SqlNameExpressionContext>) AS VOID
-        IF expression == NULL
-            RETURN
-        ENDIF
-        IF expression IS SqlNameExpressionContext VAR nameExpression
-            names:Add(nameExpression)
-            RETURN
-        ENDIF
-        expression:ForEachChild({ child => SELF:AddExpressionNames(child, names) })
-        RETURN
-
     PRIVATE METHOD TryParseAggregateCall(result OUT SqlExpressionContext) AS LOGIC
         IF !SELF:TryConsumeFunction(OUT VAR functionToken, aggregateFunctions)
             result := NULL
@@ -86,17 +74,9 @@ PARTIAL CLASS SQLParser
         VAR functionToken := SELF:ConsumeAndGet()
         RETURN SELF:ParseFunctionArguments(functionToken)
 
-    PRIVATE METHOD ParseFunctionArguments(functionToken AS XToken) AS SqlFunctionCallExpressionContext
-        SELF:Consume() // opening parenthesis
-        VAR functionCall := SqlFunctionCallExpressionContext{} { ;
-            FunctionToken := functionToken }
+    INTERNAL OVERRIDE METHOD ParseFunctionArguments(functionToken AS XToken) AS SqlFunctionCallExpressionContext
+        VAR functionCall := SUPER:ParseFunctionArguments(functionToken)
         functionCall:AllowArray := SELF:_parsingAutoIncrement .AND. functionToken:Type == XTokenType.ID
-        IF !SELF:Matches(XTokenType.RPAREN)
-            SELF:ParseRemainingFunctionArguments(functionCall)
-        ELSEIF !SELF:Expect(XTokenType.RPAREN)
-            THROW ArgumentException{"Expected closing parenthesis for function " + ;
-                functionToken:Text, "SQLParser"}
-        ENDIF
         ValidateFunctionArity(functionToken, functionCall:Exprs:Count)
         RETURN functionCall
 
@@ -118,31 +98,6 @@ PARTIAL CLASS SQLParser
             END SWITCH
             VAR expected := IIF(minimum == 1, "one argument", IIF(minimum == 2, "two arguments", "three arguments"))
             THROW ArgumentException{functionToken:Text + " requires exactly " + expected, "SQLParser"}
-        ENDIF
-        RETURN
-
-    PRIVATE METHOD ParseRemainingFunctionArguments(functionCall AS SqlFunctionCallExpressionContext) AS VOID
-        IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
-            THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
-        ENDIF
-        DO WHILE TRUE
-            VAR argument := SELF:ParseExpressionContext()
-            IF argument == NULL
-                THROW ArgumentException{"Expected function argument", "SQLParser"}
-            ENDIF
-            functionCall:Exprs:Add(argument)
-            SELF:AddExpressionNames(argument, functionCall:Names)
-            IF SELF:Expect(XTokenType.COMMA)
-                IF SELF:Matches(XTokenType.RPAREN) .OR. SELF:Eos()
-                    THROW ArgumentException{"Expected function argument after comma", "SQLParser"}
-                ENDIF
-                LOOP
-            ENDIF
-            EXIT
-        ENDDO
-        IF !SELF:Expect(XTokenType.RPAREN)
-            THROW ArgumentException{"Expected closing parenthesis for function " + ;
-                functionCall:FunctionToken:Text, "SQLParser"}
         ENDIF
         RETURN
 END CLASS

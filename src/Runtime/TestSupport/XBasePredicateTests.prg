@@ -41,6 +41,44 @@ PUBLIC CLASS XBasePredicateTests
         Check.True(((SqlCompareExpressionContext)tree:Right):Left IS SqlNameExpressionContext)
         RETURN
 
+    [Theory, InlineData("id"), InlineData("items.id"), InlineData("field->order"), ;
+        InlineData("SomeCall()"), InlineData("SomeCall(id, -2^3, 'a''b')"), InlineData("a + 2 * .5e+2"), ;
+        InlineData("{}"), InlineData("{^2025-01-01}"), InlineData("{^2025-01-01 10:11:12}"), InlineData(".NULL."), ;
+        InlineData("!flag"), InlineData("NOT flag"), InlineData("a <> b"), InlineData("a#b"), InlineData("'A' $ name"), ;
+        InlineData("id=1.OR.id=2"), InlineData(".t. XOR .f."), InlineData(".t. .xor. .f.")];
+    PUBLIC METHOD CommonExpressions(source AS STRING) AS VOID
+        Check.True(ExpressionParser.TryParse(source, OUT VAR expression))
+        VAR sql := SQLParser.FromCommand(source):ParseExpressionContext()
+        Check.Equal(sql:GetType(), expression:GetType())
+        Check.Equal(sql:ToString(), expression:ToString())
+        RETURN
+
+    [Fact];
+    PUBLIC METHOD CommonPrecedence() AS VOID
+        Check.True(ExpressionParser.TryParse("NOT a OR b XOR c AND f(t->and, 1 + 2 * 3)", OUT VAR root))
+        VAR disjunction := (SqlLogicExpressionContext)root
+        Check.Equal(XTokenType.OR, disjunction:Op:Type)
+        Check.Equal(XTokenType.NOT, ((SqlPrefixExpressionContext)disjunction:Left):Op:Type)
+        VAR exclusive := (SqlLogicExpressionContext)disjunction:Right
+        Check.Equal(XTokenType.LOGIC_XOR, exclusive:Op:Type)
+        VAR conjunction := (SqlLogicExpressionContext)exclusive:Right
+        Check.Equal(XTokenType.AND, conjunction:Op:Type)
+        VAR callExpr := (SqlFunctionCallExpressionContext)conjunction:Right
+        Check.Equal("and", ((SqlNameExpressionContext)callExpr:Exprs[0]):Name)
+        VAR addition := (SqlBinaryExpressionContext)callExpr:Exprs[1]
+        Check.Equal(XTokenType.PLUS, addition:Op:Type)
+        Check.Equal(XTokenType.MULT, ((SqlBinaryExpressionContext)addition:Right):Op:Type)
+        RETURN
+
+    [Theory, InlineData(""), InlineData(" "), InlineData("a b"), InlineData("x &name"), InlineData("a->"), ;
+        InlineData("f(1,)"), InlineData("f(,2)"), InlineData("f(1"), InlineData("()"), InlineData("!"), ;
+        InlineData("1..2"), InlineData("1e"), InlineData("a OR"), InlineData("a=1=2"), InlineData("a IN (1,2)"), InlineData("(SELECT a FROM t)"), ;
+        InlineData("'unclosed"), InlineData("{^2025-01-01"), InlineData("id=1 && comment"), InlineData("a; b")];
+    PUBLIC METHOD RequireCompleteExpression(source AS STRING) AS VOID
+        Check.False(ExpressionParser.TryParse(source, OUT VAR expression))
+        Check.Null(expression)
+        RETURN
+
     [Fact];
     PUBLIC METHOD SharedGrammar() AS VOID
         VAR tree := (SqlLogicExpressionContext)Parse("FIELD->select = -1 .OR. 3 < t->order .aNd. (t->id <= (+9))")
@@ -94,6 +132,7 @@ PUBLIC CLASS XBasePredicateTests
 
     [Fact];
     PUBLIC METHOD DepthLimits() AS VOID
+        Check.False(ExpressionParser.TryParse(String{c'!', 129} + ".T.", OUT VAR _))
         Check.Null(Parse(String{c'(', 129} + "id = 1" + String{c')', 129}))
         Check.Null(Parse("id = " + String{c'+', 130} + "1"))
         Check.Null(Parse(String.Join("", System.Linq.Enumerable.Repeat(".NOT.", 129)) + ".T."))

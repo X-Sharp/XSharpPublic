@@ -5,8 +5,14 @@ USING System.Globalization
 
 BEGIN NAMESPACE XSharp.Parsers
 CLASS XBaseLexer INHERIT XLexer
-    CONSTRUCTOR(source AS STRING )
+    PRIVATE _expression AS LOGIC
+
+    CONSTRUCTOR(source AS STRING)
+        SELF(source, FALSE)
+
+    INTERNAL CONSTRUCTOR(source AS STRING, expression AS LOGIC)
         SUPER(source)
+        SELF:_expression := expression
 
     OVERRIDE METHOD NextToken() AS XToken
         LOCAL start AS INT
@@ -89,26 +95,15 @@ CLASS XBaseLexer INHERIT XLexer
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
 
                 CASE XTokenType.STRING_CONST
-                    DO WHILE !SELF:Reach(c'"')
-                        NOP
-                    ENDDO
-                    IF !SELF:Expect(c'"')
-                        t := XTokenType.INVALID_STRING_CONST
-                    ENDIF
-                    strValue := SELF:_Source:Substring(start, SELF:_index - start)
-
                 CASE XTokenType.SQUOTE
-                    t := XTokenType.STRING_CONST
-                    DO WHILE !SELF:Reach(c'\'')
-                        NOP
-                    ENDDO
-                    IF !SELF:Expect(c'\'')
-                        t := XTokenType.INVALID_STRING_CONST
-                    ENDIF
+                    VAR delimiter := IIF(t == XTokenType.SQUOTE, c'\'', c'"')
+                    t := IIF(SELF:ScanQuoted(delimiter, SELF:_expression), XTokenType.STRING_CONST, XTokenType.INVALID_STRING_CONST)
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
 
                 CASE XTokenType.LCURLY
-                    IF SELF:Expect(c'^')
+                    IF SELF:_expression
+                        t := SELF:ScanDate(start, OUT strValue)
+                    ELSEIF SELF:Expect(c'^')
                         t := XTokenType.DATETIME_CONST
                         DO WHILE !SELF:Reach(c'}')
                             NOP
@@ -272,9 +267,11 @@ CLASS XBaseLexer INHERIT XLexer
                         NOP
                     ENDDO
                 CASE XTokenType.DOT
-                    t := SELF:ScanDotted(FALSE)
+                    t := SELF:ScanDotted(SELF:_expression)
                     IF t == XTokenType.NUMERIC_CONST
-                        SELF:ScanDecimal(TRUE)
+                        IF !SELF:ScanDecimal(TRUE) .AND. SELF:_expression
+                            t := XTokenType.INVALID_NUMBER
+                        ENDIF
                         strValue := SELF:_Source:Substring(start, SELF:_index - start):Replace("_", "")
                     ENDIF
                 CASE XTokenType.DOLLAR
@@ -309,7 +306,7 @@ CLASS XBaseLexer INHERIT XLexer
                         strValue := SELF:_Source:Substring(start, SELF:_index - start)
                     ENDIF
                 CASE XTokenType.POUND
-                    IF SELF:ExpectIdStart()
+                    IF !SELF:_expression .AND. SELF:ExpectIdStart()
                         t := XTokenType.SYMBOL_CONST
                         DO WHILE SELF:ExpectIdChar()
                             NOP
@@ -368,7 +365,9 @@ CLASS XBaseLexer INHERIT XLexer
                             t := XTokenType.INVALID_NUMBER
                         ENDIF
                     ELSE
-                        SELF:ScanDecimal(TRUE)
+                        IF !SELF:ScanDecimal(TRUE) .AND. SELF:_expression
+                            t := XTokenType.INVALID_NUMBER
+                        ENDIF
                         IF SELF:Lb() == c'_'
                             t := XTokenType.INVALID_NUMBER
                         ENDIF

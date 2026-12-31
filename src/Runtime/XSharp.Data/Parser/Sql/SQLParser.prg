@@ -12,13 +12,10 @@ using XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Parsers
 /// <include file="XSharp.Data.Docs.xml" path="doc/SQLParser/*" />
-PARTIAL CLASS SQLParser
-    PRIVATE CONST MaxNesting := 128 AS INT
-    PRIVATE _list as XTokenList
+PARTIAL CLASS SQLParser INHERIT ExpressionParser
     PRIVATE _Error as STRING
     PRIVATE _parsingOrderBy AS LOGIC
     PRIVATE _parsingProjection AS LOGIC
-    PRIVATE _xbasePredicate AS LOGIC
     PROPERTY Error as STRING GET _Error
 
     METHOD SetError(message as STRING) AS VOID
@@ -31,70 +28,14 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN
 
-#region Properties and Methods that are delegated to the XSharpTokenList type
-    PRIVATE PROPERTY La1 AS XTokenType => _list:La1
-    PRIVATE PROPERTY La2 AS XTokenType => _list:La2
-    PRIVATE PROPERTY La3 AS XTokenType => _list:La3
-    PRIVATE PROPERTY Lt1 AS XToken => _list:Lt1
-    PRIVATE PROPERTY Lt2 AS XToken => _list:Lt2
-    PRIVATE PROPERTY Lt3 AS XToken => _list:Lt3
-    PRIVATE PROPERTY LastToken AS XToken => _list:LastReadToken
-    PRIVATE METHOD La(nToken AS LONG) AS LONG => _list:La(nToken)
-    PRIVATE METHOD Lt(nToken AS LONG) AS XToken => _list:Lt(nToken)
-    PRIVATE METHOD Eoi() AS LOGIC => _list:Eoi()
-    PRIVATE METHOD Eos() AS LOGIC => _list:Eos()
-    PRIVATE METHOD Promote(t AS XTokenType) AS VOID => _list:Promote(1, t)
-    PRIVATE METHOD Promote(nToken AS LONG, t AS XTokenType) AS VOID => _list:Promote(nToken, t)
-    PRIVATE METHOD Consume() AS VOID =>_list:Consume()
-    PRIVATE METHOD ConsumeAndGet() AS XToken => _list:ConsumeAndGet()
-    PRIVATE METHOD ConsumeAndGetAny(nTypes PARAMS XTokenType[]) AS XToken => _list:ConsumeAndGetAny(nTypes)
-    PRIVATE METHOD ConsumeAndGetText() AS STRING => _list:ConsumeAndGetText()
-    PRIVATE METHOD Expect(nType AS XTokenType) AS LOGIC => _list:Expect(nType)
-    PRIVATE METHOD ExpectAny(nTypes PARAMS XTokenType[]) AS LOGIC => _list:ExpectAny(nTypes)
-    PRIVATE METHOD ExpectAndGet(nType AS XTokenType, t OUT XToken) AS LOGIC => _list:ExpectAndGet(nType, OUT t)
-    PRIVATE METHOD Matches(nType AS XTokenType) AS LOGIC => _list:La1 == nType
-    PRIVATE METHOD Matches(nTypes PARAMS XTokenType[]) AS LOGIC => _list:Matches(nTypes)
-    PRIVATE METHOD PushBack() AS VOID => _list:PushBack()
-    PRIVATE METHOD ReadLine() AS VOID => _list:ReadLine()
-    PRIVATE METHOD ExpectOnThisLine(nType as XTokenType) AS LOGIC
-        return _list:ExpectOnThisLine(nType)
-
-#endregion
-
-    CONSTRUCTOR(tokens as XTokenList)
-        // Subqueries can create new parsers. Check the original token stream
-        // before descending, including nested SELECTs and function arguments.
-        IF tokens:La(MaxNesting + 1) != XTokenType.EOF
-            LOCAL depth := 0 AS INT
-            LOCAL prefixes := 0 AS INT
-            LOCAL offset := 1 AS INT
-            DO WHILE tokens:La(offset) != XTokenType.EOF
-                VAR kind := tokens:La(offset)
-                IF kind == XTokenType.LPAREN
-                    depth++
-                ELSEIF kind == XTokenType.RPAREN
-                    depth--
-                ENDIF
-                IF kind == XTokenType.NOT .OR. kind == XTokenType.PLUS .OR. kind == XTokenType.MINUS
-                    prefixes++
-                ELSE
-                    prefixes := 0
-                ENDIF
-                IF depth > MaxNesting .OR. prefixes > MaxNesting
-                    THROW ArgumentException{"SQL nesting is too deep", "SQLParser"}
-                ENDIF
-                offset++
-            ENDDO
-        ENDIF
-        _list := tokens
-        RETURN
+    CONSTRUCTOR(tokens AS XTokenList)
+        SUPER(tokens)
 
     PUBLIC STATIC METHOD FromCommand(command AS STRING) AS SQLParser
         RETURN SQLParser{XTokenList{XSqlLexer{ExpandCommandMacros(command)}:AllTokens()}}
 
-    INTERNAL STATIC METHOD ParseCompleteExpression(tokens AS XTokenList, xbasePredicate := FALSE AS LOGIC) AS SqlExpressionContext
+    INTERNAL STATIC METHOD ParseCompleteExpression(tokens AS XTokenList) AS SqlExpressionContext
         VAR parser := SQLParser{tokens}
-        parser:_xbasePredicate := xbasePredicate
         VAR expression := parser:ParseExpressionContext()
         RETURN IIF(parser:Eoi() .AND. String.IsNullOrEmpty(parser:Error), expression, NULL)
 
@@ -115,7 +56,7 @@ PARTIAL CLASS SQLParser
         RETURN token != NULL .AND. token:Type:IsSqlKeyword() .AND. ;
             !String.IsNullOrEmpty(token:StrValue) .AND. token:StrValue[0] != c'.'
 
-    PRIVATE METHOD TryPromoteIdentifier(offset := 1 AS INT) AS LOGIC
+    INTERNAL OVERRIDE METHOD TryPromoteIdentifier(offset := 1 AS INT) AS LOGIC
         VAR token := SELF:Lt(offset)
         IF token != NULL .AND. token:Type == XTokenType.ID
             RETURN TRUE

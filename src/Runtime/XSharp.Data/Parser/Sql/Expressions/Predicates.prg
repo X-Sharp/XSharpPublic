@@ -38,44 +38,29 @@ PARTIAL CLASS SQLParser
             RETURN FALSE
         END SWITCH
 
-    PRIVATE METHOD CompareOp() AS LOGIC
-        SWITCH SELF:La1
-        CASE XTokenType.LT
-        CASE XTokenType.GT
-        CASE XTokenType.LTE
-        CASE XTokenType.GTE
-        CASE XTokenType.EQ
-        CASE XTokenType.EEQ
-        CASE XTokenType.NEQ
-        CASE XTokenType.POUND
-        CASE XTokenType.DOLLAR
+    INTERNAL OVERRIDE METHOD TryPromoteXor() AS LOGIC
+        // Leave an implicit projection alias alone.
+        IF SELF:La1 == XTokenType.ID .AND. logicalWords:TryGetValue(SELF:Lt1:Text, OUT VAR kind) .AND. ;
+           kind == XTokenType.LOGIC_XOR .AND. SELF:La2 != XTokenType.FROM .AND. SELF:La2 != XTokenType.INTO .AND. ;
+           SELF:La2 != XTokenType.COMMA .AND. ;
+           SELF:La2 != XTokenType.EOF .AND. SELF:La2 != XTokenType.RPAREN
+            SELF:Promote(kind)
             RETURN TRUE
-        OTHERWISE
-            RETURN FALSE
-        END SWITCH
-
-    PRIVATE METHOD PrefixOp() AS LOGIC
-        SWITCH SELF:La1
-        CASE XTokenType.NOT
-        CASE XTokenType.EXCLAMATIONMARK
-            RETURN TRUE
-        OTHERWISE
-            RETURN FALSE
-        END SWITCH
-
-    PRIVATE METHOD CombineOp() AS LOGIC
-        SWITCH SELF:La1
-        CASE XTokenType.OR
-        CASE XTokenType.AND
-            RETURN TRUE
-        CASE XTokenType.LOGIC_XOR
-            RETURN SELF:_xbasePredicate
-        OTHERWISE
-            RETURN FALSE
-        END SWITCH
+        ENDIF
+        RETURN FALSE
 
     METHOD ParseExpressionContext() AS SqlExpressionContext
-        VAR expression := SELF:ParseCombineExpression()
+        RETURN SELF:ReadExpression()
+
+    INTERNAL OVERRIDE METHOD ReadExpression() AS SqlExpressionContext
+        VAR expression := SUPER:ReadExpression()
+        // A trailing NOT can name a projection or start an AUTOINC column's NOT NULL.
+        IF SELF:La1 != XTokenType.NOT .OR. (!SELF:_parsingProjection .AND. ;
+           !(SELF:_parsingAutoIncrement .AND. SELF:La2 == XTokenType.NULL))
+            IF !SELF:Eos() .AND. (SELF:CompareOp() .OR. SELF:PrefixOp())
+                THROW ArgumentException{i"Unexpected operator: {SELF:La1}", "SQLParser"}
+            ENDIF
+        ENDIF
         IF SELF:_parsingOrderBy
             VAR orderDirection := SELF:IdentifierTokenType(1, XTokenType.ASC, XTokenType.DESC)
             IF orderDirection != XTokenType.UNRECOGNIZED
@@ -84,70 +69,6 @@ PARTIAL CLASS SQLParser
         ENDIF
         SELF:PromoteSelectJoinModifierAhead()
         RETURN expression
-
-    // A flat operator chain builds a left-deep tree visited recursively after parsing.
-    PRIVATE STATIC METHOD CheckOperatorDepth(operators REF INT) AS VOID
-        operators++
-        IF operators > 512
-            THROW ArgumentException{"SQL expression is too deep", "SQLParser"}
-        ENDIF
-        RETURN
-
-    PRIVATE METHOD ParseCombineExpression() AS SqlExpressionContext
-        VAR e := SELF:ParseOrOperand()
-        LOCAL operators := 0 AS INT
-        WHILE SELF:Matches(XTokenType.OR)
-            CheckOperatorDepth(REF operators)
-            VAR o := SELF:ConsumeAndGet()
-            VAR r := SELF:ParseOrOperand()
-            e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
-        ENDDO
-        // A trailing NOT can name a projection or start an AUTOINC column's NOT NULL.
-        IF SELF:La1 == XTokenType.NOT .AND. (SELF:_parsingProjection .OR. ;
-           (SELF:_parsingAutoIncrement .AND. SELF:La2 == XTokenType.NULL))
-            RETURN e
-        ENDIF
-        IF ! SELF:Eos() .AND. ( SELF:CompareOp() .OR. SELF:PrefixOp() )
-            THROW ArgumentException{i"Unexpected operator: {SELF:La1}","SQLParser"}
-        ENDIF
-        RETURN e
-
-    // The xBase grammar places XOR between AND and OR.
-    PRIVATE METHOD ParseOrOperand() AS SqlExpressionContext
-        VAR e := SELF:ParseAndExpression()
-        LOCAL operators := 0 AS INT
-        WHILE SELF:_xbasePredicate .AND. SELF:Matches(XTokenType.LOGIC_XOR)
-            CheckOperatorDepth(REF operators)
-            VAR o := SELF:ConsumeAndGet()
-            VAR r := SELF:ParseAndExpression()
-            e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
-        ENDDO
-        RETURN e
-
-    PRIVATE METHOD ParseAndExpression() AS SqlExpressionContext
-        VAR e := SELF:ParsePrefixExpression()
-        LOCAL operators := 0 AS INT
-        WHILE SELF:Matches(XTokenType.AND)
-            CheckOperatorDepth(REF operators)
-            VAR o := SELF:ConsumeAndGet()
-            VAR r := SELF:ParsePrefixExpression()
-            e := SqlLogicExpressionContext{} { Left := e, Op := o, Right := r }
-        ENDDO
-        RETURN e
-
-    PRIVATE METHOD ParsePrefixExpression() AS SqlExpressionContext
-        LOCAL e := NULL AS SqlExpressionContext
-        IF SELF:Eos() .OR. SELF:La1 == XTokenType.RPAREN
-            THROW ArgumentException{"Expected expression","SQLParser"}
-        ENDIF
-        IF SELF:PrefixOp()
-            VAR o := SELF:ConsumeAndGet()
-            VAR c := SELF:ParsePrefixExpression()
-            e := SqlPrefixExpressionContext{} { Op := o, Expr := c }
-        ELSE
-            e := SELF:ParseCompareExpression()
-        ENDIF
-        RETURN e
 
     // The opening parenthesis has already been consumed by the caller.
     PRIVATE METHOD ParseSubquery(predicateName AS STRING) AS FoxSelectContext
@@ -179,7 +100,7 @@ PARTIAL CLASS SQLParser
         ENDIF
         RETURN subquery
 
-    PRIVATE METHOD ParseCompareExpression() AS SqlExpressionContext
+    INTERNAL OVERRIDE METHOD ParseCompareExpression() AS SqlExpressionContext
         IF SELF:Matches(XTokenType.EXISTS) .AND. SELF:La2 == XTokenType.LPAREN
             VAR existsToken := SELF:ConsumeAndGet()
             SELF:Consume()
@@ -259,39 +180,32 @@ PARTIAL CLASS SQLParser
             THROW ArgumentException{"Expected IN, LIKE, or BETWEEN after NOT", "SQLParser"}
         ENDIF
 
-        IF SELF:CompareOp()
-            VAR o := SELF:ConsumeAndGet()
-            LOCAL r AS SqlExpressionContext
-            IF SELF:TryPromote(OUT VAR quantifier, XTokenType.ANY, XTokenType.ALL, XTokenType.SOME)
-                IF !SELF:Expect(XTokenType.LPAREN) .OR. !SELF:Matches(XTokenType.SELECT)
-                    THROW ArgumentException{i"Expected SELECT subquery after {quantifier} SQLParser"}
-                ENDIF
-                RETURN SqlSubqueryExpressionContext{} { ;
-                    LeadingToken := quantifier, ValueExpression := e, Op := o, Subquery := SELF:ParseSubquery(quantifier:Text) }
+        RETURN SELF:FinishComparison(e)
+
+    INTERNAL OVERRIDE METHOD ParseComparison(e AS SqlExpressionContext, o AS XToken) AS SqlExpressionContext
+        IF SELF:TryPromote(OUT VAR quantifier, XTokenType.ANY, XTokenType.ALL, XTokenType.SOME)
+            IF !SELF:Expect(XTokenType.LPAREN) .OR. !SELF:Matches(XTokenType.SELECT)
+                THROW ArgumentException{i"Expected SELECT subquery after {quantifier} SQLParser"}
             ENDIF
-            IF SELF:Matches(XTokenType.LPAREN) .AND. SELF:La2 == XTokenType.SELECT
-                VAR openParen := SELF:ConsumeAndGet()
-                r := SqlSubqueryExpressionContext{} { LeadingToken := openParen, Subquery := SELF:ParseSubquery("scalar") }
-            ELSE
-                r := SELF:ParseArithmeticExpression()
-            ENDIF
-            IF SELF:CompareOp()
-                // At this point we are lost, keep parsing the whole thing as a composite expression
-                VAR terms := List<SqlExpressionContext>{} { e, SqlOperatorExpressionContext{} { Token := o }, r}
-                VAR names := List<SqlNameExpressionContext>{}
-                SELF:AddExpressionNames(e, names)
-                SELF:AddExpressionNames(r, names)
-                WHILE SELF:CompareOp()
-                    terms:Add(SqlOperatorExpressionContext{} { Token := SELF:ConsumeAndGet() })
-                    VAR a := SELF:ParseArithmeticExpression()
-                    SELF:AddExpressionNames(a, names)
-                    terms:Add(a)
-                    e := SqlCompositeExpressionContext{} { Exprs := terms, Names := names }
-                END WHILE
-            ELSE
-                e := SqlCompareExpressionContext{} { Left := e, Op := o, Right := r }
-            ENDIF
+            RETURN SqlSubqueryExpressionContext{} { ;
+                LeadingToken := quantifier, ValueExpression := e, Op := o, Subquery := SELF:ParseSubquery(quantifier:Text) }
         ENDIF
-        RETURN e
+        VAR comparison := SUPER:ParseComparison(e, o)
+        IF !SELF:CompareOp()
+            RETURN comparison
+        ENDIF
+        // Preserve chained SQL comparisons for host evaluation.
+        VAR r := ((SqlCompareExpressionContext)comparison):Right
+        VAR terms := List<SqlExpressionContext>{} { e, SqlOperatorExpressionContext{} { Token := o }, r}
+        VAR names := List<SqlNameExpressionContext>{}
+        SELF:AddExpressionNames(e, names)
+        SELF:AddExpressionNames(r, names)
+        WHILE SELF:CompareOp()
+            terms:Add(SqlOperatorExpressionContext{} { Token := SELF:ConsumeAndGet() })
+            VAR a := SELF:ParseArithmeticExpression()
+            SELF:AddExpressionNames(a, names)
+            terms:Add(a)
+        END WHILE
+        RETURN SqlCompositeExpressionContext{} { Exprs := terms, Names := names }
 END CLASS
 END NAMESPACE

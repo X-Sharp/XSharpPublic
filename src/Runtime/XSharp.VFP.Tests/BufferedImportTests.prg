@@ -38,12 +38,12 @@ CLASS BufferedImportTests
             Check.Equal(2, (INT)_TALLY)
             Check.Equal("SINK", Alias():ToUpperInvariant())
             Check.Equal(3, (INT)RecCount())
-            Check.Equal(IIF(mode == 5, -2, 3), FoxRecNo())
-            Check.Equal(IIF(mode == 5, "344", "111"), (STRING)GetFldState(-1))
+            Check.Equal(IIF(mode >= 4, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, "344", "111"), (STRING)GetFldState(-1))
             CheckRow(2, "def")
             // VFP submits the final file row in row mode before returning.
-            Check.Equal(IIF(mode == 5, 3, 0), TableRevert(TRUE))
-            IF mode == 5
+            Check.Equal(IIF(mode >= 4, 3, 0), TableRevert(TRUE))
+            IF mode >= 4
                 Check.Equal(1, (INT)RecCount())
                 GO TOP
                 CheckRow(4, "z")
@@ -61,7 +61,7 @@ CLASS BufferedImportTests
             CheckRow(2, "def")
         }, FALSE)
 
-    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
     METHOD AppendFromCsv(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>
             SET MULTILOCKS ON
@@ -73,13 +73,13 @@ CLASS BufferedImportTests
             Check.Equal("SINK", Alias():ToUpperInvariant())
             Check.Equal(2, (INT)_TALLY)
             Check.Equal(3, (INT)RecCount())
-            Check.Equal(IIF(mode == 5, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -2, 3), FoxRecNo())
             Check.Equal(2, (INT)FieldGet(1))
             Check.Equal(22, (INT)FieldGet(2))
             IF mode != 1
-                Check.Equal(IIF(mode == 5, 2, 0), TableRevert(TRUE))
+                Check.Equal(IIF(mode >= 4, 2, 0), TableRevert(TRUE))
             ENDIF
-            Check.Equal(IIF(mode == 5, 1, 3), (INT)RecCount())
+            Check.Equal(IIF(mode >= 4, 1, 3), (INT)RecCount())
         }, FALSE)
 
     [Theory, InlineData(3, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
@@ -159,7 +159,7 @@ CLASS BufferedImportTests
             Check.Equal(3, FoxRecNo())
             GO 1
             CheckRow(4, "pending")
-            Check.Equal(IIF(mode == 5, "112", "111"), (STRING)GetFldState(-1))
+            Check.Equal(IIF(mode >= 4, "112", "111"), (STRING)GetFldState(-1))
             Check.True(TableUpdate(1))
             USE
             USE sink EXCLUSIVE
@@ -168,7 +168,7 @@ CLASS BufferedImportTests
             CheckRow(2, "def")
         }, FALSE)
 
-    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
     METHOD FilteredArraySkipsMiddleRow(mode AS INT) AS VOID
         FIELD id
         RunInEmbeddedSqlScope({ =>
@@ -181,11 +181,11 @@ CLASS BufferedImportTests
                 rows[i,1] := i
                 rows[i,2] := 11 * i
             NEXT
-            APPEND FROM ARRAY rows FOR id <> 2
+            APPEND FROM ARRAY rows FOR (id <> 2 .AND. CursorGetProp("Buffering") == mode)
             Check.Equal(2, (INT)_TALLY)
             Check.Equal(mode, (INT)CursorGetProp("Buffering"))
             Check.Equal(3, (INT)RecCount())
-            Check.Equal(IIF(mode == 5, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -2, 3), FoxRecNo())
             IF mode != 1
                 Check.True(TableUpdate(1))
             ENDIF
@@ -229,17 +229,17 @@ CLASS BufferedImportTests
                 Check.True(Eof())
                 Check.Equal(2 + accepted, FoxRecNo())
             ELSE
-                Check.Equal(IIF(mode == 5, -accepted, 1 + accepted), FoxRecNo())
+                Check.Equal(IIF(mode >= 4, -accepted, 1 + accepted), FoxRecNo())
                 Check.Equal(2, (INT)FieldGet(1))
                 Check.Equal(22, (INT)FieldGet(2))
                 Check.Equal("344", (STRING)GetFldState(-1))
             ENDIF
             // Array imports keep the last accepted row pending unless a later row was filtered.
-            VAR pending := IIF(mode == 5, 1 + accepted, IIF(selection < 2, 0, 1))
+            VAR pending := IIF(mode >= 4, 1 + accepted, IIF(selection < 2, 0, 1))
             Check.Equal(pending, TableRevert(TRUE))
-            Check.Equal(IIF(mode == 5, 1, 1 + accepted - pending), (INT)RecCount())
+            Check.Equal(IIF(mode >= 4, 1, 1 + accepted - pending), (INT)RecCount())
             GO TOP
-            Check.Equal(IIF(mode == 5, 10, 90), (INT)FieldGet(2))
+            Check.Equal(IIF(mode >= 4, 10, 90), (INT)FieldGet(2))
             IF (INT)RecCount() > 1
                 GO 2
                 Check.Equal(1, (INT)FieldGet(1))

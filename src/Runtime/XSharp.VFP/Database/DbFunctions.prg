@@ -427,14 +427,10 @@ FUNCTION DbAppendFromArray(aValues, aFieldList, cbForCondition) AS LOGIC CLIPPER
     ENDIF
     LOCAL source := (ARRAY)aValues AS ARRAY
     VAR buffer := RuntimeState.Workareas:CurrentWorkarea ASTYPE IVfpBufferedDml
-    IF buffer != NULL .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
-        IF oForCondition != NULL .AND. buffer:BufferMode == 1
-            RETURN _DbThrowErrorOnFailure(__FUNCTION__, buffer:AppendFilteredRows({ => __AppendArrayRows(source, aFields, oForCondition, buffer) }))
-        ELSEIF buffer:BufferMode > 1
-            RETURN _DbThrowErrorOnFailure(__FUNCTION__, __AppendArrayRows(source, aFields, oForCondition, buffer))
-        ENDIF
+    IF buffer != NULL .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (buffer:BufferMode > 1 .OR. oForCondition != NULL)
+        RETURN _DbThrowErrorOnFailure(__FUNCTION__, buffer:AppendArrayRows({ edits => __AppendArrayRows(source, aFields, oForCondition, edits) }))
     ENDIF
-    RETURN __AppendArrayRows(source, aFields, oForCondition, buffer)
+    RETURN __AppendArrayRows(source, aFields, oForCondition, NULL)
 
 STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oForCondition AS ICodeblock, buffer AS IVfpBufferedDml) AS LOGIC
     VAR matrix := source ASTYPE __FoxArray
@@ -474,7 +470,7 @@ STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oFo
             accepted++
         FINALLY
             IF !keep
-                IF buffer != NULL .AND. buffer:BufferMode > 1
+                IF buffer != NULL
                     buffer:RevertRows(FALSE)
                 ELSE
                     DbBuffRefresh()

@@ -196,17 +196,21 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     // An unbuffered DBF reserves physical space on APPEND. Evaluate ARRAY FOR
     // on a provisional row so rejected records never extend the file.
-    METHOD IVfpBufferedDml.AppendFilteredRows(appendRows AS Func<LOGIC>) AS LOGIC
-        IF SELF:_edits != NULL .OR. SELF:GetType() != TYPEOF(DBFVFP)
-            RETURN appendRows()
+    METHOD IVfpBufferedDml.AppendArrayRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
+        IF SELF:_edits != NULL
+            RETURN appendRows(SELF)
+        ENDIF
+        IF SELF:GetType() != TYPEOF(DBFVFP)
+            RETURN appendRows(NULL)
         ENDIF
         IF !SELF:GoCold()
             RETURN FALSE
         ENDIF
         SELF:EnsureStructuralIndex()
-        SELF:_edits := VfpEdits{}{Mode := 3}
+        // Keep CURSORGETPROP("Buffering") unchanged during the predicate.
+        SELF:_edits := VfpEdits{}{Mode := 1}
         TRY
-            RETURN appendRows() .AND. SELF:PrepareBufferedWrite()
+            RETURN appendRows(SELF) .AND. SELF:PrepareBufferedWrite()
         FINALLY
             IF SELF:_edits:Rows:Count != 0
                 VAR failure := RuntimeState.LastRddError

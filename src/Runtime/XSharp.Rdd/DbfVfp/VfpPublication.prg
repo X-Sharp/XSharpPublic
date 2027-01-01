@@ -198,6 +198,10 @@ PARTIAL CLASS DBFVFP
 
     PRIVATE METHOD DrainRetiredMemos() AS LOGIC
         IF SELF:_memoRetirements != NULL .AND. !SELF:IsParticipatingInTransaction
+            IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
+                RETURN FALSE
+            ENDIF
+            USING VAR lease := operation
             FOREACH VAR block IN SELF:_memoRetirements:Pending:ToArray()
                 IF !SELF:RetireMemoBlock(block)
                     RETURN FALSE
@@ -206,6 +210,9 @@ PARTIAL CLASS DBFVFP
             SELF:ReleaseMemoRetirements()
         ENDIF
         RETURN TRUE
+
+    OVERRIDE METHOD Refresh() AS LOGIC
+        RETURN SUPER:Refresh() .AND. SELF:DrainRetiredMemos()
 
     PRIVATE METHOD ReleaseMemoRetirements() AS VOID
         IF SELF:_memoRetirements != NULL .AND. SELF:_memoRetirements:Pending:Count == 0 .AND. DbTransactionManager.CurrentLevel == 0

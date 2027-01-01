@@ -574,6 +574,11 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         LOCAL oResult AS OBJECT
         oResult := NULL
         BEGIN SWITCH nOrdinal
+        CASE DbInfo.DBI_ROLLBACK
+            oResult := SUPER:Info(nOrdinal, oNewValue)
+            IF !SELF:DrainRetiredMemos()
+                oResult := FALSE
+            ENDIF
         CASE DbInfo.DBI_CANPUTREC WHEN SELF:_edits != NULL
             oResult := FALSE
         CASE DbInfo.DBI_CODEPAGE WHEN SELF:_Header:CodePage == DbfHeaderCodepage.CP_DBF_DOS_OLD
@@ -1346,7 +1351,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             THROW Error{"A CHECK rule cannot move or flush its own record"}
         ENDIF
         IF !SELF:_Hot
-            RETURN SUPER:GoCold()
+            RETURN SELF:DrainRetiredMemos() .AND. SUPER:GoCold()
         ENDIF
         IF !SELF:IsParticipatingInTransaction
             IF SELF:_riWriteScope == NULL .AND. SELF:HasRiRules

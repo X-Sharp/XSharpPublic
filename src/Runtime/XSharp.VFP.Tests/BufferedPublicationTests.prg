@@ -342,6 +342,43 @@ CLASS BufferedPublicationTests
             Check.True(Eof())
         }, FALSE)
 
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingPublicationDiscard(refresh AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sample FREE (qty I, note M)
+            INSERT INTO sample VALUES (7, "original")
+            VAR memoPath := Path.ChangeExtension((STRING)DbInfo(DBI_FULLPATH), ".fpt")
+            VAR original := BitConverter.ToInt32(RuntimeState.Workareas:CurrentWorkarea:GetRec(), 5)
+            USE
+            USE sample SHARED ALIAS writer
+            USE sample AGAIN IN 0 SHARED ALIAS edits
+            DbSelectArea("edits")
+            Check.True(CursorSetProp("Buffering", 5))
+            REPLACE note WITH "pending"
+            DbSelectArea("writer")
+            Check.True(RLock())
+            REPLACE qty WITH 99
+            DbSelectArea("edits")
+            Check.True(TableUpdate())
+            VAR pending := BitConverter.ToInt32(RuntimeState.Workareas:CurrentWorkarea:GetRec(), 5)
+            DbSelectArea("writer")
+            IF refresh
+                Check.True(RuntimeState.Workareas:CurrentWorkarea:Refresh())
+            ELSE
+                DbInfo(DBI_ROLLBACK)
+            ENDIF
+            Check.True(DbUnlock())
+            USE IN edits
+            USE
+            USE sample EXCLUSIVE
+            Check.Equal(7, (INT)FieldGet(1))
+            Check.Equal("pending", (STRING)FieldGet(2))
+            USE
+            Check.Equal(1001, MemoType(memoPath, original))
+            Check.Equal(1, MemoType(memoPath, pending))
+        }, FALSE)
+
     #pragma options ("az", ON)
     PRIVATE STATIC METHOD MemoType(path AS STRING, block AS INT) AS INT
         VAR bytes := File.ReadAllBytes(path)

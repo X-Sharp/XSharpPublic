@@ -1095,8 +1095,8 @@ BEGIN NAMESPACE XSharp.RDD
                 LOCAL result AS LOGIC
                 LOCAL oValue AS OBJECT
                 oDest := info:Destination
-                IF oDest IS IVfpBufferedDml VAR edits .AND. (edits:BufferMode > 1 .OR. info:SourceFields != NULL) .AND. oDest IS IVfpValidatedAppend VAR staged
-                    RETURN SELF:TransferBufferedRow(info, edits, staged)
+                IF oDest IS IVfpBufferedDml VAR edits .AND. (edits:BufferMode > 1 .OR. info:SourceFields != NULL)
+                    RETURN edits:AppendTransfer(SELF, info)
                 ENDIF
                 IF !oDest:Append(TRUE)
                     RETURN FALSE
@@ -1122,41 +1122,6 @@ BEGIN NAMESPACE XSharp.RDD
                 ENDIF
                 RETURN result
 
-            // Build the field map once. The destination applies defaults and checks
-            // the complete image before making it visible to the next source row.
-            PRIVATE METHOD TransferBufferedRow(info AS DbTransInfo, buffer AS IVfpBufferedDml, staged AS IVfpValidatedAppend) AS LOGIC
-                VAR dest := info:Destination
-                IF info:SourceFields == NULL
-                    info:MapFields(FALSE)
-                ENDIF
-                VAR fields := info:SourceFields
-                IF !staged:AppendValidatedValues({ pos => fields[pos] != 0 .AND. fields[pos] <= info:SuppliedColumns }, ;
-                        { pos => IIF(info:ConvertValue == NULL, SELF:GetValue(fields[pos]), ;
-                            info:ConvertValue(dest:GetField(pos), SELF:GetValue(fields[pos]), SELF:GetField(fields[pos]))) })
-                    // A rejected value can fail before the driver creates a provisional row.
-                    IF info:ConvertValue != NULL .AND. RuntimeState.LastRddError IS Error VAR error .AND. error:SubCode == 1581u
-                        dest:GoTo(0)
-                        RuntimeState.LastRddError := error
-                    ENDIF
-                    RETURN FALSE
-                ENDIF
-                LOCAL accepted := FALSE AS LOGIC
-                TRY
-                    IF SELF:Deleted
-                        // A copied deletion marker is part of the initial image, not a local edit.
-                        IF !dest:Delete() .OR. (info:ConvertValue != NULL .AND. buffer:BufferMode > 1 .AND. buffer:FieldState(0, 3) == 0)
-                            RETURN FALSE
-                        ENDIF
-                    ENDIF
-                    accepted := buffer:PrepareBufferedWrite()
-                    RETURN accepted .AND. (buffer:BufferMode > 1 .OR. !dest:Shared .OR. dest:UnLock(dest:RecNo))
-                FINALLY
-                    IF !accepted .AND. buffer:BufferMode > 1 .AND. buffer:FieldState(0, 0) >= 3
-                        VAR failure := RuntimeState.LastRddError
-                        buffer:RevertRows(FALSE)
-                        RuntimeState.LastRddError := failure
-                    ENDIF
-                END TRY
             #endregion
 
             /// <inheritdoc />

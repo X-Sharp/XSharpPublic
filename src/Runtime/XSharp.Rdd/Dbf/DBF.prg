@@ -437,7 +437,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                                 // Now, update state
                                 SELF:_SetEOF(FALSE)
                                 SELF:BoF            := FALSE
-                                SELF:_Deleted       := FALSE
+                                SELF:_Deleted       := SELF:_RecordBuffer[0] == (BYTE)c'*'
                                 SELF:_BufferValid   := TRUE
                                 SELF:_isValid       := TRUE
                                 SELF:_NewRecord     := TRUE

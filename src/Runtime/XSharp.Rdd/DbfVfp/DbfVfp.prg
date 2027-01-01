@@ -23,6 +23,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
     PRIVATE _recordRuleProperties AS DatabasePropertyCollection
     PRIVATE _ruleBuffer AS BYTE[]
     PRIVATE _appendValueAt AS Func<INT,OBJECT>
+    PRIVATE _appendDeleted AS LOGIC
     PRIVATE _appendValues AS Dictionary<INT,OBJECT>
     PRIVATE _newMemoBlocks AS List<INT>
     PRIVATE _oldMemoBlocks AS HashSet<INT>
@@ -688,12 +689,17 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN TRUE
 
     PUBLIC METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
+        RETURN SELF:AppendValidatedValues(supplied, valueAt, FALSE)
+
+    PRIVATE METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>, deleted AS LOGIC) AS LOGIC
         SELF:CheckAppendRecursion()
+        SELF:_appendDeleted := deleted
         SELF:_appendValueAt := valueAt
         TRY
             RETURN SELF:AppendWithSuppliedFields(FALSE, supplied)
         FINALLY
             SELF:_appendValueAt := NULL
+            SELF:_appendDeleted := FALSE
         END TRY
 
     PRIVATE METHOD CheckAppendRecursion() AS VOID
@@ -735,6 +741,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
 
     PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[], supplied AS Predicate<INT>) AS BYTE[]
         SELF:_ruleBuffer := (BYTE[])buffer:Clone()
+        IF SELF:_appendDeleted
+            SELF:_ruleBuffer[0] := (BYTE)c'*'
+        ENDIF
         // Earlier field rules can read a memo before its block has been allocated.
         SELF:_imageMemos := SELF:_submittingAppend?:Memos
         TRY
@@ -756,7 +765,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                     ENDIF
                     SELF:StageRuleValue(column, value)
                 ENDIF
-                SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+                IF !SELF:_appendDeleted
+                    SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+                ENDIF
             NEXT
             SELF:CheckRecordRule()
             SELF:ValidateCandidateKeys(0)

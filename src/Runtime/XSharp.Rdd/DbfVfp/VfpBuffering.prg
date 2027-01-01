@@ -194,6 +194,38 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:ResolveBufferRelation()
         RETURN SELF:FinishAppendUnlock() .AND. SELF:LeaveBufferRow(FALSE)
 
+    // Copy the deletion flag into the initial image so rules and filtered indexes
+    // see the same row that will be written, even without buffering.
+    METHOD IVfpBufferedDml.AppendTransfer(source AS IRdd, info AS DbTransInfo) AS LOGIC
+        IF info:SourceFields == NULL
+            info:MapFields(FALSE)
+        ENDIF
+        VAR fields := info:SourceFields
+        IF !SELF:AppendValidatedValues({ pos => fields[pos] != 0 .AND. fields[pos] <= info:SuppliedColumns }, ;
+                { pos => IIF(info:ConvertValue == NULL, source:GetValue(fields[pos]), ;
+                    info:ConvertValue(SELF:GetField(pos), source:GetValue(fields[pos]), source:GetField(fields[pos]))) }, source:Deleted)
+            // A rejected value can fail before the driver creates a provisional row.
+            IF info:ConvertValue != NULL .AND. RuntimeState.LastRddError IS Error VAR error .AND. error:SubCode == 1581u
+                SELF:GoTo(0)
+                RuntimeState.LastRddError := error
+            ENDIF
+            RETURN FALSE
+        ENDIF
+        IF SELF:_edits == NULL
+            RETURN !SELF:Shared .OR. SELF:UnLock(SELF:RecNo)
+        ENDIF
+        LOCAL accepted := FALSE AS LOGIC
+        TRY
+            accepted := SELF:PrepareBufferedWrite()
+            RETURN accepted
+        FINALLY
+            IF !accepted .AND. SELF:FieldState(0, 0) >= 3
+                VAR failure := RuntimeState.LastRddError
+                SELF:RevertRows(FALSE)
+                RuntimeState.LastRddError := failure
+            ENDIF
+        END TRY
+
     // An unbuffered DBF reserves physical space on APPEND. Evaluate ARRAY FOR
     // on a provisional row so rejected records never extend the file.
     METHOD IVfpBufferedDml.AppendArrayRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
@@ -463,6 +495,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:SaveBuffer(number)
         VAR row := VfpEdit{}
         row:Image := (BYTE[])SELF:_BlankBuffer:Clone()
+        IF SELF:_appendDeleted
+            row:Image[0] := (BYTE)c'*'
+        ENDIF
         row:States := Enumerable.Repeat<BYTE>(3, SELF:FieldCount + 1):ToArray()
         LOCAL reserved := FALSE AS LOGIC
         SELF:_ruleBuffer := row:Image
@@ -488,7 +523,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     RETURN FALSE
                 ENDIF
             NEXT
-            IF SELF:HasWriteRules
+            IF !SELF:_appendDeleted .AND. SELF:HasWriteRules
                 SELF:CheckBufferedFields(row, SELF:_appendValueAt == NULL .AND. SELF:_appendValues == NULL)
             ENDIF
         CATCH ex AS Exception

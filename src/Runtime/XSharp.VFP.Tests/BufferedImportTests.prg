@@ -151,27 +151,38 @@ CLASS BufferedImportTests
             Check.Equal(111, (INT)FieldGet(1))
         }, FALSE)
 
-    [Fact];
-    METHOD AppendFromDbfDeletedRow() AS VOID
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD AppendFromDbfDeletedRow(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>
             SET MULTILOCKS ON
             SET DELETED OFF
             CREATE TABLE feeder FREE (id I, qty I)
-            INSERT INTO feeder VALUES (11, 111)
-            INSERT INTO feeder VALUES (22, 222)
+            INSERT INTO feeder VALUES (7, 111)
             DELETE
             USE
-            CREATE TABLE sink FREE (id I, qty I)
-            Check.True(CursorSetProp("Buffering", 5))
+            CREATE DATABASE importdata
+            CREATE TABLE sink (id I, qty I CHECK qty > 200)
+            INSERT INTO sink VALUES (7, 222)
+            INDEX ON id TAG byid FOR !DELETED() CANDIDATE
+            Check.True(CursorSetProp("Buffering", mode))
             APPEND FROM feeder
-            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(1, (INT)_TALLY)
             Check.True(Deleted())
-            Check.Equal("344", (STRING)GetFldState(-1))
-            ReopenSink(5)
+            IF mode == 5
+                Check.Equal("344", (STRING)GetFldState(-1))
+            ENDIF
+            ReopenSink(mode)
+            Check.Equal(2, (INT)RecCount())
+            SET ORDER TO byid
+            Check.True(DbSeek(7))
+            Check.Equal(1, FoxRecNo())
             Check.False(Deleted())
+            Check.Equal(222, (INT)FieldGet(2))
+            SKIP
+            Check.True(Eof())
             GO 2
             Check.True(Deleted())
-            Check.Equal(22, (INT)FieldGet(1))
+            Check.Equal(111, (INT)FieldGet(2))
         }, FALSE)
 
     [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];

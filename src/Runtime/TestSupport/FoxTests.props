@@ -6,7 +6,7 @@
     <Compile Include="..\TestSupport\TableAssertions.prg" Link="TableAssertions.prg" />
     <Compile Include="..\TestSupport\TransactionFault.prg" Link="TransactionFault.prg" />
     <Compile Include="..\TestSupport\TransactionWorker.prg" Link="TransactionWorker.prg" />
-    <ProjectReference Include="..\..\Tests\FoxEmbeddedSql.TransactionWorker\FoxEmbeddedSql.TransactionWorker.xsproj" />
+    <ProjectReference Include="..\..\Tests\EmbeddedSql.TransactionWorker\EmbeddedSql.TransactionWorker.xsproj" />
     <ProjectReference Include="..\MacroCompiler\XSharp.MacroCompiler.csproj" />
     <ProjectReference Include="..\XSharp.Core\XSharp.Core.xsproj" />
     <ProjectReference Include="..\XSharp.Data\XSharp.Data.xsproj" />

@@ -33,12 +33,12 @@ if (!(Test-Path -LiteralPath "$compiler\xsc.exe")) { throw "Build the repository
 if (!(dotnet --list-runtimes | Select-String '^Microsoft.NETCore.App 8\.')) { throw 'Install the .NET 8 runtime.' }
 $msbuild = Get-Command msbuild.exe -ErrorAction SilentlyContinue
 if (!$msbuild) { throw 'Use a Visual Studio Developer Command Prompt with MSBuild.' }
-$base = Join-Path $root 'src\Tests\FoxEmbeddedSql'
+$base = Join-Path $root 'src\Tests\EmbeddedSql'
 $tfms = 'net47','net8.0'
 
 function Invoke-SqlBuild([string]$project) {
     $projectFile = "$root\src\Runtime\XSharp.$project.Tests\XSharp.$project.Tests.xsproj"
-    if ($project -eq 'Benchmarks') { $projectFile = "$base.Benchmarks\FoxEmbeddedSql.Benchmarks.xsproj" }
+    if ($project -eq 'Benchmarks') { $projectFile = "$base.Benchmarks\EmbeddedSql.Benchmarks.xsproj" }
     & $msbuild.Source $projectFile /restore /m /nr:false /v:m /nologo /warnAsError "/p:Configuration=$Configuration" "/p:XscToolPath=$compiler" /p:UseSharedCompilation=false /p:RestoreSources=https://api.nuget.org/v3/index.json |
         Tee-Object -FilePath "$logs\$project.log"
     if ($LASTEXITCODE -ne 0) { throw "Build failed for $project" }
@@ -46,7 +46,7 @@ function Invoke-SqlBuild([string]$project) {
 
 function Confirm-SqlBinaries([string]$tfm) {
     $extension = if ($tfm -eq 'net47') {'exe'} else {'dll'}
-    foreach ($file in "FoxEmbeddedSql.TransactionWorker.$extension", 'XSharp.Core.dll', 'XSharp.Rdd.dll', 'XSharp.VFP.dll') {
+    foreach ($file in "EmbeddedSql.TransactionWorker.$extension", 'XSharp.Core.dll', 'XSharp.Rdd.dll', 'XSharp.VFP.dll') {
         $hash = (Get-FileHash -LiteralPath "$base.TransactionWorker\bin\$Configuration\$tfm\$file").Hash
         $folders = @("$root\Artifacts\$Configuration\$tfm")
         if ($Benchmarks -or $coverage) { $folders += "$base.Benchmarks\bin\$Configuration\$tfm" }
@@ -131,7 +131,7 @@ try {
     }
     if ($Benchmarks) {
         foreach ($tfm in $tfms) {
-            $program = "$base.Benchmarks\bin\$Configuration\$tfm\FoxEmbeddedSql.Benchmarks"
+            $program = "$base.Benchmarks\bin\$Configuration\$tfm\EmbeddedSql.Benchmarks"
             foreach ($scenario in 'Durable','TransactionBatchCommit') {
                 $options = @('--filter',$scenario,'--warmup','1','--iterations','5')
                 if ($tfm -eq 'net47') { & "$program.exe" @options | Tee-Object "$logs\$tfm-$scenario.log" }

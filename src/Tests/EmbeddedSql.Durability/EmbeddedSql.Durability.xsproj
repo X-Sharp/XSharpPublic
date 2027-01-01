@@ -4,10 +4,10 @@
     <OutputType>Exe</OutputType>
     <SignAssembly>true</SignAssembly>
     <AssemblyOriginatorKeyFile>..\..\Common\XSharp.snk</AssemblyOriginatorKeyFile>
-    <RootNamespace>FoxEmbeddedSql.Durability</RootNamespace>
+    <RootNamespace>EmbeddedSql.Durability</RootNamespace>
     <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
-    <Name>FoxEmbeddedSql.Durability</Name>
+    <Name>EmbeddedSql.Durability</Name>
     <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
     <StandardDefs>$(MSBuildThisFileDirectory)..\..\Common\XSharpDefs.xh</StandardDefs>
     <XscEnvironment>INCLUDE=$(MSBuildThisFileDirectory)..\..\Common</XscEnvironment>
@@ -20,7 +20,7 @@
     <Vo9>True</Vo9>
     <Fox1>true</Fox1>
     <InitLocals>true</InitLocals>
-    <AssemblyName>FoxEmbeddedSql.Durability</AssemblyName>
+    <AssemblyName>EmbeddedSql.Durability</AssemblyName>
     <Undeclared>True</Undeclared>
     <LB>True</LB>
   </PropertyGroup>

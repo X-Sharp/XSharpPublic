@@ -26,7 +26,7 @@ if (!$compiler) {
 }
 if (!$NoBuild) {
     if (!(Test-Path "$compiler\xsc.exe")) { throw 'Set XscToolPath to the repository compiler directory.' }
-    & msbuild.exe "$PSScriptRoot\FoxEmbeddedSql.Durability.xsproj" /restore /m /nr:false /v:m /nologo /warnAsError /p:Configuration=Release "/p:XscToolPath=$compiler" /p:UseSharedCompilation=false /p:RestoreSources=https://api.nuget.org/v3/index.json
+    & msbuild.exe "$PSScriptRoot\EmbeddedSql.Durability.xsproj" /restore /m /nr:false /v:m /nologo /warnAsError /p:Configuration=Release "/p:XscToolPath=$compiler" /p:UseSharedCompilation=false /p:RestoreSources=https://api.nuget.org/v3/index.json
     if ($LASTEXITCODE) { throw 'Build failed' }
 }
 

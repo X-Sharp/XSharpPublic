@@ -1,7 +1,7 @@
 ﻿param([ValidateSet("net47","net8.0")][string]$Target, [string]$Output)
 $ErrorActionPreference = 'Stop'
 if (!$Output -or !$Target) { throw 'Specify Target and a new Output directory.' }
-$worker = Join-Path $PSScriptRoot "..\..\Tests\FoxEmbeddedSql.TransactionWorker\bin\Release\$Target\FoxEmbeddedSql.TransactionWorker"
+$worker = Join-Path $PSScriptRoot "..\..\Tests\EmbeddedSql.TransactionWorker\bin\Release\$Target\EmbeddedSql.TransactionWorker"
 $root = (New-Item -ItemType Directory -Path $Output).FullName
 foreach ($role in 'preparation','dml','ddl') {
     $directory = (New-Item -ItemType Directory -Path (Join-Path $root $role)).FullName

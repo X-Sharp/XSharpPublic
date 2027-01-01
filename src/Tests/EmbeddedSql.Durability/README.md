@@ -45,7 +45,7 @@ From a host developer PowerShell session, use the script entry point so the cred
 ```powershell
 $vm = Get-VM -Name 'MyDisposableDatabaseLab'
 $credential = Get-Credential
-.\src\Tests\FoxEmbeddedSql.Durability\Run.ps1 -Mode vm -VMId $vm.Id -Credential $credential -Writer net8.0 -Reader net47 -Checkpoint Committed.flushed
+.\src\Tests\EmbeddedSql.Durability\Run.ps1 -Mode vm -VMId $vm.Id -Credential $credential -Writer net8.0 -Reader net47 -Checkpoint Committed.flushed
 ```
 
 The host copies the selected builds to a new guest directory, records the expected baseline outside the guest, waits for the selected probe, turns the VM off, confirms it stopped and boots the same disk. It reconnects for inspection and recovery. No snapshot is restored. The report records the guest path. Guest files are retained for inspection. Use `-Scenario recovery` to interrupt guest recovery as well. VM runs exclude artificial file damage.

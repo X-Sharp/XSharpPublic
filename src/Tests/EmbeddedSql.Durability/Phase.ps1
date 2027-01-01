@@ -7,7 +7,7 @@ $log = "$owner.xs-pending"
 
 function Invoke-Worker([string]$role, [string]$point, [int]$hit = 1, [switch]$Interrupt) {
     $target = if ($role -in 'init','write') { $Case.Writer } else { $Case.Reader }
-    $base = "$PSScriptRoot\bin\Release\$target\FoxEmbeddedSql.Durability"
+    $base = "$PSScriptRoot\bin\Release\$target\EmbeddedSql.Durability"
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.WorkingDirectory = $data
     $info.UseShellExecute = $false

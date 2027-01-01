@@ -64,7 +64,7 @@
     <Project Path="Tests/EmbeddedSql.Examples/VO/XSqlExample.VO.xsproj" Id="c84a2afe-da06-46d5-b1f9-e77683c83e16" />
   </Folder>
   <Folder Name="/Benchmarks/">
-    <Project Path="Tests/FoxEmbeddedSql.Benchmarks/FoxEmbeddedSql.Benchmarks.xsproj" Id="5d1a329a-77c8-4efb-abe3-9c2a3514d8d0" />
+    <Project Path="Tests/EmbeddedSql.Benchmarks/EmbeddedSql.Benchmarks.xsproj" Id="5d1a329a-77c8-4efb-abe3-9c2a3514d8d0" />
   </Folder>
   <Folder Name="/UnitTests/">
     <Project Path="Runtime/XSharp.EmbeddedSql.DialectTests/XSharp.EmbeddedSql.DialectTests.xsproj" Id="642062eb-6ba3-4f71-9be7-c63fd289bea9" />

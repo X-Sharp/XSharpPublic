@@ -24,7 +24,7 @@ BEGIN NAMESPACE XSharp.TestSupport
             VAR target := IIF(modern, "net8.0", "net47")
             SELF:_role := role + " (" + target + ")"
             VAR folder := IIF(crossRuntime, peer, AppDomain.CurrentDomain:BaseDirectory)
-            VAR worker := Path.Combine(folder, "FoxEmbeddedSql.TransactionWorker" + IIF(modern, ".dll", ".exe"))
+            VAR worker := Path.Combine(folder, "EmbeddedSql.TransactionWorker" + IIF(modern, ".dll", ".exe"))
             IF !File.Exists(worker)
                 THROW FileNotFoundException{"Missing " + target + " worker", worker}
             ENDIF

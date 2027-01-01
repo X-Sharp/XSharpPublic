@@ -206,7 +206,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         VAR fields := info:SourceFields
         IF !SELF:AppendValidatedValues({ pos => fields[pos] != 0 .AND. fields[pos] <= info:SuppliedColumns }, ;
                 { pos => IIF(info:ConvertValue == NULL, source:GetValue(fields[pos]), ;
-                    info:ConvertValue(SELF:GetField(pos), source:GetValue(fields[pos]), source:GetField(fields[pos]))) }, source:Deleted)
+                    info:ConvertValue(SELF:GetField(pos), source:GetValue(fields[pos]), source:GetField(fields[pos]))) }, source:Deleted, info:Csv)
             // A rejected value can fail before the driver creates a provisional row.
             IF info:ConvertValue != NULL .AND. RuntimeState.LastRddError IS Error VAR error .AND. error:SubCode == 1581u
                 SELF:GoTo(0)

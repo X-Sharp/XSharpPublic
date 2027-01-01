@@ -24,6 +24,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
     PRIVATE _ruleBuffer AS BYTE[]
     PRIVATE _appendValueAt AS Func<INT,OBJECT>
     PRIVATE _appendDeleted AS LOGIC
+    PRIVATE _appendCsv AS LOGIC
     PRIVATE _appendValues AS Dictionary<INT,OBJECT>
     PRIVATE _newMemoBlocks AS List<INT>
     PRIVATE _oldMemoBlocks AS HashSet<INT>
@@ -689,17 +690,19 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN TRUE
 
     PUBLIC METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
-        RETURN SELF:AppendValidatedValues(supplied, valueAt, FALSE)
+        RETURN SELF:AppendValidatedValues(supplied, valueAt, FALSE, FALSE)
 
-    PRIVATE METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>, deleted AS LOGIC) AS LOGIC
+    PRIVATE METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>, deleted AS LOGIC, csv AS LOGIC) AS LOGIC
         SELF:CheckAppendRecursion()
         SELF:_appendDeleted := deleted
+        SELF:_appendCsv := csv
         SELF:_appendValueAt := valueAt
         TRY
             RETURN SELF:AppendWithSuppliedFields(FALSE, supplied)
         FINALLY
             SELF:_appendValueAt := NULL
             SELF:_appendDeleted := FALSE
+            SELF:_appendCsv := FALSE
         END TRY
 
     PRIVATE METHOD CheckAppendRecursion() AS VOID
@@ -732,7 +735,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             value := SELF:_appendValueAt:Invoke(index)
         ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT value)
             RETURN TRUE
-        ELSEIF !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
+        ELSEIF !SELF:_appendCsv .AND. !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
             value := SELF:EvalRuleExpression(column:DefaultValue)
         ELSE
             RETURN FALSE

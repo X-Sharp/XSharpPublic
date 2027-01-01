@@ -432,14 +432,16 @@ END STRUCTURE
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo/*" />
 CLASS DbTransInfo
     INTERNAL SourceFields AS INT[]
+    INTERNAL Csv AS LOGIC
     INTERNAL SuppliedColumns := Int32.MaxValue AS INT
     INTERNAL ConvertValue AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
 
-    INTERNAL METHOD MapFields(skipGenerated AS LOGIC) AS VOID
+    INTERNAL METHOD MapFields(csv AS LOGIC) AS VOID
+        SELF:Csv := csv
         SELF:SourceFields := INT[]{SELF:Destination:FieldCount + 1}
         FOR VAR i := 0 TO SELF:ItemCount - 1
             VAR item := SELF:Items[i]
-            IF !skipGenerated .OR. !SELF:Destination:GetField(item:Destination):IsAutoIncrement
+            IF !csv .OR. !SELF:Destination:GetField(item:Destination):IsAutoIncrement
                 SELF:SourceFields[item:Destination] := item:Source
             ENDIF
         NEXT

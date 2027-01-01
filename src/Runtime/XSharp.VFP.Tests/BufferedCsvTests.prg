@@ -115,6 +115,83 @@ CLASS BufferedCsvTests
             CheckRow(11, 0)
         }, FALSE)
 
+    PRIVATE STATIC METHOD CheckTextRow(aa AS STRING, qty AS INT) AS VOID
+        Check.Equal(aa, ((STRING)FieldGet(1)):TrimEnd())
+        Check.Equal(qty, (INT)FieldGet(2))
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD QuotesAndIntegers(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sink FREE (aa C(30), qty I)
+            Check.True(CursorSetProp("Buffering", mode))
+            WriteCsv(String.Join(e"\r\n", <STRING>{"aa,qty", '"a""b",5.9', 'foo"bar",-1.7', ;
+                '"fox,pro",9e2', 'foo"bar,12.5x', '  "abc",invalid', '"","-8.5"', "oob,2147483648", '"unfinished,7'}))
+            APPEND FROM feeder TYPE CSV
+            Check.Equal(8, (INT)_TALLY)
+            IF mode == 5
+                Check.Equal("343", (STRING)GetFldState(-1))
+            ENDIF
+            IF mode > 1
+                Check.True(TableUpdate(1))
+            ENDIF
+            GO 1
+            CheckTextRow('a""b', 5)
+            GO 2
+            CheckTextRow('foo"bar"', -1)
+            GO 3
+            CheckTextRow("fox,pro", 900)
+            GO 4
+            CheckTextRow('foo"bar', 12)
+            GO 5
+            CheckTextRow("abc", 0)
+            GO 6
+            CheckTextRow("", -8)
+            GO 7
+            CheckTextRow("oob", Int32.MinValue)
+            GO 8
+            CheckTextRow("unfinished,7", 0)
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD MissingColumnsStayBlank(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR sink (id I, qty I DEFAULT 98)
+            Check.True(CursorSetProp("Buffering", mode))
+            WriteCsv(e"id,qty\r\n1,42\r\n2,\r\n3\r\n" + '4,""')
+            APPEND FROM feeder TYPE CSV
+            Check.Equal(4, (INT)_TALLY)
+            GO TOP
+            CheckRow(1, 42)
+            SKIP
+            CheckRow(2, 0)
+            IF mode == 5
+                Check.Equal("343", (STRING)GetFldState(-1))
+            ENDIF
+            SKIP
+            CheckRow(3, 0)
+            IF mode == 5
+                Check.Equal("343", (STRING)GetFldState(-1))
+            ENDIF
+            SKIP
+            CheckRow(4, 0)
+            IF mode == 5
+                Check.Equal("344", (STRING)GetFldState(-1))
+            ENDIF
+            WriteCsv(e"id,qty\r\n5,55\r\n")
+            APPEND FROM feeder FIELDS id TYPE CSV
+            CheckRow(5, 0)
+            IF mode == 5
+                Check.Equal("343", (STRING)GetFldState(-1))
+            ENDIF
+            IF mode > 1
+                Check.True(TableUpdate(1))
+            ENDIF
+            APPEND BLANK
+            CheckRow(0, 98)
+        }, FALSE)
+
     [Theory, InlineData(1), InlineData(3), InlineData(5)];
     METHOD GeneratedColumn(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>

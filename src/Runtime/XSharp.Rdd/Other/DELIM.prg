@@ -5,6 +5,7 @@
 //
 using System.Collections.Generic
 using System.Text
+USING System.Globalization
 USING XSharp.RDD.Support
 USING XSharp.RDD.Enums
 USING System.Diagnostics
@@ -63,6 +64,9 @@ BEGIN NAMESPACE XSharp.RDD
             IF foxCsv .AND. SELF:_Recno == SELF:_Reccount .AND. cLine:Length > 0 .AND. cLine[cLine:Length - 1] == (CHAR)26
                 cLine := cLine:Substring(0, cLine:Length - 1)
             ENDIF
+            IF foxCsv
+                RETURN SELF:ReadCsvFields(cLine)
+            ENDIF
             var inString := FALSE
             VAR cFieldDelim     := SELF:FieldSeparator[0]
             VAR cStringDelim    := SELF:StringDelimiter[0]
@@ -75,36 +79,92 @@ BEGIN NAMESPACE XSharp.RDD
                 ELSEIF c == cFieldDelim .AND. ! inString
                     SELF:ReadField(nIndex)
                     nIndex += 1
-                    IF foxCsv .AND. nIndex == SELF:_Fields:Length
-                        EXIT
-                    ENDIF
                 else
                     _oSb:Append(c)
                 endif
             next
-            // VFP assigns empty cells between separators and preserves missing trailing defaults.
-            IF !foxCsv .OR. (nIndex < SELF:_Fields:Length .AND. cLine:Length > 0 .AND. ;
-                (inString .OR. cLine[cLine:Length - 1] != cFieldDelim))
-                SELF:ReadField(nIndex)
-                nIndex += 1
-            ENDIF
-            IF !foxCsv .AND. nIndex < SELF:_Fields:Length
+            SELF:ReadField(nIndex)
+            IF nIndex + 1 < SELF:_Fields:Length
                 SELF:EoF := TRUE
                 RETURN FALSE
             ENDIF
-            SELF:_suppliedColumns := nIndex
-            DO WHILE nIndex < SELF:_Fields:Length
-                SELF:_fieldData[nIndex] := SELF:_Fields[nIndex]:BlankValue()
-                nIndex += 1
-            ENDDO
             _BufferValid := TRUE
             RETURN TRUE
 
         PRIVATE METHOD ReadField(index AS INT) AS VOID
-            VAR fld := SELF:_Fields[index]
-            SELF:_fieldData[index] := IIF(SELF:_csvReader != NULL .AND. _oSb:Length == 0, ;
-                fld:BlankValue(), SELF:_getFieldValue(fld, _oSb:ToString()))
+            SELF:_fieldData[index] := SELF:_getFieldValue(SELF:_Fields[index], _oSb:ToString())
             _oSb:Clear()
+
+        PRIVATE METHOD ReadCsvFields(line AS STRING) AS LOGIC
+            VAR separator := SELF:FieldSeparator[0]
+            VAR quote := SELF:StringDelimiter[0]
+            VAR pos := 0
+            VAR index := 0
+            // A trailing separator omits the next field. Two separators supply a blank.
+            DO WHILE pos < line:Length .AND. index < SELF:_Fields:Length
+                VAR fld := SELF:_Fields[index]
+                VAR text := CsvCell(line, REF pos, separator, quote)
+                IF text:Length == 0
+                    SELF:_fieldData[index] := fld:BlankValue()
+                ELSEIF fld:FieldType == DbFieldType.Integer
+                    SELF:_fieldData[index] := CsvInteger(text)
+                ELSE
+                    SELF:_fieldData[index] := SELF:_getFieldValue(fld, text)
+                ENDIF
+                index++
+            ENDDO
+            SELF:_suppliedColumns := index
+            DO WHILE index < SELF:_Fields:Length
+                SELF:_fieldData[index] := SELF:_Fields[index]:BlankValue()
+                index++
+            ENDDO
+            SELF:_BufferValid := TRUE
+            RETURN TRUE
+
+        PRIVATE STATIC METHOD CsvCell(line AS STRING, pos REF INT, separator AS CHAR, quote AS CHAR) AS STRING
+            VAR start := pos
+            DO WHILE pos < line:Length .AND. System.Char.IsWhiteSpace(line[pos])
+                pos++
+            ENDDO
+            // Only a leading quote opens a quoted field. VFP retains both characters of a doubled quote.
+            VAR quoted := pos < line:Length .AND. line[pos] == quote
+            IF quoted
+                start := pos + 1
+                pos := line:IndexOf(quote, start)
+                DO WHILE pos >= 0 .AND. pos + 1 < line:Length .AND. line[pos + 1] == quote
+                    pos := line:IndexOf(quote, pos + 2)
+                ENDDO
+            ELSE
+                pos := line:IndexOf(separator, start)
+            ENDIF
+            IF pos < 0
+                pos := line:Length
+            ENDIF
+            VAR text := line:Substring(start, pos - start)
+            IF quoted .AND. pos < line:Length
+                pos++
+            ENDIF
+            IF pos < line:Length .AND. line[pos] == separator
+                pos++
+            ENDIF
+            RETURN text
+
+        PRIVATE STATIC METHOD CsvInteger(text AS STRING) AS INT
+            IF !System.Double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, OUT VAR number) .OR. ;
+                System.Double.IsNaN(number) .OR. System.Double.IsInfinity(number)
+                // VFP accepts a decimal prefix when other text follows the number.
+                VAR prefix := System.Text.RegularExpressions.Regex.Match(text, ;
+                    "\A\s*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?")
+                IF !prefix:Success
+                    RETURN 0
+                ENDIF
+                IF !System.Double.TryParse(prefix:Value, NumberStyles.Float, CultureInfo.InvariantCulture, OUT number)
+                    RETURN Int32.MinValue
+                ENDIF
+            ENDIF
+            number := Math.Truncate(number)
+            // VFP stores 0x80000000 on integer overflow.
+            RETURN IIF(number >= Int32.MinValue .AND. number <= Int32.MaxValue, (INT)number, Int32.MinValue)
 
         PROTECTED OVERRIDE METHOD _writeRecord() AS LOGIC STRICT
             LOCAL nIndex as LONG

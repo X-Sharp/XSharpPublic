@@ -86,8 +86,8 @@ FUNCTION DbApp(cSourceFile, acFields, cbForCondition, cbWhileCondition,nNext, nR
     lAnsi  := SetAnsi()
     lRetCode := FALSE
     siFrom := 0
+    siTo := VoDbGetSelect()
     TRY
-        siTo := VoDbGetSelect()
         IF !Used()
             THROW VoDb.DbCmdError(__FUNCTION__)
         ENDIF
@@ -99,7 +99,9 @@ FUNCTION DbApp(cSourceFile, acFields, cbForCondition, cbWhileCondition,nNext, nR
             THROW VoDb.ParamError(__FUNCTION__, ARRAY, 2, nameof(acFields))
         ENDIF
 
-        DbUseArea(TRUE, cDriver, cSourceFile, __UniqueAlias(cSourceFile), TRUE, TRUE,/*aStru*/,/*cDelim*/, acRDDs)
+        IF !DbUseArea(TRUE, cDriver, cSourceFile, __UniqueAlias(cSourceFile), TRUE, TRUE,/*aStru*/,/*cDelim*/, acRDDs)
+            RETURN FALSE
+        ENDIF
         siFrom := VoDbGetSelect()
 
         acFields := {}
@@ -120,45 +122,45 @@ FUNCTION DbApp(cSourceFile, acFields, cbForCondition, cbWhileCondition,nNext, nR
             lRetCode := DbTrans(siTo, aStruct, cbForCondition, cbWhileCondition, nNext, nRecord, lRest)
         ENDIF
 
-        IF (siFrom > 0)
-            VoDbSetSelect((INT) siFrom)
-            VoDbCloseArea()
-        ENDIF
-
-        VoDbSetSelect(INT(siTo))
-
-
     CATCH e AS Error
-        IF  siFrom > 0
-            VoDbSetSelect(INT(siFrom))
-            VoDbCloseArea()
-        ENDIF
-
         e:FuncSym := __FUNCTION__
         THROW Error{e}
     FINALLY
-        SetAnsi( lAnsi )
+        __CloseAppendSource(siFrom, siTo, lAnsi)
     END TRY
 
     RETURN (lRetCode)
+
+STATIC FUNCTION __CloseAppendSource(source AS DWORD, target AS DWORD, ansi AS LOGIC) AS VOID
+    TRY
+        IF source != 0 .AND. source != target
+            VoDbSetSelect((INT)source)
+            VoDbCloseArea()
+        ENDIF
+    FINALLY
+        VoDbSetSelect((INT)target)
+        SetAnsi(ansi)
+    END TRY
+    RETURN
 
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbappdelim/*" />
 FUNCTION DbAppDelim(cSourceFile, cDelim, acFields, cbForCondition, cbWhileCondition, nNext,nRecord, lRest) AS LOGIC CLIPPER
 
     LOCAL siTo          AS DWORD
+    LOCAL siFrom := 0   AS DWORD
     LOCAL siPos         AS DWORD
     LOCAL lRetCode      AS LOGIC
     LOCAL lAnsi         AS LOGIC
     LOCAL lDbfAnsi      AS LOGIC
 
     lAnsi  := SetAnsi()
+    siTo := VoDbGetSelect()
 
     TRY
         IF !IsArray(acFields)
             acFields := {}
         ENDIF
-        siTo := VoDbGetSelect()
         VAR aStruct := VoDb.FieldList(DbStruct(), acFields, NULL_ARRAY)
         IF Empty( aStruct)
             THROW VoDb.ParamError(__FUNCTION__, ARRAY, 3, nameof(acFields))
@@ -178,7 +180,10 @@ FUNCTION DbAppDelim(cSourceFile, cDelim, acFields, cbForCondition, cbWhileCondit
             cDelim := RuntimeState.StringDelimiter
         END
 
-        DbCreate(cSourceFile, aStruct, RuntimeState.DelimRDD, .T., __UniqueAlias(cSourceFile), cDelim, .T.)
+        IF !DbCreate(cSourceFile, aStruct, RuntimeState.DelimRDD, .T., __UniqueAlias(cSourceFile), cDelim, .T.)
+            RETURN FALSE
+        ENDIF
+        siFrom := VoDbGetSelect()
 
         IF ( !lAnsi .AND. lDbfAnsi)
             SetAnsi(.T.)
@@ -186,15 +191,11 @@ FUNCTION DbAppDelim(cSourceFile, cDelim, acFields, cbForCondition, cbWhileCondit
 
         lRetCode := DbTrans(siTo, aStruct, cbForCondition, cbWhileCondition, nNext, nRecord, lRest)
 
-        VoDbCloseArea()
-
-        VoDbSetSelect(INT(siTo))
-
     CATCH e AS Error
         e:FuncSym := __FUNCTION__
         THROW Error{e}
     FINALLY
-        SetAnsi( lAnsi )
+        __CloseAppendSource(siFrom, siTo, lAnsi)
     END TRY
     RETURN (lRetCode)
 
@@ -204,15 +205,16 @@ FUNCTION DbAppDelim(cSourceFile, cDelim, acFields, cbForCondition, cbWhileCondit
 FUNCTION DbAppSdf(cSourceFile, acFields, cbForCondition,cbWhileCondition, nNext, nRecord, lRest )      AS LOGIC CLIPPER
 
     LOCAL siTo          AS DWORD
+    LOCAL siFrom := 0   AS DWORD
     LOCAL siPos         AS DWORD
     LOCAL lRetCode      AS LOGIC
     LOCAL lAnsi         AS LOGIC
     LOCAL lDbfAnsi      AS LOGIC
 
     lAnsi  := SetAnsi()
+    siTo := VoDbGetSelect()
 
     TRY
-        siTo := VoDbGetSelect()
         IF !IsArray(acFields)
             acFields := {}
         ENDIF
@@ -232,7 +234,10 @@ FUNCTION DbAppSdf(cSourceFile, acFields, cbForCondition,cbWhileCondition, nNext,
 
         lDbfAnsi := DbInfo(DBI_ISANSI)
 
-        DbCreate(cSourceFile, aStruct, "SDF", .T., __UniqueAlias(cSourceFile), ,.T.)
+        IF !DbCreate(cSourceFile, aStruct, "SDF", .T., __UniqueAlias(cSourceFile), ,.T.)
+            RETURN FALSE
+        ENDIF
+        siFrom := VoDbGetSelect()
 
         IF ( !lAnsi .AND. lDbfAnsi )
             SetAnsi(.T.)
@@ -240,14 +245,11 @@ FUNCTION DbAppSdf(cSourceFile, acFields, cbForCondition,cbWhileCondition, nNext,
 
         lRetCode := DbTrans(siTo, aStruct, cbForCondition, cbWhileCondition, nNext, nRecord, lRest)
 
-        VoDbCloseArea()
-        VoDbSetSelect(INT(siTo))
-
     CATCH e AS Error
         e:FuncSym := __FUNCTION__
         THROW e
     FINALLY
-        SetAnsi( lAnsi )
+        __CloseAppendSource(siFrom, siTo, lAnsi)
     END TRY
     RETURN (lRetCode)
 

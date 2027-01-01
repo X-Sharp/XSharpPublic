@@ -1,0 +1,229 @@
+﻿USING System
+USING System.IO
+USING XSharp.TestSupport
+USING Xunit
+USING Check := Xunit.Assert
+#include "FoxProSql.xh"
+
+BEGIN NAMESPACE XSharp.VFP.Tests
+
+[Trait("Suite", "EmbeddedSQL")];
+CLASS BufferedImportTests
+
+    PRIVATE STATIC METHOD CheckRow(key AS INT, note AS STRING) AS VOID
+        Check.Equal(key, (INT)FieldGet(1))
+        Check.Equal(note, ((STRING)FieldGet(2)):TrimEnd())
+
+    [Theory, InlineData(3, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD AppendFromFile(mode AS INT, withMemo AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            IF withMemo
+                CREATE TABLE feeder FREE (id I, notes M)
+            ELSE
+                CREATE TABLE feeder FREE (id I, notes C(8))
+            ENDIF
+            INSERT INTO feeder VALUES (1, "abc")
+            INSERT INTO feeder VALUES (2, "def")
+            USE
+            IF withMemo
+                CREATE TABLE sink FREE (id I, notes M)
+            ELSE
+                CREATE TABLE sink FREE (id I, notes C(8))
+            ENDIF
+            INSERT INTO sink VALUES (4, "z")
+            Check.True(CursorSetProp("Buffering", mode))
+            REPLACE notes WITH "pending"
+            APPEND FROM feeder
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal("SINK", Alias():ToUpperInvariant())
+            Check.Equal(3, (INT)RecCount())
+            Check.Equal(IIF(mode == 5, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode == 5, "344", "111"), (STRING)GetFldState(-1))
+            CheckRow(2, "def")
+            // VFP submits the final file row in row mode before returning.
+            Check.Equal(IIF(mode == 5, 3, 0), TableRevert(TRUE))
+            IF mode == 5
+                Check.Equal(1, (INT)RecCount())
+                GO TOP
+                CheckRow(4, "z")
+                REPLACE notes WITH "pending"
+                APPEND FROM feeder
+                Check.True(TableUpdate(1))
+            ENDIF
+            USE
+            USE sink EXCLUSIVE
+            Check.Equal(3, (INT)RecCount())
+            CheckRow(4, "pending")
+            GO 2
+            CheckRow(1, "abc")
+            GO 3
+            CheckRow(2, "def")
+        }, FALSE)
+
+    [Theory, InlineData(3, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD AppendFromPreservesInvalidEdit(mode AS INT, csv AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            IF csv
+                System.IO.File.WriteAllText(Path.Combine(SetDefault(), "feeder.csv"), e"id,notes\r\n2,def\r\n")
+                CREATE TABLE sink FREE (id I, notes C(8))
+            ELSE
+                CREATE TABLE feeder FREE (id I, notes M)
+                INSERT INTO feeder VALUES (2, "def")
+                USE
+                CREATE TABLE sink FREE (id I, notes M)
+            ENDIF
+            INSERT INTO sink VALUES (4, "z")
+            INSERT INTO sink VALUES (5, "x")
+            INDEX ON id TAG byid CANDIDATE
+            Check.True(CursorSetProp("Buffering", mode))
+            GO 2
+            REPLACE id WITH 4, notes WITH "pending"
+            _TALLY := 8
+            Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ =>
+                IF csv
+                    APPEND FROM feeder TYPE CSV
+                ELSE
+                    APPEND FROM feeder
+                ENDIF
+            }):SubCode)
+            Check.Equal("SINK", Alias():ToUpperInvariant())
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(2, FoxRecNo())
+            TRY
+                Check.Equal(8, (INT)_TALLY)
+                LOCAL ARRAY values[2]
+                values[1] := 7
+                values[2] := "new"
+                Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ =>
+                    APPEND FROM ARRAY values
+                }):SubCode)
+                Check.Equal(2, (INT)RecCount())
+                Check.Equal(2, FoxRecNo())
+                CheckRow(4, "pending")
+            FINALLY
+                Check.Equal(1, TableRevert(TRUE))
+            END TRY
+            CheckRow(5, "x")
+            USE
+            USE sink EXCLUSIVE
+            GO 2
+            CheckRow(5, "x")
+        }, FALSE)
+
+    [Theory, InlineData(3, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD AppendFromStopsAtDuplicate(mode AS INT, lastRow AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE feeder FREE (id I, notes M)
+            INSERT INTO feeder VALUES (2, "def")
+            INSERT INTO feeder VALUES (4, "abc")
+            IF !lastRow
+                INSERT INTO feeder VALUES (1, "later")
+            ENDIF
+            USE
+            CREATE TABLE sink FREE (id I, notes M)
+            INSERT INTO sink VALUES (4, "z")
+            INDEX ON id TAG byid CANDIDATE
+            Check.True(CursorSetProp("Buffering", mode))
+            REPLACE notes WITH "pending"
+            Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM feeder
+            }):SubCode)
+            Check.Equal("SINK", Alias():ToUpperInvariant())
+            Check.Equal(2, (INT)RecCount())
+            Check.True(Eof())
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(3, FoxRecNo())
+            GO 1
+            CheckRow(4, "pending")
+            Check.Equal(IIF(mode == 5, "112", "111"), (STRING)GetFldState(-1))
+            Check.True(TableUpdate(1))
+            USE
+            USE sink EXCLUSIVE
+            Check.Equal(2, (INT)RecCount())
+            GO 2
+            CheckRow(2, "def")
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD FilteredArraySkipsMiddleRow(mode AS INT) AS VOID
+        FIELD id
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (9, 10)
+            Check.True(CursorSetProp("Buffering", mode))
+            LOCAL ARRAY rows[3,2]
+            FOR VAR i := 1 TO 3
+                rows[i,1] := i
+                rows[i,2] := 11 * i
+            NEXT
+            APPEND FROM ARRAY rows FOR id <> 2
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(mode, (INT)CursorGetProp("Buffering"))
+            Check.Equal(3, (INT)RecCount())
+            Check.Equal(IIF(mode == 5, -2, 3), FoxRecNo())
+            IF mode != 1
+                Check.True(TableUpdate(1))
+            ENDIF
+            GO 2
+            Check.Equal(1, (INT)FieldGet(1))
+            Check.Equal(11, (INT)FieldGet(2))
+            GO 3
+            Check.Equal(3, (INT)FieldGet(1))
+            Check.Equal(33, (INT)FieldGet(2))
+        }, FALSE)
+
+    [Theory, InlineData(3, 0), InlineData(3, 1), InlineData(3, 2), InlineData(3, 3)];
+    [InlineData(5, 0), InlineData(5, 1), InlineData(5, 2), InlineData(5, 3)];
+    METHOD AppendFromArray(mode AS INT, selection AS INT) AS VOID
+        FIELD id
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (9, 10)
+            Check.True(CursorSetProp("Buffering", mode))
+            REPLACE qty WITH 90
+            LOCAL ARRAY rows[2,2]
+            rows[1,1] := 1
+            rows[1,2] := 11
+            rows[2,1] := 2
+            rows[2,2] := 22
+            DO CASE
+            CASE selection == 0
+                APPEND FROM ARRAY rows FOR .F.
+            CASE selection == 1
+                APPEND FROM ARRAY rows FOR id = 1
+            CASE selection == 2
+                APPEND FROM ARRAY rows FOR id = 2
+            OTHERWISE
+                APPEND FROM ARRAY rows
+            ENDCASE
+            VAR accepted := IIF(selection == 3, 2, IIF(selection == 0, 0, 1))
+            Check.Equal(accepted, (INT)_TALLY)
+            Check.Equal(1 + accepted, (INT)RecCount())
+            IF selection < 2
+                Check.True(Eof())
+                Check.Equal(2 + accepted, FoxRecNo())
+            ELSE
+                Check.Equal(IIF(mode == 5, -accepted, 1 + accepted), FoxRecNo())
+                Check.Equal(2, (INT)FieldGet(1))
+                Check.Equal(22, (INT)FieldGet(2))
+                Check.Equal("344", (STRING)GetFldState(-1))
+            ENDIF
+            // Array imports keep the last accepted row pending unless a later row was filtered.
+            VAR pending := IIF(mode == 5, 1 + accepted, IIF(selection < 2, 0, 1))
+            Check.Equal(pending, TableRevert(TRUE))
+            Check.Equal(IIF(mode == 5, 1, 1 + accepted - pending), (INT)RecCount())
+            GO TOP
+            Check.Equal(IIF(mode == 5, 10, 90), (INT)FieldGet(2))
+            IF (INT)RecCount() > 1
+                GO 2
+                Check.Equal(1, (INT)FieldGet(1))
+                Check.Equal(11, (INT)FieldGet(2))
+            ENDIF
+        }, FALSE)
+END CLASS
+END NAMESPACE

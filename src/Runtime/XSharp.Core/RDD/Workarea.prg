@@ -1036,6 +1036,7 @@ BEGIN NAMESPACE XSharp.RDD
                 LOCAL lQualified:= TRUE AS LOGIC
                 LOCAL lLimit    := TRUE AS LOGIC
                 LOCAL nRecno    := 0    AS DWORD
+                LOCAL transferred := 0 AS INT
                 IF SELF:HasRelations
                     SELF:ForceRel()
                 ENDIF
@@ -1068,6 +1069,9 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                     IF result .AND. lQualified
                         result := SELF:TransRec(info)
+                        IF result
+                            transferred++
+                        ENDIF
                     ENDIF
                     IF lLimit
                         nRecno -= 1
@@ -1076,9 +1080,12 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                     ENDIF
                     IF result
-                        SELF:Skip(1)
+                        result := SELF:Skip(1)
                     ENDIF
                 ENDDO
+                IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (result .OR. transferred > 0)
+                    RuntimeState.Tally := transferred
+                ENDIF
                 RETURN result
 
                 /// <inheritdoc />
@@ -1087,7 +1094,13 @@ BEGIN NAMESPACE XSharp.RDD
                 LOCAL result AS LOGIC
                 LOCAL oValue AS OBJECT
                 oDest := info:Destination
-                result := oDest:Append(TRUE)
+                IF oDest IS IVfpBufferedDml VAR edits .AND. edits:BufferMode > 1 .AND. oDest IS IVfpValidatedAppend VAR staged
+                    RETURN SELF:TransferBufferedRow(info, edits, staged)
+                ENDIF
+                IF !oDest:Append(TRUE)
+                    RETURN FALSE
+                ENDIF
+                result := TRUE
                 IF info:Flags:HasFlag(DbTransInfoFlags.CanPutRec)
                     VAR buffer  := SELF:GetRec()
                     result      := oDest:PutRec(buffer)
@@ -1107,7 +1120,34 @@ BEGIN NAMESPACE XSharp.RDD
                     result := oDest:Delete()
                 ENDIF
                 RETURN result
-                #endregion
+
+            // Build the field map once. The destination applies defaults and checks
+            // the complete image before making it visible to the next source row.
+            PRIVATE METHOD TransferBufferedRow(info AS DbTransInfo, buffer AS IVfpBufferedDml, staged AS IVfpValidatedAppend) AS LOGIC
+                VAR dest := info:Destination
+                IF info:SourceFields == NULL
+                    info:SourceFields := INT[]{dest:FieldCount + 1}
+                    FOR VAR i := 0 TO info:ItemCount - 1
+                        VAR item := info:Items[i]
+                        info:SourceFields[item:Destination] := item:Source
+                    NEXT
+                ENDIF
+                VAR fields := info:SourceFields
+                IF !staged:AppendValidatedValues({ pos => fields[pos] != 0 }, { pos => SELF:GetValue(fields[pos]) })
+                    RETURN FALSE
+                ENDIF
+                LOCAL accepted := FALSE AS LOGIC
+                TRY
+                    accepted := (!SELF:Deleted .OR. dest:Delete()) .AND. buffer:PrepareBufferedWrite()
+                    RETURN accepted
+                FINALLY
+                    IF !accepted .AND. buffer:FieldState(0, 0) >= 3
+                        VAR failure := RuntimeState.LastRddError
+                        buffer:RevertRows(FALSE)
+                        RuntimeState.LastRddError := failure
+                    ENDIF
+                END TRY
+            #endregion
 
             /// <inheritdoc />
         VIRTUAL METHOD BlobInfo(uiPos AS DWORD, uiOrdinal AS DWORD) AS OBJECT

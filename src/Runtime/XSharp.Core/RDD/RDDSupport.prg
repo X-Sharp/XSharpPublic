@@ -431,6 +431,7 @@ END STRUCTURE
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo/*" />
 CLASS DbTransInfo
+    INTERNAL SourceFields AS INT[]
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo.Scope/*" />
 	PUBLIC Scope		AS DbScopeInfo
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo.Source/*" />

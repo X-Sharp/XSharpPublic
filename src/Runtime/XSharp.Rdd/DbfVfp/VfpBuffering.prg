@@ -194,6 +194,29 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:ResolveBufferRelation()
         RETURN SELF:FinishAppendUnlock() .AND. SELF:LeaveBufferRow(FALSE)
 
+    // An unbuffered DBF reserves physical space on APPEND. Evaluate ARRAY FOR
+    // on a provisional row so rejected records never extend the file.
+    METHOD IVfpBufferedDml.AppendFilteredRows(appendRows AS Func<LOGIC>) AS LOGIC
+        IF SELF:_edits != NULL .OR. SELF:GetType() != TYPEOF(DBFVFP)
+            RETURN appendRows()
+        ENDIF
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
+        SELF:EnsureStructuralIndex()
+        SELF:_edits := VfpEdits{}{Mode := 3}
+        TRY
+            RETURN appendRows() .AND. SELF:PrepareBufferedWrite()
+        FINALLY
+            IF SELF:_edits:Rows:Count != 0
+                VAR failure := RuntimeState.LastRddError
+                SELF:RevertRows(TRUE)
+                RuntimeState.LastRddError := failure
+            ENDIF
+            SELF:_edits := NULL
+            SELF:_BufferValid := FALSE
+        END TRY
+
     // A SQL source can request the submitted version even when positioned
     // on a provisional append. Restore the caller's exact position afterwards.
     PUBLIC METHOD ReadBufferView(includeEdits AS LOGIC, readRows AS Action) AS LOGIC
@@ -1066,6 +1089,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             IF row:Original == NULL
                 SELF:_edits:FirstAppend := 0
                 SELF:_edits:Appended--
+                IF row:Identity == SELF:_edits:NextId
+                    SELF:_edits:NextId++
+                ENDIF
             ENDIF
         ENDIF
         SELF:RefreshBufferCount(physical, hadAppends)

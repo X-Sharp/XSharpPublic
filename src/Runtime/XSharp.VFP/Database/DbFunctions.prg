@@ -425,38 +425,64 @@ FUNCTION DbAppendFromArray(aValues, aFieldList, cbForCondition) AS LOGIC CLIPPER
     IF cbForCondition IS ICodeblock
         oForCondition := (ICodeblock) cbForCondition
     ENDIF
-    // Check to see if the array is multi dimensional and if the # of fields matches.
-    IF ALen(aValues) > 0
-        IF !IsArray(aValues[1])
-            var aNewArray := {aValues}
-            aValues := aNewArray
+    LOCAL source := (ARRAY)aValues AS ARRAY
+    VAR buffer := RuntimeState.Workareas:CurrentWorkarea ASTYPE IVfpBufferedDml
+    IF buffer != NULL .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+        IF oForCondition != NULL .AND. buffer:BufferMode == 1
+            RETURN _DbThrowErrorOnFailure(__FUNCTION__, buffer:AppendFilteredRows({ => __AppendArrayRows(source, aFields, oForCondition, buffer) }))
+        ELSEIF buffer:BufferMode > 1
+            RETURN _DbThrowErrorOnFailure(__FUNCTION__, __AppendArrayRows(source, aFields, oForCondition, buffer))
         ENDIF
-        FOREACH var u in (ARRAY) aValues
-            IF !IsArray(u)
-                THROW Error.ArgumentError(__FUNCTION__ , nameof(aValues), __VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED,nameof(aValues)), 1, {aValues})
+    ENDIF
+    RETURN __AppendArrayRows(source, aFields, oForCondition, buffer)
+
+STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oForCondition AS ICodeblock, buffer AS IVfpBufferedDml) AS LOGIC
+    VAR matrix := source ASTYPE __FoxArray
+    VAR multi := matrix != NULL .AND. matrix:MultiDimensional
+    VAR nested := !multi .AND. source:Length > 0 .AND. IsArray(source[1])
+    VAR count := IIF(multi, matrix:Rows, IIF(nested .OR. source:Length == 0, (INT)source:Length, 1))
+    LOCAL accepted := 0 AS INT
+    FOR VAR row := 1 TO count
+        VAR values := source
+        IF nested
+            IF !IsArray(source[row])
+                THROW Error.ArgumentError("DbAppendFromArray", "aValues", __VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED, "aValues"), 1, {source})
             ENDIF
-            local aElement := u as ARRAY
-            IF aElement:Length < aFields:Count
-                THROW Error.ArgumentError(__FUNCTION__ , nameof(aValues), __VfpStr(VFPErrors.VFP_SUBARRAY_TOO_SMALL ) , 1, {u})
-            ENDIF
-            DbAppend()
-            FOR VAR i := 1 to aFields:Count
-                __FieldSet(aFields[i-1], aElement[i])
+            values := (ARRAY)source[row]
+        ENDIF
+        IF IIF(multi, matrix:Columns, (INT)values:Length) < aFields:Count
+            THROW Error.ArgumentError("DbAppendFromArray", "aValues", __VfpStr(VFPErrors.VFP_SUBARRAY_TOO_SMALL), 1, {values})
+        ENDIF
+        IF !DbAppend()
+            RETURN FALSE
+        ENDIF
+        LOCAL keep := FALSE AS LOGIC
+        TRY
+            FOR VAR i := 1 TO aFields:Count
+                __FieldSet(aFields[i-1], IIF(multi, matrix[row, i], values[i]))
             NEXT
             IF oForCondition != NULL
-                // Evaluate the FOR condition and if it is false,
-                // refresh the buffer to remove the appended record
-                LOCAL uResult as USUAL
-                uResult := oForCondition:EvalBlock()
-                IF ! IsLogic(uResult)
-                    THROW Error.ArgumentError(__FUNCTION__, nameof(cbForCondition), __VfpStr(VFPErrors.VFP_FOR_CONDITION_MUST_BE_LOGIC), 3, {uResult})
+                LOCAL uResult := oForCondition:EvalBlock() AS USUAL
+                IF !IsLogic(uResult)
+                    THROW Error.ArgumentError("DbAppendFromArray", "cbForCondition", __VfpStr(VFPErrors.VFP_FOR_CONDITION_MUST_BE_LOGIC), 3, {uResult})
                 ENDIF
-                IF ! uResult
+                IF !uResult
+                    LOOP
+                ENDIF
+            ENDIF
+            keep := TRUE
+            accepted++
+        FINALLY
+            IF !keep
+                IF buffer != NULL .AND. buffer:BufferMode > 1
+                    buffer:RevertRows(FALSE)
+                ELSE
                     DbBuffRefresh()
                 ENDIF
             ENDIF
-        NEXT
-    ENDIF
+        END TRY
+    NEXT
+    _TALLY := accepted
     RETURN TRUE
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbapp/*" />
@@ -466,6 +492,7 @@ FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition,
     LOCAL result as LOGIC
     cInPutType := cType
     var cDelim := RuntimeState.DelimRDD
+    RuntimeState.Tally := _TALLY
     TRY
         SWITCH cInPutType:ToLower()
         CASE "dbf"
@@ -490,7 +517,8 @@ FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition,
             Throw NotSupportedException{__VfpStr(VFPErrors.VFP_INVALID_FORMAT, "input", cInPutType)}
         END SWITCH
     FINALLY
-        RuntimeState.DelimRDD   := cDelim
+        RuntimeState.DelimRDD := cDelim
+        _TALLY := RuntimeState.Tally
     END TRY
     return result
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbappdelim/*" />
@@ -508,7 +536,12 @@ FUNCTION DbAppDelimFox (cTargetFile, cDelim, cChar, aFields, cbForCondition, cbW
         cChar := e"\""
     ENDIF
     RuntimeState.StringDelimiter := cChar
-    RETURN DbAppDelim(cTargetFile, cDelim, aFields, cbForCondition, cbWhileCondition, nNext,nRecord, lRest)
+    RuntimeState.Tally := _TALLY
+    TRY
+        RETURN DbAppDelim(cTargetFile, cDelim, aFields, cbForCondition, cbWhileCondition, nNext,nRecord, lRest)
+    FINALLY
+        _TALLY := RuntimeState.Tally
+    END TRY
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbsort/*" />
 FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNext, nRecord, ;

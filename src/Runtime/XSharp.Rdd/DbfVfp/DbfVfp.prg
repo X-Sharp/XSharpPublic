@@ -571,6 +571,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         LOCAL oResult AS OBJECT
         oResult := NULL
         BEGIN SWITCH nOrdinal
+        CASE DbInfo.DBI_CANPUTREC WHEN SELF:_edits != NULL
+            oResult := FALSE
         CASE DbInfo.DBI_CODEPAGE WHEN SELF:_Header:CodePage == DbfHeaderCodepage.CP_DBF_DOS_OLD
             oResult := 0
         CASE DbInfo.DBI_ISTEMPORARY

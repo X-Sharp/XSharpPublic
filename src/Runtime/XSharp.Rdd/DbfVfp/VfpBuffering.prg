@@ -1317,10 +1317,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 LOOP
             ENDIF
             SELF:SaveBuffer(record)
+            LOCAL conflict := FALSE AS LOGIC
             TRY
                 SELF:_edits := NULL
                 VAR append := row:Original == NULL
-                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force, edits:Mode))
+                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force, edits:Mode, OUT conflict))
                 IF ok .OR. (append .AND. SELF:_appendAccepted)
                     edits:Rows:Remove(record)
                     edits:Baseline := NULL
@@ -1337,6 +1338,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     ENDIF
                     rejected := NULL
                     IF !ok
+                        failures?:Clear()
                         failed := TRUE
                         failure := RuntimeState.LastRddError
                         EXIT
@@ -1351,10 +1353,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             failed := TRUE
             rejected := row
             failure := RuntimeState.LastRddError
-            failures?:Add(row:Identity)
-            IF rows != 2 .OR. SELF:_appendUncertain
+            // Only optimistic row conflicts have a retry list. A hard error
+            // supersedes any earlier conflicts and leaves later edits pending.
+            IF rows != 2 .OR. !conflict
+                failures?:Clear()
                 EXIT
             ENDIF
+            failures?:Add(row:Identity)
         NEXT
         VAR position := SELF:_RecNo
         SELF:RefreshBufferCount(SELF:_calculateRecCount())
@@ -1385,7 +1390,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:RememberBufferError(RuntimeState.LastRddError)
         RETURN FALSE
 
-    PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC, mode AS INT) AS LOGIC
+    PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC, mode AS INT, conflict OUT LOGIC) AS LOGIC
+        conflict := FALSE
         IF !SELF:GoTo(record)
             RETURN FALSE
         ENDIF
@@ -1412,6 +1418,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 RETURN FALSE
             ENDIF
             IF !force .AND. (mode == 3 .OR. mode == 5) .AND. SELF:HasConflict(row)
+                conflict := TRUE
                 SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
                 RETURN FALSE
             ENDIF
@@ -1423,8 +1430,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             RETURN accepted
         FINALLY
             SELF:_bufferLockOwner := NULL
-            IF acquire .OR. (accepted .AND. row:OwnsLock)
-                SELF:ReleaseLocks(record)
+            IF (acquire .OR. (accepted .AND. row:OwnsLock)) .AND. !SELF:ReleaseLocks(record)
+                conflict := FALSE
             ENDIF
         END TRY
 

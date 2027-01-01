@@ -286,6 +286,106 @@ CLASS BufferingTests
             Check.False(Deleted())
         }, FALSE)
 
+    [Theory, InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingBatchLockFailure(mode AS INT, force AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            INSERT INTO edits VALUES (2, 20)
+            INSERT INTO edits VALUES (3, 30)
+            USE
+            USE edits SHARED
+            Check.True(CursorSetProp("Buffering", mode))
+            FOR VAR number := 1 TO 3
+                DbGoTo(number)
+                FieldPut(2, 10 * number + 1)
+            NEXT
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            VAR session := RuntimeState.DataSession
+            VAR observer := DataSession{"batch lock"}
+            VAR tries := RuntimeState.LockTries
+            TRY
+                IF mode == 4
+                    UNLOCK RECORD 2
+                ELSE
+                    RuntimeState.SetDataSession(observer)
+                    DbUseArea(TRUE, "DBFVFP", path, "reader", TRUE, FALSE)
+                    GO 2
+                    Check.True(RLock())
+                    RuntimeState.SetDataSession(session)
+                    RuntimeState.LockTries := 1
+                ENDIF
+                LOCAL ARRAY rejected[1], errors[1]
+                Check.False(TableUpdate(2, force, "edits", "rejected"))
+                Check.Equal(1, (INT)AError(errors))
+                Check.Equal(IIF(mode == 4, 1502, 109), (INT)errors[1])
+                Check.Equal(-1, (INT)rejected[1])
+                Check.Equal(2, FoxRecNo())
+                Check.Equal(2, TableRevert(TRUE))
+            FINALLY
+                RuntimeState.SetDataSession(observer)
+                observer:CloseAll()
+                RuntimeState.SetDataSession(session)
+                RuntimeState.LockTries := tries
+            END TRY
+            USE
+            USE edits EXCLUSIVE
+            Check.Equal(11, (INT)FieldGet(2))
+            GO 2
+            Check.Equal(20, (INT)FieldGet(2))
+            GO 3
+            Check.Equal(30, (INT)FieldGet(2))
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingBatchCandidateFailure(withArray AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 10)
+            INSERT INTO edits VALUES (2, 20)
+            INSERT INTO edits VALUES (3, 30)
+            INSERT INTO edits VALUES (4, 40)
+            INDEX ON id TAG idx CANDIDATE
+            USE
+            USE edits SHARED
+            USE edits AGAIN IN 0 SHARED ALIAS writer
+            Check.True(CursorSetProp("Buffering", 5))
+            GO 1
+            REPLACE qty WITH 11
+            GO 2
+            REPLACE id WITH 5
+            GO 3
+            REPLACE qty WITH 55
+            DbSelectArea("writer")
+            GO 1
+            REPLACE qty WITH 99
+            GO 4
+            REPLACE id WITH 5
+            DbCloseArea()
+            DbSelectArea("edits")
+            // The hard failure supersedes the earlier conflict list.
+            LOCAL ARRAY rejected[1], errors[1]
+            IF withArray
+                Check.False(TableUpdate(2, FALSE, "edits", "rejected"))
+                Check.Equal(-1, (INT)rejected[1])
+            ELSE
+                Check.False(TableUpdate(2))
+            ENDIF
+            Check.Equal(1, (INT)AError(errors))
+            Check.Equal(1884, (INT)errors[1])
+            Check.Equal(2, FoxRecNo())
+            Check.Equal(3, TableRevert(TRUE))
+            USE
+            USE edits EXCLUSIVE
+            Check.Equal(99, (INT)FieldGet(2))
+            GO 2
+            Check.Equal(2, (INT)FieldGet(1))
+            GO 3
+            Check.Equal(30, (INT)FieldGet(2))
+        }, FALSE)
+
     [Fact];
     METHOD BufferingPartialAppend() AS VOID
         RunInEmbeddedSqlScope({ =>

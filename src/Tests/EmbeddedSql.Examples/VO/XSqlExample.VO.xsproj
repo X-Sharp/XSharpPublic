@@ -1,0 +1,11 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\EmbeddedSql.Examples.props" />
+  <PropertyGroup>
+    <Dialect>VO</Dialect>
+    <Vo10>true</Vo10>
+    <Vo13>true</Vo13>
+    <Vo14>true</Vo14>
+  </PropertyGroup>
+  <Import Project="..\Shared\XSqlExample.Shared.projitems" Label="Shared" />
+</Project>

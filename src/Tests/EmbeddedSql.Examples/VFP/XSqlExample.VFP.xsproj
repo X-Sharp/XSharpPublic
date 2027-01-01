@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\EmbeddedSql.Examples.props" />
+  <Import Project="$(RuntimeDir)TestSupport\FoxCompatibility.props" />
+  <PropertyGroup>
+    <Fox1>true</Fox1>
+    <Fox2>true</Fox2>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(RuntimeDir)XSharp.VFP\XSharp.VFP.xsproj" />
+  </ItemGroup>
+  <Import Project="..\Shared\XSqlExample.Shared.projitems" Label="Shared" />
+</Project>

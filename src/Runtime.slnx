@@ -56,6 +56,13 @@
     <Project Path="Tests/VOMDITest/VOMDITest.xsproj" Id="5aa2d0de-06f3-4e9f-82b3-575a8b4006bf" />
     <Project Path="Tests/XppConsole/XppConsole.xsproj" Id="85c34669-1b88-42be-87bc-6734ea2ece7a" />
   </Folder>
+  <Folder Name="/TestApps/EmbeddedSql.Examples/">
+    <File Path="Tests/EmbeddedSql.Examples/README.md" />
+    <File Path="Tests/EmbeddedSql.Examples/EmbeddedSql.Examples.props" />
+    <Project Path="Tests/EmbeddedSql.Examples/Shared/XSqlExample.Shared.shproj" Id="731a495f-a6c9-4f12-b7ed-252bfaab1850" />
+    <Project Path="Tests/EmbeddedSql.Examples/VFP/XSqlExample.VFP.xsproj" Id="81ae1cbf-3d2c-43a1-9b46-ede9b74647ac" />
+    <Project Path="Tests/EmbeddedSql.Examples/VO/XSqlExample.VO.xsproj" Id="c84a2afe-da06-46d5-b1f9-e77683c83e16" />
+  </Folder>
   <Folder Name="/Benchmarks/">
     <Project Path="Tests/FoxEmbeddedSql.Benchmarks/FoxEmbeddedSql.Benchmarks.xsproj" Id="5d1a329a-77c8-4efb-abe3-9c2a3514d8d0" />
   </Folder>

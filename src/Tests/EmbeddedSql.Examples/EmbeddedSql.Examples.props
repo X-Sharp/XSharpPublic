@@ -1,0 +1,39 @@
+﻿<Project>
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>XSqlExample</RootNamespace>
+    <TargetFrameworks>net47;net8.0</TargetFrameworks>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+    <RuntimeDir>$(MSBuildThisFileDirectory)..\..\Runtime\</RuntimeDir>
+    <CommonInclude>$(MSBuildThisFileDirectory)..\..\Common</CommonInclude>
+    <IncludePaths>$(CommonInclude);$(IncludePaths)</IncludePaths>
+    <StandardDefs>$(CommonInclude)\XSharpDefs.xh</StandardDefs>
+    <XscEnvironment>INCLUDE=$(CommonInclude)</XscEnvironment>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <ins>true</ins>
+    <unsafe>true</unsafe>
+    <vo2>true</vo2>
+    <vo3>true</vo3>
+    <vo4>true</vo4>
+    <vo5>true</vo5>
+    <vo6>true</vo6>
+    <vo7>true</vo7>
+    <vo9>true</vo9>
+    <vo15>true</vo15>
+    <vo16>true</vo16>
+    <lb>true</lb>
+    <memvar>true</memvar>
+    <undeclared>true</undeclared>
+    <initlocals>true</initlocals>
+    <AllowOldStyleAssignments>true</AllowOldStyleAssignments>
+    <Allowdot>True</Allowdot>
+    <NamedArgs>False</NamedArgs>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(RuntimeDir)MacroCompiler\XSharp.MacroCompiler.csproj" />
+    <ProjectReference Include="$(RuntimeDir)XSharp.Core\XSharp.Core.xsproj" />
+    <ProjectReference Include="$(RuntimeDir)XSharp.Data\XSharp.Data.xsproj" />
+    <ProjectReference Include="$(RuntimeDir)XSharp.Rdd\XSharp.RDD.xsproj" />
+    <ProjectReference Include="$(RuntimeDir)XSharp.RT\XSharp.RT.xsproj" />
+  </ItemGroup>
+</Project>

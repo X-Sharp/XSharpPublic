@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>731a495f-a6c9-4f12-b7ed-252bfaab1850</ProjectGuid>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+  </PropertyGroup>
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" />
+  <PropertyGroup>
+    <CodeSharingDir>$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\CodeSharing</CodeSharingDir>
+  </PropertyGroup>
+  <Import Project="$(CodeSharingDir)\Microsoft.CodeSharing.Common.Default.props" Condition="Exists('$(CodeSharingDir)\Microsoft.CodeSharing.Common.Default.props')" />
+  <Import Project="$(CodeSharingDir)\Microsoft.CodeSharing.Common.props" Condition="Exists('$(CodeSharingDir)\Microsoft.CodeSharing.Common.props')" />
+  <Import Project="XSqlExample.Shared.projitems" Label="Shared" />
+  <Import Project="$(CodeSharingDir)\Microsoft.CodeSharing.CSharp.targets" Condition="Exists('$(CodeSharingDir)\Microsoft.CodeSharing.CSharp.targets')" />
+</Project>

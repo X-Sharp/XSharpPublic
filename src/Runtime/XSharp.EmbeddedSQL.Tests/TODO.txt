@@ -67,11 +67,15 @@
 [P2][BUFFERING] Support CursorAdapter update commands, callbacks and batch submission.
 [P2][BUFFERING] Extend AERROR() to multirow diagnostics and provider-specific error details.
 [P2][BUFFERING] Verify DBC trigger execution order and GETNEXTMODIFIED() trigger suppression beyond built-in rules.
-[P2][BUFFERING] Snapshot Refresh and remaining local cursor defaults at open and verify isolation across aliases.
-[P2][BUFFERING] Match CURSORSETPROP session value validation and resets (1469) and missing-alias errors (52).
-[P2][BUFFERING] Match AutoIncError coercion for nonlogical session defaults and newly opened aliases.
+[P2][BUFFERING] Snapshot Refresh and remaining cursor defaults at open. Setting Refresh to 7 then 19 should leave the first alias at 7.
+[P2][BUFFERING] Match CURSORSETPROP session validation and resets. Refresh 3601 should raise 1469 and preserve the previous setting.
+[P2][BUFFERING] Raise 52 on CURSORGETPROP and CURSORSETPROP for a missing alias. Both currently return .F.
+[P2][BUFFERING] Match nonlogical AutoIncError defaults. CURSORSETPROP("AutoIncError", 2, 0) reports .T. for the session and .F. on a new cursor in VFP, allowing generated keys.
 [P2][SQL] Support explicit-target DELETE alias FROM ... JOIN while retaining the legacy DELETE target JOIN syntax check.
-[P2][BUFFERING] Verify raw record writes and direct memo file imports against VFP.
+[P2][BUFFERING] Verify raw record writes against VFP while maintaining the DBFVFP buffer safeguards.
+[P2][BUFFERING] Support APPEND MEMO FROM on buffered tables. VFP appends text and marks the field changed. X# BLOBImport rejects buffered writes with 1593.
+[P2][BUFFERING] Evaluate CSV APPEND FROM predicates against the proposed destination row. With mode 5, FOR RECNO() > 1 currently admits the second source row where VFP admits none.
+[P2][VFP] Map missing APPEND FROM files to VFP error 1 in the FoxPro command. Preserve the native DBF open error 1101 for other callers.
 [P2][RDD] Limit the X# APPEND FROM ... RECORD n extension to one row. Workarea.Trans also uses n as the row count. VFP rejects the clause (36).
 [P2][BUFFERING] Measure shared append overhead with MULTILOCKS ON and many open aliases before adding a pending-append lookup.
 [P2][BUFFERING] Measure large SELECT snapshots and evaluate shared submitted readers with per-source edits.

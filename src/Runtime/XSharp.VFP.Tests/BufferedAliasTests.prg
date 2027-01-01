@@ -122,13 +122,17 @@ CLASS BufferedAliasTests
             END TRY
         }, FALSE)
 
-    PRIVATE STATIC METHOD OpenPair(mode AS INT, writerFirst := FALSE AS LOGIC, uniqueKey := FALSE AS LOGIC, transactable := FALSE AS LOGIC) AS VOID
+    PRIVATE STATIC METHOD OpenPair(mode AS INT, writerFirst := FALSE AS LOGIC, uniqueKey := FALSE AS LOGIC, ;
+        transactable := FALSE AS LOGIC, indexed := FALSE AS LOGIC) AS VOID
         IF uniqueKey
             CREATE TABLE edits FREE (id I UNIQUE)
         ELSE
             CREATE TABLE edits FREE (id I)
         ENDIF
         INSERT INTO edits VALUES (1)
+        IF indexed
+            INDEX ON id TAG byid
+        ENDIF
         VAR path := (STRING)DbInfo(DBI_FULLPATH)
         DbCloseArea()
         SET MULTILOCKS ON
@@ -201,6 +205,160 @@ CLASS BufferedAliasTests
             ENDIF
             Check.True(TableUpdate())
             Check.Equal(44, (INT)CurVal("id"))
+        }, FALSE)
+
+    [Theory, InlineData(2, TRUE, FALSE, FALSE), InlineData(2, FALSE, FALSE, FALSE), InlineData(2, TRUE, FALSE, TRUE), ;
+        InlineData(3, TRUE, FALSE, FALSE), InlineData(3, FALSE, FALSE, FALSE), InlineData(3, TRUE, FALSE, TRUE), ;
+        InlineData(3, TRUE, TRUE, FALSE), InlineData(3, FALSE, TRUE, FALSE), InlineData(4, TRUE, FALSE, FALSE), ;
+        InlineData(5, TRUE, TRUE, FALSE)];
+    METHOD BufferingSharedRowWrites(mode AS INT, writerFirst AS LOGIC, automatic AS LOGIC, flushed AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(mode, writerFirst, FALSE, FALSE, !flushed)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            VAR conflict := mode == 3 .AND. (!writerFirst .OR. flushed)
+            VAR pending := conflict .OR. mode >= 4
+            VAR stored := IIF(mode == 2 .AND. (!writerFirst .OR. flushed), 12, 99)
+            TRY
+                IF !automatic
+                    Check.True(RLock("1", "writer"))
+                ENDIF
+                REPLACE id WITH 12
+                DbSelectArea("writer")
+                IF automatic .AND. conflict
+                    Check.Equal(1585u, Check.ThrowsAny<Error>((Action){ =>
+                        REPLACE id WITH 99
+                    }):SubCode)
+                ELSE
+                    REPLACE id WITH 99
+                ENDIF
+                IF flushed
+                    DbCommit()
+                ENDIF
+                IF !automatic
+                    IF conflict
+                        Check.Equal(1585u, Check.ThrowsAny<Error>((Action){ => DbUnlock() }):SubCode)
+                    ELSE
+                        Check.True(DbUnlock())
+                    ENDIF
+                ENDIF
+                Check.Equal("WRITER", Alias())
+                Check.Equal(conflict .AND. !automatic, IsRLocked())
+                DbSelectArea("edits")
+                Check.Equal(IIF(pending, "12", "11"), (STRING)GetFldState(-1))
+                Check.Equal(IIF(pending, 12, stored), (INT)FieldGet(1))
+                Check.Equal(stored, (INT)CurVal("id"))
+            FINALLY
+                TableRevert(TRUE, "edits")
+                DbUnlock()
+            END TRY
+            DbCloseArea()
+            DbSelectArea("writer")
+            DbCloseArea()
+            DbUseArea(TRUE, "DBFVFP", path, "reopened", TRUE, FALSE)
+            Check.Equal(stored, (INT)FieldGet(1))
+            IF !flushed
+                OrdSetFocus("byid")
+                Check.False(DbSeek(1))
+                Check.False(DbSeek(IIF(stored == 12, 99, 12)))
+                Check.True(DbSeek(stored))
+            ENDIF
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingThreeSharedWrites(indexed AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(3, TRUE, FALSE, FALSE, indexed)
+            VAR path := (STRING)DbInfo(DBI_FULLPATH)
+            Check.True(RLock("1", "writer"))
+            REPLACE id WITH 12
+            DbUseArea(TRUE, "DBFVFP", path, "newest", TRUE, FALSE)
+            Check.True(CursorSetProp("Buffering", 3))
+            REPLACE id WITH 76
+            DbSelectArea("writer")
+            TRY
+                REPLACE id WITH 99
+                Check.Equal(1585u, Check.ThrowsAny<Error>((Action){ => DbUnlock() }):SubCode)
+                Check.True(IsRLocked())
+                DbSelectArea("edits")
+                Check.Equal(12, (INT)FieldGet(1))
+                Check.Equal(IIF(indexed, 1, 76), (INT)CurVal("id"))
+                DbSelectArea("newest")
+                Check.Equal(IIF(indexed, "12", "11"), (STRING)GetFldState(-1))
+            FINALLY
+                TableRevert(TRUE, "edits")
+                TableRevert(TRUE, "newest")
+                DbSelectArea("writer")
+                DbUnlock()
+            END TRY
+            IF indexed
+                OrdSetFocus("byid")
+                Check.False(DbSeek(76))
+                Check.True(DbSeek(99))
+            ENDIF
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingSharedRowMemo(transactional AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sample FREE (qty I, othernum I, note M)
+            INSERT INTO sample VALUES (10, 7, "original")
+            USE
+            USE sample SHARED ALIAS writer
+            USE sample AGAIN IN 0 SHARED ALIAS edits
+            DbSelectArea("edits")
+            IF transactional
+                Check.True(MakeTransactable())
+            ENDIF
+            Check.True(CursorSetProp("Buffering", 3))
+            REPLACE qty WITH 12, note WITH "pending"
+            IF transactional
+                BEGIN TRANSACTION
+            ENDIF
+            DbSelectArea("writer")
+            Check.True(RLock())
+            REPLACE othernum WITH 99
+            Check.True(DbUnlock())
+            Check.False(IsRLocked())
+            DbSelectArea("edits")
+            Check.Equal("1111", (STRING)GetFldState(-1))
+            Check.Equal(10, (INT)FieldGet(1))
+            Check.Equal(99, (INT)FieldGet(2))
+            Check.Equal("original", (STRING)FieldGet(3))
+            IF transactional
+                ROLLBACK
+                Check.Equal(12, (INT)FieldGet(1))
+                Check.Equal(7, (INT)FieldGet(2))
+                Check.Equal("pending", (STRING)FieldGet(3))
+                Check.Equal(1, TableRevert())
+            ENDIF
+            USE IN writer
+            USE
+            USE sample EXCLUSIVE
+            Check.Equal(10, (INT)FieldGet(1))
+            Check.Equal(IIF(transactional, 7, 99), (INT)FieldGet(2))
+            Check.Equal("original", (STRING)FieldGet(3))
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingFailedWriterKeepsSiblingEdit() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(3, TRUE, TRUE)
+            DbSelectArea("writer")
+            INSERT INTO writer VALUES (2)
+            GO 1
+            DbSelectArea("edits")
+            REPLACE id WITH 12
+            DbSelectArea("writer")
+            Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ =>
+                REPLACE id WITH 2
+            }):SubCode)
+            Check.False(IsRLocked())
+            DbSelectArea("edits")
+            Check.Equal("12", (STRING)GetFldState(-1))
+            Check.Equal(12, (INT)FieldGet(1))
+            Check.Equal(1, (INT)CurVal("id"))
+            Check.True(TableUpdate())
         }, FALSE)
 
     [Theory, InlineData(TRUE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, TRUE), InlineData(FALSE, FALSE)];
@@ -698,6 +856,53 @@ CLASS BufferedAliasTests
             FINALLY
                 TableRevert(TRUE, "edits")
             END TRY
+        }, FALSE)
+
+    [Theory, InlineData(4, TRUE), InlineData(4, FALSE), InlineData(5, TRUE), InlineData(5, FALSE)];
+    METHOD BufferingSiblingValidatesTableAppend(mode AS INT, duplicate AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(mode, mode == 5, TRUE)
+            TRY
+                DbAppend()
+                FieldPut(1, IIF(duplicate, 1, 12))
+                Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
+                DbSelectArea("writer")
+                Check.Equal(!duplicate, DbAppend())
+                IF duplicate
+                    Check.Equal(1884u, ((Error)RuntimeState.LastRddError):SubCode)
+                    Check.False(IsRLocked())
+                ELSE
+                    DbUnlock()
+                ENDIF
+                Check.Equal("WRITER", Alias())
+                Check.Equal(2, FoxRecNo())
+                Check.Equal(2, (INT)RecCount())
+                Check.Equal(0, (INT)FieldGet(1))
+                DbSelectArea("edits")
+                Check.Equal(-1, FoxRecNo())
+                Check.Equal("34", (STRING)GetFldState(-1))
+                Check.Equal(IIF(duplicate, 0, -1), (INT)GetNextModified(0, "edits", TRUE))
+                Check.Equal(!duplicate, IndexSeek(12, FALSE, "edits", "id"))
+            FINALLY
+                TableRevert(TRUE, "edits")
+            END TRY
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingSiblingIgnoresExistingRow() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(5, TRUE, TRUE)
+            DbAppend()
+            FieldPut(1, 12)
+            GO 1
+            FieldPut(1, 19)
+            DbSelectArea("writer")
+            Check.True(DbAppend())
+            DbUnlock()
+            DbSelectArea("edits")
+            Check.Equal(-1, (INT)GetNextModified(0, "edits", TRUE))
+            Check.False(IndexSeek(19, FALSE, "edits", "id"))
+            Check.Equal(2, TableRevert(TRUE))
         }, FALSE)
 
     [Fact];

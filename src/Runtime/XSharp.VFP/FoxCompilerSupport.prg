@@ -85,8 +85,30 @@ FUNCTION __FoxAutoLock() AS VOID
 FUNCTION __FoxAutoUnLock() AS VOID
     LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
     IF oRdd != null .and. oRdd:Shared .AND. !(oRdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1)
-        oRdd:UnLock(oRdd:RecNo)
+        ReleaseFoxRecord(oRdd)
     ENDIF
+    RETURN
+
+INTERNAL FUNCTION ReleaseFoxRecord(rdd AS IRdd) AS VOID
+    VAR record := rdd:RecNo
+    IF !(rdd IS IVfpBufferedDml VAR fox) .OR. !RuntimeState.GetValue<LOGIC>(Set.MultiLocks) .OR. ;
+            !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL)
+        rdd:UnLock(record)
+        RETURN
+    ENDIF
+    LOCAL released := FALSE AS LOGIC
+    TRY
+        released := fox:UnlockShared(record)
+    FINALLY
+        // Unlike explicit UNLOCK, automatic cleanup releases its own lock on a sibling conflict.
+        IF !released
+            VAR failure := RuntimeState.LastRddError
+            IF rdd:UnLock(record)
+                RuntimeState.LastRddError := failure
+            ENDIF
+        ENDIF
+    END TRY
+    _DbThrowErrorOnFailure("DbAutoUnLock", released)
     RETURN
 
 

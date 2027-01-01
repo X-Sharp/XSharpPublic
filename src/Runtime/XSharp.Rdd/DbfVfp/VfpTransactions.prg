@@ -278,9 +278,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     PRIVATE METHOD CoversLock(record AS DWORD, header AS LOGIC) AS LOGIC
         RETURN SELF:_fLocked .OR. IIF(header, SELF:_explicitHeader, record != 0 .AND. SELF:_Locks:Contains(record))
 
+    PRIVATE METHOD IsRegisteredArea() AS LOGIC
+        RETURN RuntimeState.DataSession:OpenRDDs:TryGetValue(SELF:Area, OUT VAR current) .AND. Object.ReferenceEquals(current, SELF)
+
     PRIVATE METHOD SiblingLockOwner(record AS DWORD, header := FALSE AS LOGIC) AS DBFVFP
         VAR areas := RuntimeState.DataSession:OpenRDDs
-        IF SELF:SharedBufferArea .AND. areas:TryGetValue(SELF:Area, OUT VAR current) .AND. Object.ReferenceEquals(current, SELF)
+        IF SELF:SharedBufferArea .AND. SELF:IsRegisteredArea()
             FOREACH VAR item IN areas
                 IF item:Value IS DBFVFP VAR other .AND. (other == SELF .OR. SELF:IsSibling(other))
                     IF other != SELF .AND. other:CoversLock(record, header)
@@ -308,7 +311,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     // Command unlocks affect the table. Internal cleanup always uses the
     // local UnLock method, including append cleanup and failed lock lists.
     PUBLIC METHOD UnlockShared(record AS OBJECT) AS LOGIC
-        IF !SELF:SharesLocks
+        IF !SELF:SharesLocks .OR. !SELF:IsRegisteredArea()
             RETURN SELF:UnLock(record)
         ENDIF
         LOCAL number AS DWORD
@@ -327,6 +330,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         VAR saved := session:CurrentWorkareaNO
         TRY
             VAR owners := List<DBFVFP>{}
+            LOCAL pending := NULL AS List<DBFVFP>
             FOREACH VAR item IN session:OpenRDDs
                 IF !(item:Value IS DBFVFP VAR other) .OR. (other != SELF .AND. !SELF:IsSibling(other))
                     LOOP
@@ -340,15 +344,22 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 VAR dirty := other:_edits != NULL .AND. other:_edits:Mode < 4 .AND. other:_edits:Rows:Count != 0
                 IF (dirty .OR. other:_Hot) .AND. (number == 0 .OR. other:_RecNo == number) .AND. ;
                         (other:CoversLock(other:_RecNo, FALSE) .OR. other:SiblingLockOwner(other:_RecNo) != NULL)
-                    session:CurrentWorkareaNO := other:Area
-                    IF dirty .AND. !other:LeaveBufferRow()
-                        RETURN FALSE
-                    ENDIF
-                    IF other:_Hot .AND. !other:GoCold()
-                        RETURN FALSE
-                    ENDIF
+                    pending ??= List<DBFVFP>{}
+                    pending:Add(other)
                 ENDIF
             NEXT
+            IF pending != NULL
+                SortNewestFirst(pending)
+                FOREACH VAR area IN pending
+                    session:CurrentWorkareaNO := area:Area
+                    IF area:_edits != NULL .AND. area:_edits:Mode < 4 .AND. !area:SubmitCoveredRow(pending)
+                        RETURN FALSE
+                    ENDIF
+                    IF area:_Hot .AND. !area:GoCold()
+                        RETURN FALSE
+                    ENDIF
+                NEXT
+            ENDIF
             FOREACH VAR owner IN owners
                 IF number != 0 .AND. !owner:CoversLock(number, FALSE)
                     LOOP
@@ -367,6 +378,29 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         FINALLY
             session:CurrentWorkareaNO := saved
         END TRY
+
+    PRIVATE METHOD SubmitCoveredRow(pending AS List<DBFVFP>) AS LOGIC
+        LOCAL older := NULL AS DBFVFP
+        FOREACH VAR area IN pending
+            IF area:_openOrder >= SELF:_openOrder .OR. area:_RecNo != SELF:_RecNo
+                LOOP
+            ENDIF
+            // Three competing images would leave an older hot writer with a stale key
+            // or freed memo pointer. Keep every edit pending on this conflict.
+            IF older != NULL .AND. area:_Hot .AND. (area:_HasMemo .OR. area:_indexList:First != NULL)
+                SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "UNLOCK", FALSE)
+                SELF:RememberBufferError(RuntimeState.LastRddError)
+                RETURN FALSE
+            ENDIF
+            older ??= area
+        NEXT
+        // Check the newer edit, but publish only the final image of the same record.
+        IF older != NULL .AND. older:_Hot .AND. older:_edits == NULL .AND. !older:_NewRecord .AND. ;
+                older:_submittingAppend == NULL .AND. older:_ruleBuffer == NULL .AND. !older:_validatingRule .AND. ;
+                !older:HasWriteRules .AND. SELF:_edits:Appended == 0
+            RETURN SELF:SubmitBufferRows(0, FALSE, NULL, older)
+        ENDIF
+        RETURN SELF:LeaveBufferRow()
 
     PRIVATE METHOD ReleaseDetachedLocks() AS LOGIC
         VAR txn := SELF:GetActiveTxnTable(FALSE)
@@ -1110,22 +1144,27 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     PRIVATE STATIC _nextOpenOrder AS INT64
     PRIVATE _openOrder := System.Threading.Interlocked.Increment(REF _nextOpenOrder) AS INT64
 
+    PRIVATE STATIC METHOD SortNewestFirst(areas AS List<DBFVFP>) AS VOID
+        areas:Sort({ first, second => second:_openOrder:CompareTo(first:_openOrder) })
+        RETURN
+
     PRIVATE METHOD AppendWithTransactionCheckpoint(releaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
         IF SELF:_edits != NULL
             RETURN SELF:BufferAppend(supplied)
         ENDIF
-        VAR pending := IIF(SELF:_submittingAppend == NULL, SELF:PendingRowAppends(), NULL)
+        VAR pending := IIF(SELF:_submittingAppend == NULL, SELF:PendingRowAppends(TRUE), NULL)
         IF pending == NULL
             RETURN SELF:AppendPhysical(releaseLock, supplied)
         ENDIF
         RETURN SELF:AppendSharedRows(pending, releaseLock, supplied)
 
-    PRIVATE METHOD PendingRowAppends() AS List<DBFVFP>
+    PRIVATE METHOD PendingRowAppends(validateTableAppends := FALSE AS LOGIC) AS List<DBFVFP>
         LOCAL pending := NULL AS List<DBFVFP>
-        IF SELF:SharedBufferArea .AND. !SELF:ReadOnly .AND. RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
+        IF SELF:SharesLocks .AND. !SELF:ReadOnly .AND. RuntimeState.GetValue<LOGIC>(Set.MultiLocks) .AND. SELF:IsRegisteredArea()
             FOREACH VAR item IN RuntimeState.DataSession:OpenRDDs
-                IF item:Value IS DBFVFP VAR other .AND. other:_edits != NULL .AND. other:_edits:Mode < 4 .AND. ;
-                        other:_edits:Appended > 0 .AND. SELF:IsSibling(other)
+                IF item:Value IS DBFVFP VAR other .AND. other:_edits != NULL .AND. other:_edits:Appended > 0 .AND. ;
+                        SELF:IsSibling(other) .AND. (other:_edits:Mode < 4 .OR. (validateTableAppends .AND. ;
+                            other:_edits:Rows:TryGetValue(other:_RecNo, OUT VAR row) .AND. row:Original == NULL .AND. !row:Validated))
                     pending ??= List<DBFVFP>{}
                     pending:Add(other)
                 ENDIF
@@ -1137,7 +1176,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         VAR session := RuntimeState.DataSession
         VAR saved := session:CurrentWorkareaNO
         TRY
-            // Check deferred rules before posting any of the appends.
+            // A direct append validates a sibling's current table append without posting it.
             FOREACH VAR area IN pending
                 session:CurrentWorkareaNO := area:Area
                 IF !area:TryValidatePendingRow()
@@ -1157,14 +1196,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             NEXT
             // VFP posts row-buffered appends and the direct append in reverse alias open order.
             pending:Add(SELF)
-            pending:Sort({ first, second => second:_openOrder:CompareTo(first:_openOrder) })
+            SortNewestFirst(pending)
             FOREACH VAR area IN pending
                 session:CurrentWorkareaNO := area:Area
                 IF area == SELF
                     IF !SELF:AppendPhysical(releaseLock, supplied)
                         RETURN FALSE
                     ENDIF
-                ELSEIF !area:LeaveBufferRow()
+                ELSEIF area:_edits:Mode < 4 .AND. !area:LeaveBufferRow()
                     IF SELF:_openOrder > area:_openOrder
                         RETURN SELF:ReportSiblingFailure(RuntimeState.LastRddError)
                     ENDIF

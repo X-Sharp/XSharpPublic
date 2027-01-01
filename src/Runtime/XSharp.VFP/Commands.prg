@@ -543,15 +543,20 @@ FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
         IF ownsLock
             DbAutoLock()
         ENDIF
+        LOCAL ok := FALSE AS LOGIC
         TRY
-            VAR ok := IIF(buffered .AND. rdd IS XSharp.RDD.IVfpBufferedDml VAR target, ;
+            ok := IIF(buffered .AND. rdd IS XSharp.RDD.IVfpBufferedDml VAR target, ;
                 target:ReplaceRow(assignments), rules:EditRecord(assignments))
             IF !ok
                 THROW RuntimeState.LastRddError ?? Error{"Could not update " + rdd:Alias}
             ENDIF
         FINALLY
             IF ownsLock
-                rdd:UnLock(rdd:RecNo)
+                IF ok
+                    ReleaseFoxRecord(rdd)
+                ELSE
+                    rdd:UnLock(rdd:RecNo)
+                ENDIF
             ENDIF
         END TRY
     ELSEIF held

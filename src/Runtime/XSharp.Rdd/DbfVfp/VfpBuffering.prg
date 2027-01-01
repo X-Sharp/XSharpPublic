@@ -1290,7 +1290,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         RETURN ok
 
-    PRIVATE METHOD SubmitBufferRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
+    PRIVATE METHOD SubmitBufferRows(rows AS INT, force AS LOGIC, failures AS List<INT>, superseding := NULL AS DBFVFP) AS LOGIC
         VAR edits := SELF:_edits
         IF SELF:_appendUncertain
             SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "TABLEUPDATE", "Verify the failed append before reopening the table.", FALSE)
@@ -1321,7 +1321,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             TRY
                 SELF:_edits := NULL
                 VAR append := row:Original == NULL
-                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force, edits:Mode, OUT conflict))
+                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force, edits:Mode, superseding, OUT conflict))
                 IF ok .OR. (append .AND. SELF:_appendAccepted)
                     edits:Rows:Remove(record)
                     edits:Baseline := NULL
@@ -1390,7 +1390,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:RememberBufferError(RuntimeState.LastRddError)
         RETURN FALSE
 
-    PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC, mode AS INT, conflict OUT LOGIC) AS LOGIC
+    PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC, mode AS INT, superseding AS DBFVFP, conflict OUT LOGIC) AS LOGIC
         conflict := FALSE
         IF !SELF:GoTo(record)
             RETURN FALSE
@@ -1422,7 +1422,18 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 SELF:_dbfError(1585u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
                 RETURN FALSE
             ENDIF
-            IF SELF:_cascadeDelete .AND. row:Image[0] == (BYTE)c'*' .AND. !SELF:_Deleted
+            IF superseding != NULL
+                // The older writer's whole image wins. Publish it once to keep its
+                // original memo pointers and index keys valid until the write succeeds.
+                VAR session := RuntimeState.DataSession
+                VAR saved := session:CurrentWorkareaNO
+                TRY
+                    session:CurrentWorkareaNO := superseding:Area
+                    accepted := superseding:GoCold()
+                FINALLY
+                    session:CurrentWorkareaNO := saved
+                END TRY
+            ELSEIF SELF:_cascadeDelete .AND. row:Image[0] == (BYTE)c'*' .AND. !SELF:_Deleted
                 accepted := SELF:RunCascade({ => SELF:EditCore({ => SELF:ApplyEdit(row) }) })
             ELSE
                 accepted := SELF:EditRecord({ => SELF:ApplyEdit(row) })

@@ -106,10 +106,10 @@ BEGIN NAMESPACE XSharp.RDD
                 VAR text := CsvCell(line, REF pos, separator, quote)
                 IF text:Length == 0
                     SELF:_fieldData[index] := fld:BlankValue()
-                ELSEIF fld:FieldType == DbFieldType.Integer
-                    SELF:_fieldData[index] := CsvInteger(text)
+                ELSEIF fld:FieldType == DbFieldType.Date .OR. fld:FieldType == DbFieldType.DateTime
+                    SELF:_fieldData[index] := CsvDate(text, fld:FieldType == DbFieldType.DateTime)
                 ELSE
-                    SELF:_fieldData[index] := SELF:_getFieldValue(fld, text)
+                    SELF:_fieldData[index] := VfpImport.ParseNumber(text, fld:FieldType, TRUE) ?? SELF:_getFieldValue(fld, text)
                 ENDIF
                 index++
             ENDDO
@@ -149,22 +149,41 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN text
 
-        PRIVATE STATIC METHOD CsvInteger(text AS STRING) AS INT
-            IF !System.Double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, OUT VAR number) .OR. ;
-                System.Double.IsNaN(number) .OR. System.Double.IsInfinity(number)
-                // VFP accepts a decimal prefix when other text follows the number.
-                VAR prefix := System.Text.RegularExpressions.Regex.Match(text, ;
-                    "\A\s*[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?")
-                IF !prefix:Success
-                    RETURN 0
-                ENDIF
-                IF !System.Double.TryParse(prefix:Value, NumberStyles.Float, CultureInfo.InvariantCulture, OUT number)
-                    RETURN Int32.MinValue
-                ENDIF
+        PRIVATE STATIC INITONLY slashDate := System.Text.RegularExpressions.Regex{ ;
+            "\A([0-9]{1,2})/([0-9]{1,2})/([0-9]{1,4})"} AS System.Text.RegularExpressions.Regex
+        PRIVATE STATIC INITONLY csvTimes := <STRING>{"H:m:s", "H:m", "h:m:s tt", "h:m tt", "h tt", ;
+            "h:m:s t", "h:m t", "h t"} AS STRING[]
+
+        PRIVATE STATIC METHOD CsvDate(text AS STRING, withTime AS LOGIC) AS DateTime
+            text := text:Trim()
+            IF text:Length == IIF(withTime, 14, 8) .AND. DateTime.TryParseExact(text, ;
+                    IIF(withTime, "yyyyMMddHHmmss", "yyyyMMdd"), CultureInfo.InvariantCulture, DateTimeStyles.None, OUT VAR compact)
+                RETURN compact
             ENDIF
-            number := Math.Truncate(number)
-            // VFP stores 0x80000000 on integer overflow.
-            RETURN IIF(number >= Int32.MinValue .AND. number <= Int32.MaxValue, (INT)number, Int32.MinValue)
+            IF !withTime
+                // Slash dates have a fixed month/day/year order and a literal year.
+                VAR parts := slashDate:Match(text)
+                IF parts:Success
+                    VAR iso := parts:Groups[3]:Value:PadLeft(4, c'0') + parts:Groups[1]:Value:PadLeft(2, c'0') + ;
+                        parts:Groups[2]:Value:PadLeft(2, c'0')
+                    IF DateTime.TryParseExact(iso, "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, OUT VAR day)
+                        RETURN day
+                    ENDIF
+                ENDIF
+                // VFP falls back to the date field's eight-character width.
+                RETURN CToDt(text:Substring(0, Math.Min(text:Length, 8)), RuntimeState.DateFormat)
+            ENDIF
+            // Datetimes use SET DATE and SET EPOCH. A date without a time means midnight.
+            VAR split := text:IndexOf(c' ')
+            VAR stamp := CToDt(IIF(split < 0, text, text:Substring(0, split)), RuntimeState.DateFormat)
+            IF split < 0 .OR. stamp == DateTime.MinValue
+                RETURN stamp
+            ENDIF
+            IF DateTime.TryParseExact(text:Substring(split + 1), csvTimes, CultureInfo.InvariantCulture, ;
+                    DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.NoCurrentDateDefault, OUT VAR clock)
+                RETURN stamp:Add(clock:TimeOfDay)
+            ENDIF
+            RETURN DateTime.MinValue
 
         PROTECTED OVERRIDE METHOD _writeRecord() AS LOGIC STRICT
             LOCAL nIndex as LONG

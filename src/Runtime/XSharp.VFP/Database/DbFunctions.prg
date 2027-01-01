@@ -528,6 +528,15 @@ STATIC FUNCTION __ImportValue(target AS RddFieldInfo, value AS OBJECT, source AS
     IF value == NULL .OR. value == DBNull.Value .OR. target:FieldType == source:FieldType
         RETURN value
     ENDIF
+    IF source:FieldType == DbFieldType.Character .OR. source:FieldType == DbFieldType.VarChar .OR. ;
+            source:FieldType == DbFieldType.Memo
+        // A memo mapped to a numeric column assigns zero, even when it contains digits.
+        VAR text := IIF(source:FieldType == DbFieldType.Memo, "", (STRING)value)
+        VAR number := VfpImport.ParseNumber(text, target:FieldType, FALSE)
+        IF number != NULL
+            RETURN number
+        ENDIF
+    ENDIF
     RETURN __ConvertImportValue(target, SqlValue.FromField(value), source)
 
 STATIC FUNCTION __ConvertImportValue(target AS RddFieldInfo, value AS USUAL, source AS RddFieldInfo) AS OBJECT

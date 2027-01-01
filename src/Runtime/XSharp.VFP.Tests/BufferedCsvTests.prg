@@ -193,6 +193,124 @@ CLASS BufferedCsvTests
         }, FALSE)
 
     [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD NumericPrefixesAndFilter(mode AS INT) AS VOID
+        FIELD amount
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sink FREE (id I, amount N(10,3), cost B, weight F(10,3), price Y)
+            Check.True(CursorSetProp("Buffering", mode))
+            WriteCsv(e"id,amount,cost,weight,price\r\n1,1e2,1e2,1e2,1e2\r\n2,2E-1,2E-1,2E-1,$12.50\r\n" + ;
+                e"3,1.25e+2,33kg,-.75,-1.23459\r\n4,invalid,invalid,invalid,invalid\r\n")
+            APPEND FROM feeder TYPE CSV
+            Check.Equal(4, (INT)_TALLY)
+            APPEND FROM feeder FOR amount > 50 TYPE CSV
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(IIF(mode == 5, -6, 6), FoxRecNo())
+            IF mode > 1
+                Check.True(TableUpdate(1))
+            ENDIF
+            USE
+            USE sink EXCLUSIVE
+            Check.Equal(6, (INT)RecCount())
+            Check.Equal((REAL8)100, (REAL8)FieldGet(2))
+            Check.Equal((REAL8)100, (REAL8)FieldGet(3))
+            Check.Equal((REAL8)100, (REAL8)FieldGet(4))
+            Check.Equal((REAL8)1, (REAL8)FieldGet(5))
+            GO 2
+            FOR VAR pos := 2 TO 4
+                Check.Equal((REAL8)0.2, (REAL8)FieldGet(pos))
+            NEXT
+            Check.Equal((REAL8)12.50, (REAL8)FieldGet(5))
+            GO 3
+            Check.Equal((REAL8)125, (REAL8)FieldGet(2))
+            Check.Equal((REAL8)33, (REAL8)FieldGet(3))
+            Check.Equal((REAL8)-0.75, (REAL8)FieldGet(4))
+            Check.Equal((REAL8)-1.2346, (REAL8)FieldGet(5))
+            GO 4
+            FOR VAR pos := 2 TO 5
+                Check.Equal((REAL8)0, (REAL8)FieldGet(pos))
+            NEXT
+            GO 5
+            Check.Equal(1, (INT)FieldGet(1))
+            GO 6
+            Check.Equal(3, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD CsvDates(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            VAR oldFormat := SetDateFormat("MM/DD/YYYY")
+            VAR oldEpoch := SetEpoch(1950)
+            TRY
+                CREATE TABLE sink FREE (id I, dayval D, stamp T)
+                Check.True(CursorSetProp("Buffering", mode))
+                WriteCsv(e"id,dayval,stamp\r\n1,20230304,20230304131415\r\n2,02/14/2024,02/14/2024 11:24:30 PM\r\n" + ;
+                    e"3,20230399,20230304\r\n4,00000000,02/29/2024 24:00\r\n5,20230229,20230229090000\r\n" + ;
+                    e"6,2/4/24,2/4/24 08:35\r\n7,invalid,invalid\r\n")
+                _TALLY := 8
+                APPEND FROM feeder TYPE CSV
+                Check.Equal(7, (INT)_TALLY)
+                Check.Equal(IIF(mode == 5, -7, 7), FoxRecNo())
+                IF mode == 5
+                    Check.Equal("3444", (STRING)GetFldState(-1))
+                ENDIF
+                IF mode > 1
+                    Check.True(TableUpdate(1))
+                ENDIF
+                USE
+                USE sink EXCLUSIVE
+                Check.Equal(7, (INT)RecCount())
+                Check.Equal("20230304", DToS(FieldGet(2)))
+                Check.Equal(DateTime{2023,3,4,13,14,15}, (DateTime)FieldGet(3))
+                GO 2
+                Check.Equal("20240214", DToS(FieldGet(2)))
+                Check.Equal(DateTime{2024,2,14,23,24,30}, (DateTime)FieldGet(3))
+                FOREACH VAR row IN <INT>{3, 4, 5, 7}
+                    DbGoTo(row)
+                    Check.True(Empty(FieldGet(2)))
+                    Check.True(Empty(FieldGet(3)))
+                NEXT
+                GO 6
+                Check.Equal("00240204", DToS(FieldGet(2)))
+                Check.Equal(DateTime{2024,2,4,8,35,0}, (DateTime)FieldGet(3))
+            FINALLY
+                SetDateFormat(oldFormat)
+                SetEpoch(oldEpoch)
+            END TRY
+        }, FALSE)
+
+    [Fact];
+    METHOD CsvDateOrderAndEpoch() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            VAR oldFormat := SetDateFormat("DD/MM/YYYY")
+            VAR oldEpoch := SetEpoch(1950)
+            TRY
+                CREATE CURSOR edits (dayval D, stamp T)
+                Check.True(CursorSetProp("Buffering", 5))
+                WriteCsv(e"dayval,stamp\r\n02/03/2024,02/03/2024 13:15:12\r\n2/3/49,2/3/49\r\n2/3/50,2/3/50\r\n")
+                APPEND FROM feeder TYPE CSV
+                GO TOP
+                Check.Equal("20240203", DToS(FieldGet(1)))
+                Check.Equal(DateTime{2024,3,2,13,15,12}, (DateTime)FieldGet(2))
+                SKIP
+                Check.Equal(DateTime{2049,3,2}, (DateTime)FieldGet(2))
+                SKIP
+                Check.Equal(DateTime{1950,3,2}, (DateTime)FieldGet(2))
+                SetDateFormat("YYYY/MM/DD")
+                WriteCsv(e"dayval,stamp\r\n02/29/2024,2024/02/29 12:45\r\n")
+                APPEND FROM feeder TYPE CSV
+                Check.Equal("20240229", DToS(FieldGet(1)))
+                Check.Equal(DateTime{2024,2,29,12,45,0}, (DateTime)FieldGet(2))
+                Check.Equal(4, TableRevert(TRUE))
+            FINALLY
+                SetDateFormat(oldFormat)
+                SetEpoch(oldEpoch)
+            END TRY
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
     METHOD GeneratedColumn(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>
             SET MULTILOCKS ON

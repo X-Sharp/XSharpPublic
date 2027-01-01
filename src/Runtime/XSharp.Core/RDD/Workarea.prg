@@ -1041,6 +1041,9 @@ BEGIN NAMESPACE XSharp.RDD
                 IF SELF:HasRelations
                     SELF:ForceRel()
                 ENDIF
+                // FoxPro DBF imports can append to their own shared source. Bound the
+                // physical positions, since SET DELETED and FOR can hide source rows.
+                VAR lastSource := IIF(info:ConvertValue == NULL, 0u, SELF:RecCount)
                 IF info:Scope:RecId != NULL
                     nRecno := Convert.ToUInt32(info:Scope:RecId)
                     result := SELF:GoTo(nRecno)
@@ -1058,6 +1061,9 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                 ENDIF
                 DO WHILE result .AND. ! SELF:EoF
+                    IF info:ConvertValue != NULL .AND. SELF:RecNo > lastSource
+                        EXIT
+                    ENDIF
                     IF cbWhile != NULL
                         IF ! (LOGIC) SELF:EvalBlock(cbWhile)
                             EXIT

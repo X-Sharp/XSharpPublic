@@ -107,6 +107,101 @@ CLASS BufferedImportTests
             Check.Equal(111, (INT)FieldGet(2))
         }, FALSE)
 
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD SelfImportStopsAtInitialRecordCount(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sink FREE (id I, notes M)
+            INSERT INTO sink VALUES (1, "alpha")
+            INSERT INTO sink VALUES (2, "hidden")
+            DELETE
+            INSERT INTO sink VALUES (3, "gamma")
+            USE
+            USE sink SHARED ALIAS edits
+            SET DELETED ON
+            Check.True(CursorSetProp("Buffering", mode))
+            // The guard bounds the test even if the source starts reading its own appends.
+            APPEND FROM sink FOR RecNo() <= 7
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(IIF(mode >= 4, -2, 5), FoxRecNo())
+            CheckRow(3, "gamma")
+            ReopenSink(mode)
+            Check.Equal(5, (INT)RecCount())
+            GO 4
+            CheckRow(1, "alpha")
+            GO 5
+            CheckRow(3, "gamma")
+        }, FALSE)
+
+    [Fact];
+    METHOD SelfImportReservesOnlySourceKeys() AS VOID
+        FIELD qty
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE sink FREE (id I AUTOINC NEXTVALUE 40 STEP 2, qty I)
+            USE
+            USE sink SHARED ALIAS edits
+            APPEND FROM sink FIELDS qty
+            Check.Equal(0, (INT)_TALLY)
+            INSERT INTO edits (qty) VALUES (10)
+            INSERT INTO edits (qty) VALUES (20)
+            APPEND FROM sink FIELDS qty FOR RecNo() <= 3 .AND. qty == 10
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(44, (INT)FieldGet(1))
+            Check.Equal(10, (INT)FieldGet(2))
+            APPEND BLANK
+            // The rejected original row consumes 46. The copy is never scanned.
+            Check.Equal(48, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD DbfNumericText(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE feeder FREE (qty C(16), amount V(16), cost C(16), weight V(16), price C(16))
+            INSERT INTO feeder VALUES ("1e2", "12.34 EUR", "1,234.50", "2E-1", "1.25e+2")
+            INSERT INTO feeder VALUES ("-2.99kg", "n/a", ".25kg", "+12x", "$12.50")
+            USE
+            CREATE TABLE sink FREE (qty I, amount N(10,3), cost B, weight F(10,3), price Y)
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND FROM feeder
+            Check.Equal(2, (INT)_TALLY)
+            ReopenSink(mode)
+            Check.Equal(100, (INT)FieldGet(1))
+            Check.Equal((REAL8)12.34, (REAL8)FieldGet(2))
+            Check.Equal((REAL8)1, (REAL8)FieldGet(3))
+            Check.Equal((REAL8)0.2, (REAL8)FieldGet(4))
+            Check.Equal((REAL8)125, (REAL8)FieldGet(5))
+            GO 2
+            Check.Equal(-2, (INT)FieldGet(1))
+            Check.Equal((REAL8)0, (REAL8)FieldGet(2))
+            Check.Equal((REAL8)0.25, (REAL8)FieldGet(3))
+            Check.Equal((REAL8)12, (REAL8)FieldGet(4))
+            Check.Equal((REAL8)0, (REAL8)FieldGet(5))
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD DbfMemoToNumeric(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE feeder FREE (qty M, notes M, amount M, cost M, weight M, price M, details M)
+            INSERT INTO feeder VALUES ("123", "alpha", "1.25", "2.5", "3", "4", "copied")
+            USE
+            CREATE DATABASE importdata
+            CREATE TABLE sink (qty I DEFAULT 98, notes M, amount N(10,3), cost B, weight F(10,3), price Y, details C(8))
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND FROM feeder
+            Check.Equal(1, (INT)_TALLY)
+            IF mode == 5
+                Check.Equal("34444444", (STRING)GetFldState(-1))
+            ENDIF
+            ReopenSink(mode)
+            CheckRow(0, "alpha")
+            FOR VAR pos := 3 TO 6
+                Check.Equal((REAL8)0, (REAL8)FieldGet(pos))
+            NEXT
+            Check.Equal("copied", ((STRING)FieldGet(7)):TrimEnd())
+        }, FALSE)
+
     [Theory, InlineData(1), InlineData(3), InlineData(5)];
     METHOD AppendFromDbfConversions(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>

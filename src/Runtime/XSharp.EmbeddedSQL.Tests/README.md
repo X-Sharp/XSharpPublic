@@ -821,7 +821,11 @@ Before binding columns or reading sources, these commands submit the current row
 
 `APPEND FROM` prepares the current edit and checks that `FOR` returns a logical value on the destination before opening a DBF or CSV file (1127). Row buffering submits each accepted row, including the last. If an imported row fails a field check or candidate key validation, the destination moves to EOF and `_TALLY` counts earlier accepted rows. An empty import leaves the pointer on the last record if one exists.
 
-DBF imports match fields by name, preserve deletion markers and evaluate `FOR` on the source. Deleted source rows remain outside indexes filtered by `!DELETED()`. With `AUTOINCERROR ON`, a matching generated key raises 2088 before scanning or reserving a key. Use `FIELDS` to omit that column. Rows rejected by `FOR` consume generated keys. With a matching source key and `AUTOINCERROR OFF`, VFP 9 can store zero after a filtered row. X# keeps generating distinct keys.
+DBF imports match fields by name, preserve deletion markers and evaluate `FOR` on the source. The scan stops at the original record count, including when a table imports from itself. Deleted source rows remain outside indexes filtered by `!DELETED()`. With `AUTOINCERROR ON`, a matching generated key raises 2088 before scanning or reserving a key. Use `FIELDS` to omit that column. Rows rejected by `FOR` consume generated keys. With a matching source key and `AUTOINCERROR OFF`, VFP 9 can store zero after a filtered row. X# keeps generating distinct keys.
+
+DBF character fields and CSV numeric cells accept a numeric prefix, including scientific notation. A comma ends the number. CSV currency accepts a leading dollar sign and stops at an exponent. DBF memo fields mapped to numeric columns assign zero.
+
+CSV date fields accept `YYYYMMDD` and month/day/year with a literal year. Datetimes accept `YYYYMMDDhhmmss` or a date in the current `SET DATE` order with an optional time. Invalid values assign a blank.
 
 CSV imports skip memo fields, consume the input column for a generated key and leave omitted fields blank. A trailing separator omits the final field. A quoted empty cell assigns a blank. Doubled quotes are retained. Integer fields truncate fractions toward zero. `FOR` sees the converted destination values and the generated key after field checks. Rejected rows consume their keys and leave no pending edit.
 

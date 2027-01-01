@@ -1289,7 +1289,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             LOCAL oldDescend AS LOGIC
             LOCAL activeFilter AS LOGIC
             oldDescend   := SELF:Descending
-            activeFilter := XSharp.RuntimeState.Deleted .OR. SELF:_oRdd:FilterInfo:Active
+            activeFilter := (XSharp.RuntimeState.Deleted .OR. SELF:_oRdd:FilterInfo:Active) .AND. ;
+                !(SELF:_oRdd IS DBFVFP VAR fox .AND. fox:MatchingKey)
             fOriginalSoftSeekValue := seekInfo:SoftSeek
             TRY
                 SELF:Descending := FALSE

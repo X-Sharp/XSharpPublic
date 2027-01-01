@@ -711,12 +711,39 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/seek/*" />
 FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER
-    LOCAL currentOrder := NIL AS USUAL
-    LOCAL bagName      := "" AS STRING
+    RETURN _SeekInOrder(uExpr, uOrder, cBagName, lDescend, NULL, FALSE, FALSE)
+
+INTERNAL FUNCTION _NoSeekOrderError() AS Error
+    RETURN DbTransactionManager.CreateError(26u, "Table has no index order set.")
+
+STATIC FUNCTION __ProbeOrder(key AS USUAL, probe AS IVfpBufferedDml, keyMatch AS LOGIC, move AS LOGIC) AS LOGIC
+    RETURN _DbThrowErrorOnFailure(IIF(keyMatch, "KEYMATCH", "INDEXSEEK"), ;
+        probe:ProbeIndex({ => DbSeek(key) }, keyMatch, move, OUT VAR hit)) .AND. hit
+
+INTERNAL FUNCTION _SeekInOrder(key AS USUAL, uOrder AS USUAL, cBagName AS USUAL, lDescend AS USUAL, ;
+        probe AS IVfpBufferedDml, keyMatch AS LOGIC, move AS LOGIC) AS LOGIC
+    VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+    VAR fox := IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, rdd ASTYPE IVfpBufferedDml, NULL)
     IF IsNil(uOrder) .AND. IsNil(cBagName)
-        RETURN DbSeek(uExpr,,lDescend)
+        IF fox != NULL .AND. !fox:HasCurrentOrder
+            THROW _NoSeekOrderError()
+        ENDIF
+        RETURN IIF(probe == NULL, DbSeek(key,,lDescend), __ProbeOrder(key, probe, keyMatch, move))
     ENDIF
-    VAR reader := RuntimeState.DataSession:CurrentWorkarea ASTYPE IVfpOrderRead
+    IF fox != NULL
+        IF IsNumeric(uOrder)
+            VAR number := (INT)Math.Truncate((REAL8)uOrder)
+            IF keyMatch .AND. number < 1
+                THROW _BufferArgumentError()
+            ENDIF
+            uOrder := Math.Max(1, number)
+        ELSEIF keyMatch .OR. (!IsString(uOrder) .AND. !IsNil(uOrder))
+            THROW _BufferArgumentError()
+        ELSEIF IsString(uOrder) .AND. String.IsNullOrEmpty((STRING)uOrder)
+            THROW DbTransactionManager.CreateError(1683u, "Index tag is not found.")
+        ENDIF
+    ENDIF
+    VAR reader := rdd ASTYPE IVfpOrderRead
     USING VAR orderLease := reader?:BeginOrderRead()
     IF reader != NULL
         IF orderLease == NULL
@@ -724,14 +751,24 @@ FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER
         ENDIF
         IF IsString(uOrder) .AND. (IsNil(cBagName) .OR. IsString(cBagName)) .AND. ;
                 reader:IsCurrentTag((STRING)uOrder, IIF(IsNil(cBagName), "", (STRING)cBagName))
-            RETURN DbSeek(uExpr,,lDescend)
+            RETURN IIF(probe == NULL, DbSeek(key,,lDescend), __ProbeOrder(key, probe, keyMatch, move))
         ENDIF
     ENDIF
-    currentOrder := OrdName()
-    bagName := OrdBagName()
+    VAR currentOrder := OrdName()
+    VAR bagName := OrdBagName()
     TRY
-        OrdSetFocus(uOrder, cBagName)
-        RETURN DbSeek(uExpr,,lDescend)
+        IF fox == NULL
+            OrdSetFocus(uOrder, cBagName)
+        ELSEIF !DbSetOrder(uOrder, cBagName)
+            IF RuntimeState.LastRddError != NULL
+                THROW RuntimeState.LastRddError
+            ENDIF
+            IF keyMatch
+                THROW _NoSeekOrderError()
+            ENDIF
+            THROW DbTransactionManager.CreateError(1683u, "Index tag is not found.")
+        ENDIF
+        RETURN IIF(probe == NULL, DbSeek(key,,lDescend), __ProbeOrder(key, probe, keyMatch, move))
     FINALLY
         IF IsString(currentOrder) .AND. String.IsNullOrEmpty((STRING) currentOrder)
             OrdSetFocus(0)
@@ -744,7 +781,10 @@ FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER
 [FoxProFunction("SEEK", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Seek(uExpression, uWorkarea, uOrder) AS LOGIC CLIPPER
     LOCAL dwCurrentWorkarea := 0 AS DWORD
-    IF ! IsNil( uWorkarea )
+    IF RuntimeState.Dialect == XSharpDialect.FoxPro
+        dwCurrentWorkarea := RuntimeState.CurrentWorkarea
+        RuntimeState.CurrentWorkarea := _BufferArea(uWorkarea, FALSE, TRUE)
+    ELSEIF !IsNil(uWorkarea)
         dwCurrentWorkarea := VoDbGetSelect()
         IF ! DbSelectArea( uWorkarea )
             RETURN FALSE

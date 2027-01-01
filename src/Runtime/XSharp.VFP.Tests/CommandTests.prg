@@ -256,8 +256,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.True(IndexSeek("Alpha", .F., Select()))
                 Assert.Equal((INT)nRec, (INT) RecNo())
 
-                // Non-existent area -> must return false
-                Assert.False(IndexSeek("Alpha", .F., "NonExistent"))
+                Assert.Equal(13u, Assert.ThrowsAny<Error>((Action){ => IndexSeek("Alpha", .F., "NonExistent") }):SubCode)
             FINALLY
                 XSharp.CoreDb.CloseAll()
                 SET DEFAULT TO (cOldDir)

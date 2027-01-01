@@ -189,7 +189,7 @@ CLASS BufferedNavigationTests
             Check.True(IndexSeek(10, FALSE, "edits", "idx"))
             Check.Equal(1, FoxRecNo())
             Check.Equal(25, (INT)FieldGet(1))
-            Check.True(IndexSeek(25, TRUE, "edits", "idx"))
+            Check.False(IndexSeek(25, TRUE, "edits", "idx"))
             Check.Equal(1, FoxRecNo())
             FieldPut(1, 26)
             Check.True(IndexSeek(30, FALSE, "edits", "idx"))

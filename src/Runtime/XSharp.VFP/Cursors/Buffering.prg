@@ -18,12 +18,15 @@ INTERNAL FUNCTION _BufferFlag(value AS USUAL) AS LOGIC
     ENDIF
     RETURN (LOGIC)value
 
-INTERNAL FUNCTION _BufferArea(value AS USUAL, propertyAccess := FALSE AS LOGIC) AS DWORD
+INTERNAL FUNCTION _BufferArea(value AS USUAL, propertyAccess := FALSE AS LOGIC, seeking := FALSE AS LOGIC) AS DWORD
     IF !IsNil(value) .AND. !IsString(value) .AND. (!IsNumeric(value) .OR. value < 1 .OR. value >= 32768)
         THROW DbTransactionManager.CreateError(17u, "Table number is invalid.")
     ENDIF
     VAR area := _AreaFromParam(value)
     IF area == 0 .OR. RuntimeState.Workareas:GetRDD(area) == NULL
+        IF seeking .AND. !IsString(value)
+            THROW _NoSeekOrderError()
+        ENDIF
         IF propertyAccess
             THROW DbTransactionManager.CreateError(52u, "No table is open in the current work area.")
         ENDIF

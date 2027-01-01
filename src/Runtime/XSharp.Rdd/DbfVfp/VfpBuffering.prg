@@ -325,13 +325,20 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         RETURN row != NULL
 
+    PROPERTY IVfpBufferedDml.HasCurrentOrder AS LOGIC GET SELF:CurrentOrder != NULL
+    INTERNAL PROPERTY MatchingKey AS LOGIC AUTO
+
     PUBLIC METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
-        RETURN SELF:ProbeIndex(seek, FALSE)
+        RETURN SELF:ProbeIndex(seek, FALSE, FALSE, OUT VAR hit) .AND. hit
+
+    METHOD IVfpBufferedDml.ProbeIndex(seek AS Func<LOGIC>, keyMatch AS LOGIC, move AS LOGIC, hit OUT LOGIC) AS LOGIC
+        RETURN SELF:ProbeIndex(seek, keyMatch, move, OUT hit)
 
     PUBLIC METHOD KeyMatch(seek AS Func<LOGIC>) AS LOGIC
-        RETURN SELF:ProbeIndex(seek, TRUE)
+        RETURN SELF:ProbeIndex(seek, TRUE, FALSE, OUT VAR hit) .AND. hit
 
-    PRIVATE METHOD ProbeIndex(seek AS Func<LOGIC>, keyMatch AS LOGIC) AS LOGIC
+    PRIVATE METHOD ProbeIndex(seek AS Func<LOGIC>, keyMatch AS LOGIC, move AS LOGIC, hit OUT LOGIC) AS LOGIC
+        hit := FALSE
         SELF:ResolveBufferRelation()
         // KEYMATCH validates the current key (submitting row buffers), but
         // unlike INDEXSEEK it preserves both FOUND and the record position.
@@ -339,6 +346,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             RETURN FALSE
         ENDIF
         VAR saved := SELF:_CaptureReplaySnapshot()
+        VAR matching := SELF:MatchingKey
+        LOCAL target := NULL AS OBJECT
         VAR probing := SELF:_probingIndex
         VAR evaluating := SELF:EvalProbe
         VAR found := SELF:_Found
@@ -346,22 +355,26 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         TRY
             SELF:_probingIndex := TRUE
             SELF:EvalProbe := TRUE
-            VAR hit := seek()
+            SELF:MatchingKey := keyMatch
+            hit := seek()
             IF !keyMatch
                 found := hit
+                IF hit .AND. move
+                    target := SELF:RecId
+                ENDIF
             ENDIF
-            RETURN hit
         FINALLY
             VAR tag := SELF:CurrentOrder
             IF !keyMatch .AND. found .AND. SELF:_RecNo == saved:RecNo
-                IF SELF:_edits:Rows:Count == 0 .AND. SELF:_edits:Mode >= 4
+                IF SELF:_edits != NULL .AND. SELF:_edits:Rows:Count == 0 .AND. SELF:_edits:Mode >= 4
                     SELF:_edits:Tag := tag
                     SELF:_edits:Position := tag?:BufferedPosition(saved:RecNo)
                 ENDIF
-            ELSEIF SELF:_edits:Tag == tag
+            ELSEIF SELF:_edits != NULL .AND. SELF:_edits:Tag == tag
                 SELF:_edits:Position := NULL
             ENDIF
             tag?:ClearStack()
+            SELF:MatchingKey := matching
             SELF:EvalProbe := evaluating
             SELF:_probingIndex := probing
             SELF:_RestoreRecordBufferAfterReplay(saved)
@@ -371,6 +384,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             ENDIF
             SELF:Found := found
         END TRY
+        // INDEXSEEK only leaves the current row on a hit. Validation can change
+        // its key, so move to the identity found in the last validated image.
+        IF target != NULL
+            IF !SELF:GoToId(target)
+                RETURN FALSE
+            ENDIF
+            SELF:Found := TRUE
+        ENDIF
+        RETURN TRUE
 
     PRIVATE METHOD LeaveBufferRow(moving := TRUE AS LOGIC) AS LOGIC
         IF moving .AND. !SELF:_probingIndex .AND. SELF:_edits != NULL
@@ -685,7 +707,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         RETURN TRUE
 
     PRIVATE METHOD VisibleKey(record AS DWORD) AS LOGIC
-        IF !RuntimeState.Deleted .AND. !SELF:_FilterInfo:Active
+        IF SELF:MatchingKey .OR. (!RuntimeState.Deleted .AND. !SELF:_FilterInfo:Active)
             RETURN TRUE
         ENDIF
         IF !SELF:__Goto(record)

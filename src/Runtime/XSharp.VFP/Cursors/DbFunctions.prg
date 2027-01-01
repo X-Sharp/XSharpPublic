@@ -294,8 +294,8 @@ FUNCTION SetFldState(uField, nFieldState, uArea) AS LOGIC CLIPPER
 [FoxProFunction("INDEXSEEK", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
     Default(REF lMovePointer, FALSE)
-
-    LOCAL nArea := _AreaFromParam(uArea) AS DWORD
+    VAR fox := RuntimeState.Dialect == XSharpDialect.FoxPro
+    VAR nArea := IIF(fox, _BufferArea(uArea, FALSE, TRUE), _AreaFromParam(uArea))
     IF nArea == 0
         RETURN FALSE
     ENDIF
@@ -311,6 +311,10 @@ FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
         VAR cOldBag := ""
         VAR lChangeOrder := FALSE
         VAR rdd := RuntimeState.Workareas:GetRDD(nArea)
+        IF fox .AND. rdd IS IVfpBufferedDml VAR edits
+            VAR move := _BufferFlag(lMovePointer)
+            RETURN _SeekInOrder(eExpression, uIndex, NIL, NIL, edits, FALSE, move)
+        ENDIF
         VAR probe := IIF(!lMovePointer .AND. rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1, ;
             rdd ASTYPE IVfpBufferAccess, NULL)
         LOCAL nOldRecno := 0 AS DWORD
@@ -689,6 +693,18 @@ FUNCTION CursorGetProp(cProperty, uArea) AS USUAL CLIPPER
 /// <include file="VFPDocs.xml" path="Runtimefunctions/keymatch/*" />
 [FoxProFunction("KEYMATCH", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.Medium)];
 FUNCTION KeyMatch(eIndexKey , nIndexNumber , uArea)  AS LOGIC CLIPPER
+    IF RuntimeState.Dialect == XSharpDialect.FoxPro
+        VAR area := _BufferArea(uArea, FALSE, TRUE)
+        IF RuntimeState.Workareas:GetRDD(area) IS IVfpBufferedDml VAR edits
+            VAR previous := RuntimeState.CurrentWorkarea
+            RuntimeState.CurrentWorkarea := area
+            TRY
+                RETURN _SeekInOrder(eIndexKey, nIndexNumber, NIL, NIL, edits, TRUE, FALSE)
+            FINALLY
+                RuntimeState.CurrentWorkarea := previous
+            END TRY
+        ENDIF
+    ENDIF
     RETURN _DoInArea(uArea, { =>
         IF RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml VAR buffer .AND. buffer:BufferMode > 1
             RETURN buffer:KeyMatch({ => DbSeekFox(eIndexKey, nIndexNumber) })

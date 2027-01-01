@@ -55,6 +55,8 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD AppendArrayRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
         METHOD ReplaceRow(assignments AS Action) AS LOGIC
         METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
+        PROPERTY HasCurrentOrder AS LOGIC GET
+        METHOD ProbeIndex(seek AS Func<LOGIC>, keyMatch AS LOGIC, move AS LOGIC, hit OUT LOGIC) AS LOGIC
         METHOD KeyMatch(seek AS Func<LOGIC>) AS LOGIC
         METHOD FoxSeek(info AS DbSeekInfo) AS LOGIC
     END INTERFACE

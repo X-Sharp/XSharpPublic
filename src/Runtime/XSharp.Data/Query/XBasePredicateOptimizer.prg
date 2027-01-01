@@ -13,8 +13,7 @@ USING XSharp.RDD.Enums
 
 BEGIN NAMESPACE XSharp.Data.Query
 
-// The caller must supply trusted source with field-first semantics and keep
-// the work area stable until it has rechecked the original block on candidates.
+// Keep the work area stable until the original block has rechecked the candidates.
 INTERNAL STATIC CLASS XBasePredicateOptimizer
     INTERNAL STATIC METHOD TryGetCandidates(rdd AS IRdd, predicate AS SqlExpressionContext, ;
         candidates OUT RecordBitmap) AS LOGIC
@@ -118,6 +117,7 @@ INTERNAL STATIC CLASS XBasePredicateOptimizer
             Object.ReferenceEquals(area:EvalFilterBlock, filter) .AND. area:HasRelations == relations .AND. ;
             DbTransactionManager.CurrentLevel == 0 .AND. ;
             RuntimeState.Optimize .AND. RuntimeState.Deleted == deleted .AND. RuntimeState.Dialect == dialect .AND. ;
+            RuntimeState.XBaseOptimizeImplicitFields == bindings:ImplicitFields .AND. ;
             RuntimeState.SqlOptimizeExpressionIndexes == expressions .AND. RuntimeState.SqlTrustExpressionIndexes == trust .AND. ;
             RuntimeState.CompilerOptionVO4 == vo4 .AND. RuntimeState.CompilerOptionVO7 == vo7 .AND. ;
             RuntimeState.CompilerOptionVO11 == vo11 .AND. RuntimeState.CompilerOptionVO12 == vo12 .AND. ;

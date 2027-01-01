@@ -19,6 +19,10 @@ FUNCTION XBaseTagUdf(value AS STRING) AS STRING
 
 BEGIN NAMESPACE XSharp.TestSupport
 
+INTERNAL SEALED CLASS PredicateItem
+    PUBLIC id := 5 AS INT
+END CLASS
+
 INTERNAL CLASS PredicateMacroCompiler IMPLEMENTS IMacroCompiler
     INTERNAL Calls AS INT
 
@@ -393,6 +397,45 @@ PUBLIC CLASS XBasePredicateTests
         DbGoTop()
         RETURN
 
+    PRIVATE STATIC METHOD VerifyDbEvalNames() AS VOID
+        VAR id := 5
+        VAR items := PredicateItem{}
+        VAR bare := MCompile("id = 5")
+        RuntimeState.XBaseOptimizeImplicitFields := FALSE
+        // Both captured names collide with the active schema. Every row must match.
+        FOREACH VAR condition IN <CODEBLOCK>{{|| id = 5}, {|| items.id = 5}}
+            Check.True(DbEval({|| TRUE}, condition, NIL, NIL, NIL, FALSE, TRUE))
+            VAR expected := RuntimeState.Tally
+            Check.Equal(1024, expected)
+            Check.True(DbEval({|| !EvalActive()}, condition))
+            Check.Equal(expected, RuntimeState.Tally)
+        NEXT
+        Check.True(DbEval({|| !EvalActive()}, bare))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True(DbEval({|| EvalActive()}, {|| FIELD->id = 5 .AND. id = 5}))
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True(DbEval({|| !EvalActive()}, {|| id = 5 .AND. FIELD->id = 5}))
+        Check.Equal(10, RuntimeState.Tally)
+
+        Check.True(DbSetFilter(bare, "id = 5"))
+        TRY
+            Check.True(DbEval({|| !EvalActive()}, {|| FIELD->id = 5}))
+            Check.Equal(10, RuntimeState.Tally)
+            RuntimeState.XBaseOptimizeImplicitFields := TRUE
+            Check.True(DbEval({|| EvalActive()}))
+            Check.Equal(10, RuntimeState.Tally)
+        FINALLY
+            DbClearFilter()
+        END TRY
+
+        VAR optimized := 0
+        Check.True(DbEval({|| optimized += IIF(EvalActive(), 1, 0), RuntimeState.XBaseOptimizeImplicitFields := FALSE, TRUE}, bare))
+        Check.Equal(1, optimized)
+        Check.Equal(10, RuntimeState.Tally)
+        Check.True(Eof())
+        RuntimeState.XBaseOptimizeImplicitFields := TRUE
+        RETURN
+
     PRIVATE STATIC METHOD VerifyDbEval() AS VOID
         VAR counter := TYPEOF(RecordBitmap):Assembly:GetType("XSharp.Data.Query.QueryOptimizerDiagnostics", TRUE):GetField( ;
             "IndexEqualitySeeks", BindingFlags.Static | BindingFlags.NonPublic)
@@ -683,6 +726,7 @@ PUBLIC CLASS XBasePredicateTests
             OrdSetFocus("byid")
             OrdScope(0, NIL)
             OrdSetFocus(0)
+            VerifyDbEvalNames()
             VerifyDbEval()
             RuntimeState.Optimize := FALSE
             Check.Null(Candidates(expression))

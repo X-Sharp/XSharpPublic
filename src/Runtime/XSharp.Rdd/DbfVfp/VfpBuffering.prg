@@ -47,6 +47,7 @@ INTERNAL SEALED CLASS VfpEditFrame
     INTERNAL Prior := Dictionary<DWORD,VfpEdit>{} AS Dictionary<DWORD,VfpEdit>
     INTERNAL Appended AS DWORD
     INTERNAL NextId AS INT
+    INTERNAL Generation AS INT64
     INTERNAL Position AS DWORD
 END CLASS
 
@@ -58,6 +59,7 @@ INTERNAL SEALED CLASS VfpEdits
     INTERNAL KeepOrdinal AS LOGIC
     INTERNAL Appended AS DWORD
     INTERNAL NextId AS INT
+    INTERNAL Generation AS INT64
     INTERNAL Frames AS VfpEditFrame[]
     INTERNAL Tag AS CdxTag
     INTERNAL Keys AS List<RddKeyData>
@@ -77,7 +79,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
     PRIVATE METHOD BufferFrame(index AS INT) AS VfpEditFrame
         VAR edits := SELF:_edits
         edits:Frames ??= VfpEditFrame[]{DbTransactionSession.MaxNestingLevel}
-        edits:Frames[index] ??= VfpEditFrame{}{Appended := edits:Appended, NextId := edits:NextId}
+        edits:Frames[index] ??= VfpEditFrame{}{Appended := edits:Appended, NextId := edits:NextId, Generation := edits:Generation}
         RETURN edits:Frames[index]
 
     // Only an unvalidated entry edit takes the cursor back to that row.
@@ -123,7 +125,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         VAR frame := edits:Frames[level - 1]
         edits:Frames[level - 1] := NULL
         IF rollback .AND. frame != NULL
-            VAR pending := SELF:PendingId
+            // A drained buffer restarts at -1. Only follow IDs from the restored batch.
+            VAR pending := IIF(edits:Generation == frame:Generation, SELF:PendingId, 0)
             FOREACH VAR item IN frame:Prior
                 IF item:Value == NULL
                     IF edits:Rows:TryGetValue(item:Key, OUT VAR row) .AND. row:OwnsLock .AND. SELF:_Locks:Contains(item:Key)
@@ -141,6 +144,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             edits:FirstAppend := 0
             edits:Appended := frame:Appended
             edits:NextId := frame:NextId
+            edits:Generation := frame:Generation
             edits:Keys := NULL
             edits:Position := NULL
             IF frame:Position != 0
@@ -352,7 +356,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         VAR edits := SELF:_edits
         VAR snapshot := VfpEdits{}{Mode := edits:Mode, Appended := edits:Appended, ;
-            FirstAppend := edits:FirstAppend, NextId := edits:NextId}
+            FirstAppend := edits:FirstAppend, NextId := edits:NextId, Generation := edits:Generation}
         FOREACH VAR item IN edits:Rows
             VAR row := item:Value:Copy()
             row:OwnsLock := FALSE
@@ -634,6 +638,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:_NullColumn?:GetValue(SELF:_RecordBuffer)
         END TRY
         IF edits:Mode >= 4
+            IF edits:NextId == 0
+                edits:Generation++
+            ENDIF
             edits:NextId--
             row:Identity := edits:NextId
         ELSE

@@ -1106,6 +1106,42 @@ CLASS BufferingTests
             Check.Equal(IIF(reposition, 55, 30), (INT)FieldGet(2))
         }, FALSE)
 
+    [Theory, InlineData(4, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingRollbackReusedAppendId(mode AS INT, nested AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE pending FREE (id I, qty I)
+            INSERT INTO pending VALUES (1, 10)
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", mode))
+            INSERT INTO pending VALUES (2, 20)
+            Check.Equal(-1, (INT)GetNextModified(0))
+            BEGIN TRANSACTION
+                IF nested
+                    BEGIN TRANSACTION
+                ENDIF
+                Check.True(TableUpdate(1))
+                INSERT INTO pending VALUES (3, 30)
+                Check.Equal(-1, FoxRecNo())
+                IF nested
+                    ROLLBACK
+                    Check.True(Eof())
+                ENDIF
+            ROLLBACK
+            // The new -1 disappeared. The original -1 is a different record.
+            Check.True(Eof())
+            Check.Equal(3, FoxRecNo())
+            Check.Equal(-1, (INT)GetNextModified(0))
+            REPLACE qty WITH 55
+            Check.True(TableUpdate(1))
+            USE
+            USE pending EXCLUSIVE
+            Check.Equal(2, (INT)RecCount())
+            GO 2
+            Check.Equal(2, (INT)FieldGet(1))
+            Check.Equal(20, (INT)FieldGet(2))
+        }, FALSE)
+
     [Fact];
     METHOD BufferingRollbackDirtyEntry() AS VOID
         RunInEmbeddedSqlScope({ =>

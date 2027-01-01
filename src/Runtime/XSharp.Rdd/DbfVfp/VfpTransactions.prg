@@ -719,6 +719,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         VAR snap := VfpReplayRecordSnapshot{}
         snap:RecNo := SELF:_RecNo
         snap:PendingId := SELF:PendingId
+        IF snap:PendingId < 0
+            snap:Generation := SELF:_edits:Generation
+        ENDIF
         snap:BufferValid := SELF:_BufferValid
         snap:EoF := SELF:EoF
         snap:BoF := SELF:BoF
@@ -730,7 +733,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF snap == NULL
             RETURN
         ENDIF
-        SELF:_RecNo := IIF(snap:PendingId < 0, SELF:PendingSlot(snap:PendingId, snap:RecNo), snap:RecNo)
+        SELF:_RecNo := snap:RecNo
+        IF snap:PendingId < 0
+            SELF:_RecNo := IIF(SELF:_edits != NULL .AND. SELF:_edits:Generation == snap:Generation, ;
+                SELF:PendingSlot(snap:PendingId, snap:RecNo), 0u)
+        ENDIF
         IF snap:PendingId < 0 .AND. SELF:_RecNo == 0
             // Never restore a vanished edit onto the physical row that reused its slot.
             SELF:_RecNo := SELF:NavigationCount + 1
@@ -1507,6 +1514,7 @@ END CLASS
 INTERNAL SEALED CLASS VfpReplayRecordSnapshot
     INTERNAL RecNo AS DWORD
     INTERNAL PendingId AS INT
+    INTERNAL Generation AS INT64
     INTERNAL BufferValid AS LOGIC
     INTERNAL EoF AS LOGIC
     INTERNAL BoF AS LOGIC

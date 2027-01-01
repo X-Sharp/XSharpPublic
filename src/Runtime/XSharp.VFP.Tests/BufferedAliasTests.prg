@@ -224,10 +224,47 @@ CLASS BufferedAliasTests
             DbUnlock()
         }, FALSE)
 
-    [Theory, InlineData(FALSE), InlineData(TRUE)];
-    METHOD BufferingExternalLock(fileLock AS LOGIC) AS VOID
+    [Theory, InlineData(3, FALSE, FALSE), InlineData(5, FALSE, FALSE), InlineData(5, FALSE, TRUE), ;
+        InlineData(3, TRUE, FALSE), InlineData(4, TRUE, FALSE), InlineData(5, TRUE, FALSE)];
+    METHOD BufferingLockSnapshot(mode AS INT, otherRecord AS LOGIC, pending AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
-            OpenPair(5)
+            OpenPair(mode)
+            DbSelectArea("writer")
+            INSERT INTO writer VALUES (2)
+            GO 1
+            DbSelectArea("edits")
+            Check.Equal(1, (INT)OldVal("id"))
+            IF pending
+                FieldPut(1, 44)
+            ENDIF
+            DbSelectArea("writer")
+            REPLACE id WITH 22
+            DbCommit()
+            DbSelectArea("edits")
+            Check.False(RLock("99", "edits"))
+            Check.True(RLock("0", "edits"))
+            Check.Equal(1, (INT)OldVal("id"))
+            Check.True(IIF(otherRecord, RLock("2", "edits"), RLock()))
+            Check.Equal(IIF(pending, 1, 22), (INT)OldVal("id"))
+            Check.Equal(22, (INT)CurVal("id"))
+            IF pending
+                Check.False(TableUpdate())
+                Check.Equal(1585u, ((Error)RuntimeState.LastRddError):SubCode)
+                Check.Equal(1, TableRevert())
+            ELSE
+                FieldPut(1, 44)
+                Check.True(TableUpdate())
+                Check.Equal(44, (INT)CurVal("id"))
+            ENDIF
+            DbUnlock()
+        }, FALSE)
+
+    [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE), ;
+        InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingExternalLock(mode AS INT, fileLock AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenPair(mode)
+            VAR optimistic := mode == 3 .OR. mode == 5
             VAR path := (STRING)DbInfo(DBI_FULLPATH)
             VAR session := RuntimeState.DataSession
             VAR observer := DataSession{"external lock"}
@@ -240,9 +277,22 @@ CLASS BufferedAliasTests
                 RuntimeState.LockTries := 1
                 Check.False(IsFLocked())
                 Check.False(IsRLocked())
-                FieldPut(1, 44)
-                Check.False(TableUpdate())
-                Check.Equal(130u, ((Error)RuntimeState.LastRddError):SubCode)
+                Check.False(RLock())
+                IF optimistic
+                    FieldPut(1, 44)
+                    Check.False(TableUpdate())
+                ELSE
+                    Check.Equal(109u, Check.ThrowsAny<Error>((Action){ =>
+                        REPLACE id WITH 44
+                    }):SubCode)
+                ENDIF
+                LOCAL ARRAY errors[1]
+                Check.Equal(1, (INT)AError(errors))
+                Check.Equal(109, (INT)errors[1])
+                Check.Equal("Record is in use by another user.", (STRING)errors[2])
+                Check.True(IsNull(errors[3]))
+                Check.Equal((INT)Select("edits"), (INT)errors[4])
+                Check.Equal(IIF(optimistic, 44, 1), (INT)FieldGet(1))
                 Check.Equal(1, (INT)CurVal("id"))
             FINALLY
                 RuntimeState.SetDataSession(observer)
@@ -250,6 +300,9 @@ CLASS BufferedAliasTests
                 RuntimeState.SetDataSession(session)
                 RuntimeState.LockTries := tries
             END TRY
+            IF !optimistic
+                FieldPut(1, 44)
+            ENDIF
             Check.True(TableUpdate())
             Check.Equal(44, (INT)CurVal("id"))
         }, FALSE)

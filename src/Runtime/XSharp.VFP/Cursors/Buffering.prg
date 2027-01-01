@@ -170,7 +170,9 @@ FUNCTION AError(arrayName) AS USUAL CLIPPER
         target[3] := field
     ELSEIF failure:Data["TABLEUPDATE.Area"] IS DWORD VAR area
         target[4] := area
-        IF failure:SubCode == 1585u
+        IF failure:SubCode == 109u
+            target[2] := failure:Description
+        ELSEIF failure:SubCode == 1585u
             VAR name := (STRING)failure:Data["TABLEUPDATE.Alias"]
             target[2] := "Update conflict in cursor '" + name + "'."
             target[3] := name

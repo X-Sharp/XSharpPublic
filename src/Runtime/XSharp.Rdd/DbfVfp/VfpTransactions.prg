@@ -486,7 +486,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 ELSEIF !SUPER:Lock(REF info)
                     RETURN FALSE
                 ENDIF
-                IF !held .AND. SELF:_edits != NULL .AND. number == SELF:_RecNo .AND. SELF:_edits:Pessimistic
+                // A new record lock refreshes this alias's clean snapshot, even for
+                // another record. Pending edits retain their original conflict image.
+                IF !held .AND. number != 0 .AND. SELF:_edits != NULL
                     SELF:_edits:Baseline := NULL
                 ENDIF
                 // RLOCK takes responsibility for a lock first acquired by an edit.

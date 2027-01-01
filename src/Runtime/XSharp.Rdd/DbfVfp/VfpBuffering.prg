@@ -1240,7 +1240,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF SELF:AcquireLock(REF info, FALSE)
             RETURN TRUE
         ENDIF
-        SELF:_dbfError(130u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", FALSE)
+        SELF:_dbfError(109u, Gencode.EG_LOCK_ERROR, "TABLEUPDATE", "Record is in use by another user.", FALSE)
+        SELF:RememberBufferError(RuntimeState.LastRddError)
         RETURN FALSE
 
     PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC, mode AS INT) AS LOGIC

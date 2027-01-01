@@ -25,10 +25,10 @@ INTERNAL STRUCTURE ExpressionIndexKey
     PRIVATE magnitude AS REAL8
 
     INTERNAL STATIC METHOD TryBind(expr AS SqlExpressionContext, rdd AS IRdd, aliases AS IDictionary<STRING, STRING>, ;
-        source OUT STRING, shape OUT ExpressionIndexKey) AS LOGIC
+        source OUT STRING, shape OUT ExpressionIndexKey, implicitFields := FALSE AS LOGIC) AS LOGIC
         VAR text := StringBuilder{}
         VAR hasField := FALSE
-        shape := Describe(expr, rdd, aliases, text, REF hasField)
+        shape := Describe(expr, rdd, aliases, implicitFields, text, REF hasField)
         source := NULL
         IF !hasField .OR. shape:Kind == NULL
             RETURN FALSE
@@ -42,18 +42,18 @@ INTERNAL STRUCTURE ExpressionIndexKey
         RETURN TRUE
 
     PRIVATE STATIC METHOD Describe(expr AS SqlExpressionContext, rdd AS IRdd, aliases AS IDictionary<STRING, STRING>, ;
-        text AS StringBuilder, hasField REF LOGIC) AS ExpressionIndexKey
+        implicitFields AS LOGIC, text AS StringBuilder, hasField REF LOGIC) AS ExpressionIndexKey
         VAR invalid := ExpressionIndexKey{}
         IF expr IS SqlParenExpressionContext VAR paren
             text:Append("(")
-            VAR inner := Describe(paren:Expr, rdd, aliases, text, REF hasField)
+            VAR inner := Describe(paren:Expr, rdd, aliases, implicitFields, text, REF hasField)
             text:Append(")")
             RETURN inner
         ENDIF
         IF expr IS SqlNameExpressionContext VAR name
             LOCAL pos AS INT
             IF aliases == NULL
-                pos := XBasePredicateBinder.FieldPosition(name, rdd)
+                pos := XBasePredicateBinder.FieldPosition(name, rdd, implicitFields)
             ELSEIF QueryOptimizer.TryExtractSingleTableField(name, aliases, OUT VAR table, OUT VAR column) .AND. ;
                 String.Equals(table, rdd:Alias, StringComparison.OrdinalIgnoreCase)
                 pos := rdd:FieldIndex(column)
@@ -90,7 +90,7 @@ INTERNAL STRUCTURE ExpressionIndexKey
             RETURN invalid
         ENDIF
         IF expr IS SqlFunctionCallExpressionContext VAR call
-            RETURN DescribeCall(call, rdd, aliases, text, REF hasField)
+            RETURN DescribeCall(call, rdd, aliases, implicitFields, text, REF hasField)
         ENDIF
         IF ExpressionAnalysis.TryExtractIntLiteral(expr, OUT VAR number)
             text:Append(expr:ToString())
@@ -99,7 +99,7 @@ INTERNAL STRUCTURE ExpressionIndexKey
         IF expr IS SqlPrefixExpressionContext VAR prefix .AND. ;
            (prefix:Op:Type == XTokenType.PLUS .OR. prefix:Op:Type == XTokenType.MINUS)
             text:Append(prefix:Op:Text):Append(" ")
-            VAR arg := Describe(prefix:Expr, rdd, aliases, text, REF hasField)
+            VAR arg := Describe(prefix:Expr, rdd, aliases, implicitFields, text, REF hasField)
             IF arg:Kind == "N" .OR. (arg:Kind == "I" .AND. (prefix:Op:Type == XTokenType.PLUS .OR. arg:magnitude <= Int32.MaxValue))
                 RETURN arg
             ENDIF
@@ -109,9 +109,9 @@ INTERNAL STRUCTURE ExpressionIndexKey
             IF op != XTokenType.PLUS .AND. op != XTokenType.MINUS .AND. op != XTokenType.MULT
                 RETURN invalid
             ENDIF
-            VAR lhs := Describe(binary:Left, rdd, aliases, text, REF hasField)
+            VAR lhs := Describe(binary:Left, rdd, aliases, implicitFields, text, REF hasField)
             text:Append(" "):Append(binary:Op:Text):Append(" ")
-            VAR rhs := Describe(binary:Right, rdd, aliases, text, REF hasField)
+            VAR rhs := Describe(binary:Right, rdd, aliases, implicitFields, text, REF hasField)
             IF op == XTokenType.PLUS .AND. lhs:Kind == "C" .AND. rhs:Kind == "C" .AND. lhs:Width <= 240 - rhs:Width
                 RETURN ExpressionIndexKey{}{Kind := "C", Width := lhs:Width + rhs:Width}
             ENDIF
@@ -126,7 +126,7 @@ INTERNAL STRUCTURE ExpressionIndexKey
         RETURN invalid
 
     PRIVATE STATIC METHOD DescribeCall(call AS SqlFunctionCallExpressionContext, rdd AS IRdd, ;
-        aliases AS IDictionary<STRING, STRING>, text AS StringBuilder, hasField REF LOGIC) AS ExpressionIndexKey
+        aliases AS IDictionary<STRING, STRING>, implicitFields AS LOGIC, text AS StringBuilder, hasField REF LOGIC) AS ExpressionIndexKey
         VAR invalid := ExpressionIndexKey{}
         VAR count := call:Exprs:Count
         VAR kind := call:FunctionToken:Type
@@ -138,13 +138,13 @@ INTERNAL STRUCTURE ExpressionIndexKey
             RETURN invalid
         ENDIF
         text:Append(call:FunctionToken:Text):Append("(")
-        VAR arg := Describe(call:Exprs[0], rdd, aliases, text, REF hasField)
+        VAR arg := Describe(call:Exprs[0], rdd, aliases, implicitFields, text, REF hasField)
         IF arg:Kind == NULL
             RETURN invalid
         ENDIF
         FOR VAR i := 1 TO count - 1
             text:Append(",")
-            IF Describe(call:Exprs[i], rdd, aliases, text, REF hasField):Kind == NULL
+            IF Describe(call:Exprs[i], rdd, aliases, implicitFields, text, REF hasField):Kind == NULL
                 RETURN invalid
             ENDIF
         NEXT

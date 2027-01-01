@@ -475,9 +475,11 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
         Console.WriteLine(i"  20 probes median {elapsed:F3} ms")
     } AS Action<STRING, INT>
     VAR previous := RuntimeState.Optimize
+    VAR implicitFields := RuntimeState.XBaseOptimizeImplicitFields
     TRY
         RuntimeState.Optimize := TRUE
         measure("items->id=5", 64)
+        RuntimeState.XBaseOptimizeImplicitFields := TRUE
         measure("id=5", 64)
         measure("items.id=5", 64)
         measure("id>=5 .AND. items.id<8", 192)
@@ -547,6 +549,7 @@ STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS I
             SetCollation(oldCollation)
         END TRY
     FINALLY
+        RuntimeState.XBaseOptimizeImplicitFields := implicitFields
         RuntimeState.Optimize := previous
         IF Used("items")
             DbCloseArea("items")

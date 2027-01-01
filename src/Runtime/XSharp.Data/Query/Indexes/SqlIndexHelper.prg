@@ -140,9 +140,9 @@ PUBLIC PARTIAL STATIC CLASS SqlIndexHelper
         IF pos > 0 .AND. String.Equals(rdd:GetField(pos):Name, expression, StringComparison.OrdinalIgnoreCase)
             RETURN TRUE
         ENDIF
-        // Check the controlling tag itself, even when a different tag supplies the bitmap.
+        // Tag definitions refer to physical fields even when implicit predicate names are disabled.
         IF !RuntimeState.SqlOptimizeExpressionIndexes .OR. !ExpressionParser.TryParse(expression, OUT VAR parsed) .OR. ;
-           !ExpressionIndexKey.TryBind(parsed, rdd, NULL, OUT VAR source, OUT VAR shape)
+           !ExpressionIndexKey.TryBind(parsed, rdd, NULL, OUT VAR source, OUT VAR shape, TRUE)
             RETURN FALSE
         ENDIF
         VAR key := SqlIndexExpression.ExpressionKey(source, rdd:Alias)

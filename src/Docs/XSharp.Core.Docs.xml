@@ -4290,6 +4290,10 @@
         <summary>Allow SQL and DbEval to trust application functions in index keys on the current thread. Defaults to false.</summary>
         <remarks>Requires SqlOptimizeExpressionIndexes. Only enable for deterministic, side-effect-free keys that agree with the predicate. Calls may be skipped, reordered or repeated.</remarks>
     </RuntimeState.SqlTrustExpressionIndexes>
+    <RuntimeState.XBaseOptimizeImplicitFields>
+        <summary>Allow the standalone optimizer to treat bare and current-alias dotted names as fields on this thread. Defaults to false.</summary>
+        <remarks>Enable only when names such as id and items.id refer to fields. A captured variable or object member with the same name can cause DbEval to skip matching rows. Explicit arrow references and SQL binding are unaffected.</remarks>
+    </RuntimeState.XBaseOptimizeImplicitFields>
     <RuntimeState.Optimize>
       <summary>RDD Optimize Flag  </summary>
       <include file="CoreComments.xml" path="Comments/PerThread/*"/>

@@ -585,6 +585,12 @@ CLASS XSharp.RuntimeState
         GET GetInstance():_sqlOptimizeExpressionIndexes ;
         SET GetInstance():_sqlOptimizeExpressionIndexes := value
 
+    PRIVATE _xBaseOptimizeImplicitFields AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.XBaseOptimizeImplicitFields/*" />
+    PUBLIC STATIC PROPERTY XBaseOptimizeImplicitFields AS LOGIC ;
+        GET GetInstance():_xBaseOptimizeImplicitFields ;
+        SET GetInstance():_xBaseOptimizeImplicitFields := value
+
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.Optimize/*" />
     STATIC PROPERTY Optimize AS LOGIC ;
         GET GetValue<LOGIC>(Set.Optimize);

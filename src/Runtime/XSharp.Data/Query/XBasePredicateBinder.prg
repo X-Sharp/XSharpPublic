@@ -23,6 +23,7 @@ END CLASS
 
 // Bind once per invocation. Read only compiler-generated storage, never user properties.
 INTERNAL SEALED CLASS XBasePredicateBindings
+    INTERNAL INITONLY ImplicitFields := RuntimeState.XBaseOptimizeImplicitFields AS LOGIC
     INTERNAL Block AS ICodeblock
     INTERNAL Filter AS LOGIC
     INTERNAL TrustedOrder AS LOGIC
@@ -170,7 +171,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             RETURN pair
         ENDIF
         IF expression IS SqlNameExpressionContext VAR name
-            VAR pos := FieldPosition(name, rdd)
+            VAR pos := FieldPosition(name, rdd, bindings:ImplicitFields)
             IF pos > 0 .AND. rdd:GetField(pos):FieldType == DbFieldType.Logic
                 VAR token := XToken{NULL, XTokenType.TRUE_CONST, 0, 0, NULL, XChannel.Default}
                 expression := SqlCompareExpressionContext{}{Left := name, Op := XToken{NULL, XTokenType.EQ, 0, 0, NULL, XChannel.Default}, ;
@@ -218,9 +219,9 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         IF op == XTokenType.EQ .OR. op == XTokenType.EEQ
             LOCAL simple := NULL AS SqlExpressionContext
             IF lhs IS SqlFunctionCallExpressionContext VAR leftCall
-                simple := BindFunction(leftCall, rhs, cmp:Op, rdd)
+                simple := BindFunction(leftCall, rhs, cmp:Op, rdd, bindings:ImplicitFields)
             ELSEIF rhs IS SqlFunctionCallExpressionContext VAR rightCall
-                simple := BindFunction(rightCall, lhs, cmp:Op, rdd)
+                simple := BindFunction(rightCall, lhs, cmp:Op, rdd, bindings:ImplicitFields)
             ENDIF
             IF simple != NULL
                 RETURN simple
@@ -233,10 +234,10 @@ INTERNAL STATIC CLASS XBasePredicateBinder
                 RETURN BindKey(rhs, lhs, cmp:Op, QueryOptimizer.ReverseComparison(op), rdd, bindings)
             ENDIF
         ENDIF
-        VAR pos := FieldPosition(lhs, rdd)
+        VAR pos := FieldPosition(lhs, rdd, bindings:ImplicitFields)
         VAR fieldOnLeft := pos > 0
         IF !fieldOnLeft
-            pos := FieldPosition(rhs, rdd)
+            pos := FieldPosition(rhs, rdd, bindings:ImplicitFields)
             IF pos <= 0
                 RETURN NULL
             ENDIF
@@ -313,7 +314,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
 
     PRIVATE STATIC METHOD BindKey(expr AS SqlExpressionContext, operand AS SqlExpressionContext, token AS XToken, ;
         op AS XTokenType, rdd AS IRdd, bindings AS XBasePredicateBindings) AS SqlExpressionContext
-        IF !ExpressionIndexKey.TryBind(expr, rdd, NULL, OUT VAR source, OUT VAR shape) .OR. ;
+        IF !ExpressionIndexKey.TryBind(expr, rdd, NULL, OUT VAR source, OUT VAR shape, bindings:ImplicitFields) .OR. ;
            !QueryOptimizer.MatchExpressionOrder(rdd, source, FALSE, shape:Kind, shape:Width, OUT VAR target)
             RETURN NULL
         ENDIF
@@ -362,14 +363,14 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         RETURN key
 
     PRIVATE STATIC METHOD BindFunction(call AS SqlFunctionCallExpressionContext, operand AS SqlExpressionContext, ;
-        op AS XToken, rdd AS IRdd) AS SqlExpressionContext
+        op AS XToken, rdd AS IRdd, implicitFields AS LOGIC) AS SqlExpressionContext
         IF call:Exprs:Count < 1 .OR. call:Exprs:Count > 2 .OR. !(operand IS SqlLiteralExpressionContext VAR literal) .OR. ;
            literal:Token:Type != XTokenType.STRING_CONST .OR. !SqlKeySemantics.IsMachineCollation() .OR. ;
            RuntimeState.CollationMode != CollationMode.Ordinal
             RETURN NULL
         ENDIF
         VAR argument := SqlExpressionContext.Unwrap(call:Exprs[0])
-        VAR pos := FieldPosition(argument, rdd)
+        VAR pos := FieldPosition(argument, rdd, implicitFields)
         IF pos <= 0
             RETURN NULL
         ENDIF
@@ -455,8 +456,8 @@ INTERNAL STATIC CLASS XBasePredicateBinder
         ENDIF
         RETURN bindings:ReadMemory(key, OUT value)
 
-    INTERNAL STATIC METHOD FieldPosition(expression AS SqlExpressionContext, rdd AS IRdd) AS INT
-        IF expression IS SqlNameExpressionContext VAR name .AND. TargetsCurrentArea(name, rdd:Alias)
+    INTERNAL STATIC METHOD FieldPosition(expression AS SqlExpressionContext, rdd AS IRdd, implicitFields AS LOGIC) AS INT
+        IF expression IS SqlNameExpressionContext VAR name .AND. TargetsCurrentArea(name, rdd:Alias, implicitFields)
             RETURN rdd:FieldIndex(Identifier(name:Name))
         ENDIF
         RETURN 0
@@ -482,12 +483,12 @@ INTERNAL STATIC CLASS XBasePredicateBinder
     PRIVATE STATIC METHOD Identifier(text AS STRING) AS STRING
         RETURN IIF(text:StartsWith("@@", StringComparison.Ordinal), text:Substring(2), text)
 
-    PRIVATE STATIC METHOD TargetsCurrentArea(name AS SqlNameExpressionContext, current AS STRING) AS LOGIC
+    PRIVATE STATIC METHOD TargetsCurrentArea(name AS SqlNameExpressionContext, current AS STRING, implicitFields AS LOGIC) AS LOGIC
         IF name:Tokens == NULL
             RETURN FALSE
         ENDIF
         IF name:Tokens:Count == 1
-            RETURN String.IsNullOrEmpty(name:Table)
+            RETURN implicitFields .AND. String.IsNullOrEmpty(name:Table)
         ENDIF
         IF name:Tokens:Count != 3
             RETURN FALSE
@@ -499,7 +500,7 @@ INTERNAL STATIC CLASS XBasePredicateBinder
             String.Equals(qualifier, "_FIELD", StringComparison.OrdinalIgnoreCase))
             RETURN TRUE
         ENDIF
-        RETURN (separator == XTokenType.ALIAS .OR. separator == XTokenType.DOT) .AND. ;
+        RETURN (separator == XTokenType.ALIAS .OR. (implicitFields .AND. separator == XTokenType.DOT)) .AND. ;
             String.Equals(qualifier, current, StringComparison.OrdinalIgnoreCase) .AND. !ReservedAliases:Contains(qualifier)
 END CLASS
 

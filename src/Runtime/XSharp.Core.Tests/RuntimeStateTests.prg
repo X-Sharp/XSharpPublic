@@ -328,6 +328,7 @@ BEGIN NAMESPACE XSharp.Core.Tests
             VAR original := RuntimeState.SqlOptimizeExpressionIndexes
             VAR trust := RuntimeState.SqlTrustExpressionIndexes
             VAR temporary := RuntimeState.SqlOptimizeTemporaryIndexes
+            VAR implicitFields := RuntimeState.XBaseOptimizeImplicitFields
             VAR session := RuntimeState.DataSession
             VAR defaults := FALSE
             VAR afterSwitch := FALSE
@@ -335,14 +336,19 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 RuntimeState.SqlOptimizeExpressionIndexes := FALSE
                 RuntimeState.SqlTrustExpressionIndexes := TRUE
                 RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
+                RuntimeState.XBaseOptimizeImplicitFields := TRUE
                 VAR worker := Thread{ThreadStart{ { =>
-                    defaults := !RuntimeState.SqlTrustExpressionIndexes .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. RuntimeState.SqlOptimizeTemporaryIndexes
+                    defaults := !RuntimeState.SqlTrustExpressionIndexes .AND. RuntimeState.SqlOptimizeExpressionIndexes .AND. ;
+                        RuntimeState.SqlOptimizeTemporaryIndexes .AND. !RuntimeState.XBaseOptimizeImplicitFields
+                    RuntimeState.XBaseOptimizeImplicitFields := TRUE
                     RuntimeState.SqlOptimizeTemporaryIndexes := FALSE
                     RuntimeState.SqlOptimizeExpressionIndexes := FALSE
                     RuntimeState.SqlTrustExpressionIndexes := TRUE
                     VAR previous := RuntimeState.SetDataSession(session)
                     TRY
-                        afterSwitch := RuntimeState.SqlTrustExpressionIndexes .AND. !RuntimeState.SqlOptimizeExpressionIndexes .AND. !RuntimeState.SqlOptimizeTemporaryIndexes
+                        afterSwitch := RuntimeState.SqlTrustExpressionIndexes .AND. !RuntimeState.SqlOptimizeExpressionIndexes .AND. ;
+                            !RuntimeState.SqlOptimizeTemporaryIndexes .AND. RuntimeState.XBaseOptimizeImplicitFields
+                        RuntimeState.XBaseOptimizeImplicitFields := FALSE
                         RuntimeState.SqlOptimizeTemporaryIndexes := TRUE
                         RuntimeState.SqlOptimizeExpressionIndexes := TRUE
                         RuntimeState.SqlTrustExpressionIndexes := FALSE
@@ -356,11 +362,13 @@ BEGIN NAMESPACE XSharp.Core.Tests
                 Assert.True(afterSwitch)
                 Assert.False(RuntimeState.SqlOptimizeExpressionIndexes)
                 Assert.True(RuntimeState.SqlTrustExpressionIndexes)
+                Assert.True(RuntimeState.XBaseOptimizeImplicitFields)
                 Assert.False(RuntimeState.SqlOptimizeTemporaryIndexes)
             FINALLY
                 RuntimeState.SqlOptimizeExpressionIndexes := original
                 RuntimeState.SqlTrustExpressionIndexes := trust
                 RuntimeState.SqlOptimizeTemporaryIndexes := temporary
+                RuntimeState.XBaseOptimizeImplicitFields := implicitFields
             END TRY
         END METHOD
 

@@ -542,6 +542,27 @@ PUBLIC CLASS XBasePredicateTests
         END TRY
         RETURN
 
+    PRIVATE STATIC METHOD VerifyImplicitFields() AS VOID
+        // Rebind the same syntax without changing the parsed names or the active product tag.
+        FOREACH VAR source IN <STRING>{"id = 5", "5 = items.id", "@@items.@@id = 5", "active", "!items.active", ;
+                "UPPER(label) == 'AB        '", "UPPER(LEFT(items.label,2)) + DTOS(FIELD->dayval) == 'AB20240228'", ;
+                "id * items->other > 100", "100 < FIELD->id * items.other", "items->id = 5 OR other = 1"}
+            VAR expression := Parse(source)
+            Check.NotNull(expression)
+            FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE, FALSE}
+                RuntimeState.XBaseOptimizeImplicitFields := enabled
+                Check.True(enabled == (Candidates(expression) != NULL), source)
+            NEXT
+        NEXT
+        PRIVATE cutoff := 5
+        FOREACH VAR source IN <STRING>{"items->id = 5", "FIELD->id = m.cutoff", "_FIELD->active", ;
+                "UPPER(items->label) == 'AB        '", "FIELD->id * items->other > 100"}
+            Check.True(Candidates(Parse(source)) != NULL, source)
+        NEXT
+        Check.Null(Candidates(Parse(".F. AND id = 5")))
+        Check.Null(Candidates(Parse("items->id = 5 AND items.other = 1")))
+        RETURN
+
     PRIVATE STATIC METHOD VerifyProductOrder() AS VOID
         LOCAL predicate := {|| items->id * items->other > 100} AS CODEBLOCK
         FOREACH VAR reverse IN <LOGIC>{FALSE, TRUE}
@@ -583,7 +604,9 @@ PUBLIC CLASS XBasePredicateTests
         TRY
             RuntimeState.SqlOptimizeExpressionIndexes := TRUE
             Check.True(OrdCreate(path + ".cdx", "product", "id * other", {|| FieldGet(1) * FieldGet(2)}, FALSE))
+            VerifyImplicitFields()
             VerifyProductOrder()
+            RuntimeState.XBaseOptimizeImplicitFields := TRUE
             Check.True(OrdCreate(path + ".cdx", "total", "qty * id", {|| FieldGet(4) * FieldGet(1)}, FALSE))
             Check.True(OrdCreate(path + ".cdx", "nested", "(id + 1) * other", {|| (FieldGet(1) + 1) * FieldGet(2)}, FALSE))
             OrdSetFocus(0)
@@ -615,11 +638,13 @@ PUBLIC CLASS XBasePredicateTests
 
     PUBLIC STATIC METHOD CheckDriver(path AS STRING, driver AS STRING) AS VOID
         VAR previous := RuntimeState.Optimize
+        VAR implicitFields := RuntimeState.XBaseOptimizeImplicitFields
         VAR previousDelta := RuntimeState.FloatDelta
         VAR collation := SetCollation()
         VAR deletedSetting := SetDeleted(FALSE)
         TRY
             RuntimeState.Optimize := TRUE
+            RuntimeState.XBaseOptimizeImplicitFields := TRUE
             RuntimeState.FloatDelta := 0
             VAR kind := IIF(driver == "DBFVFP", "I", "N")
             VAR width := IIF(driver == "DBFVFP", 4, 9)
@@ -833,8 +858,8 @@ PUBLIC CLASS XBasePredicateTests
             Check.True(DbEval({|| EvalActive()}, {|| Upper(items->label) == "AB        "}))
             Check.Equal(512, RuntimeState.Tally)
             VerifyCharacterTags()
-            SetCollation(collation)
             VerifyExpressionTags(path)
+            SetCollation(collation)
             VerifyFieldNames(path, driver, kind, width)
             FOREACH VAR descending IN <LOGIC>{FALSE, TRUE}
                 OrdDescend("byid",, descending)
@@ -901,6 +926,7 @@ PUBLIC CLASS XBasePredicateTests
             SetDeleted(deletedSetting)
             SetCollation(collation)
             RuntimeState.FloatDelta := previousDelta
+            RuntimeState.XBaseOptimizeImplicitFields := implicitFields
             RuntimeState.Optimize := previous
         END TRY
         RETURN

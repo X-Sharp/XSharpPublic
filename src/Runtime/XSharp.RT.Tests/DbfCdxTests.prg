@@ -2078,9 +2078,8 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 
 		// TECH-679F75W648, Cannot create custom DBFCDX index
-		[Fact, Trait("Category", "DBF")];
+        [Fact(Skip := "Custom DBFCDX orders are not supported yet (TECH-679F75W648)"), Trait("Category", "DBF")];
 		METHOD Custom_DBFCDX_test2() AS VOID
-			#warning Custom order test not added, feature is not supported yet
 /*
 			LOCAL cDBF, cPfad, cIndex, cDriver AS STRING
 			LOCAL aFields, aValues AS ARRAY

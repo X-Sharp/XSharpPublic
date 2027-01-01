@@ -140,8 +140,7 @@ BEGIN NAMESPACE XSharp.RT.Tests
 			Assert.Equal(1.0, (FLOAT) Val("1,001.1") )
 		RETURN
 
-//		[Fact, Trait("Category", "Val")];
-		#warning Need to add test back when "https://github.com/X-Sharp/XSharpPublic/issues/321" is fixed
+        [Fact(Skip := "Re-enable after https://github.com/X-Sharp/XSharpPublic/issues/321 is fixed"), Trait("Category", "Val")];
 		METHOD ValTests_fixed() AS VOID
 			LOCAL deci,thou,digit,decimal,fixed_,digitfixed AS USUAL
 			deci := SetDecimalSep(Asc("."))

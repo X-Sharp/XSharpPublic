@@ -1566,6 +1566,72 @@ CLASS BufferingTests
         Check.True(CursorSetProp("Buffering", mode))
         RETURN
 
+    [Theory, InlineData(2, 0), InlineData(2, 1), InlineData(3, 0), InlineData(3, 1), InlineData(3, 2), ;
+        InlineData(4, 0), InlineData(4, 1), InlineData(5, 0), InlineData(5, 1), InlineData(5, 2)];
+    METHOD BufferingCleanSnapshot(mode AS INT, action AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenImagePair(mode)
+            Check.Equal(10, (INT)OldVal("qty"))
+            DbSelectArea("writer")
+            REPLACE qty WITH 99, note WITH "other"
+            DbCommit()
+            DbSelectArea("edits")
+            DO CASE
+            CASE action == 0
+                Check.True(TableUpdate(1))
+            CASE action == 1
+                BEGIN TRANSACTION
+                    BEGIN TRANSACTION
+                    END TRANSACTION
+                    Check.Equal(10, (INT)OldVal("qty"))
+                END TRANSACTION
+            OTHERWISE
+                BEGIN TRANSACTION
+                ROLLBACK
+            ENDCASE
+            VAR pinned := mode < 4 .AND. action != 2
+            Check.Equal(IIF(pinned, 10, 99), (INT)OldVal("qty"))
+            Check.Equal(IIF(pinned, "first", "other"), (STRING)OldVal("note"))
+            IF mode == 3 .OR. mode == 5
+                Check.Equal(99, (INT)CurVal("qty"))
+                REPLACE qty WITH 12
+                Check.Equal(!pinned, TableUpdate())
+                IF pinned
+                    Check.Equal(1585u, ((Error)RuntimeState.LastRddError):SubCode)
+                    Check.Equal(1, TableRevert())
+                ENDIF
+                GO 1
+                Check.Equal(IIF(pinned, 99, 12), (INT)FieldGet(2))
+            ENDIF
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingRollbackOnlyAppend(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I)
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", mode))
+            BEGIN TRANSACTION
+            ROLLBACK
+            Check.True(Bof())
+            FOR VAR submit := 0 TO 1
+                BEGIN TRANSACTION
+                    APPEND BLANK
+                    REPLACE id WITH 5
+                    IF submit == 1 .AND. mode > 1
+                        Check.True(TableUpdate(1))
+                    ENDIF
+                ROLLBACK
+                Check.Equal(0, (INT)RecCount())
+                Check.Equal(1, FoxRecNo())
+                Check.True(Eof())
+                Check.False(Bof())
+                GO TOP
+                Check.True(Bof())
+            NEXT
+        }, FALSE)
+
     [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), ;
         InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE)];
     METHOD BufferingStoredImage(mode AS INT, readFirst AS LOGIC) AS VOID

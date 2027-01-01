@@ -623,7 +623,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN
 
     PUBLIC METHOD RefreshAfterTransactionChange() AS VOID
-        IF SELF:_edits != NULL
+        IF SELF:_edits != NULL .AND. SELF:_edits:Mode >= 4
             SELF:_edits:Baseline := NULL
         ENDIF
         // Another publisher can reserve the table between completion and refresh.
@@ -638,7 +638,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF SELF:_RecNo > visible .OR. (SELF:IsAttachedReader .AND. SELF:_EoF)
             SELF:_RecNo := visible + 1
             SELF:_SetEOF(TRUE)
-            SELF:_SetBOF(visible == 0)
+            // Rolling back the only append leaves the pointer past the end until GO TOP.
+            SELF:_SetBOF(visible == 0 .AND. SELF:BoF)
             SELF:_isValid := FALSE
         ENDIF
         FOREACH VAR bag IN SELF:_indexList:Bags

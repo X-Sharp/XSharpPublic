@@ -113,6 +113,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:FinishLockLevel(level, rollback)
         ENDIF
         VAR edits := SELF:_edits
+        IF rollback .AND. edits != NULL
+            edits:Baseline := NULL
+        ENDIF
         IF edits == NULL .OR. edits:Frames == NULL
             RETURN
         ENDIF
@@ -1177,7 +1180,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PUBLIC METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
         SELF:ResolveBufferRelation()
-        SELF:_edits:Baseline := NULL
+        // A clean row buffer keeps its OLDVAL snapshot until movement or a real submission.
+        IF SELF:_edits:Mode >= 4
+            SELF:_edits:Baseline := NULL
+        ENDIF
         VAR ok := (rows == 0 .AND. SELF:EoF) .OR. SELF:SubmitBufferRows(rows, force, failures)
         IF ok .AND. SELF:_edits:Rows:Count == 0
             SELF:_edits:NextId := 0

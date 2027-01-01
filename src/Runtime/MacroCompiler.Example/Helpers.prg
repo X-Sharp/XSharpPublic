@@ -11,7 +11,7 @@ USING System.Linq
 USING System.Text
 USING XSharp.MacroCompiler
 
-BEGIN NAMESPACE MacroCompilerTest
+BEGIN NAMESPACE MacroCompilerExample
 
     FUNCTION ParseScript(mc AS XSharp.Runtime.MacroCompiler, src AS STRING) AS VOID
         Console.WriteLine("Parsing script ...")

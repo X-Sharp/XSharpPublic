@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -234,6 +234,8 @@ DEFINE DBI_DIRTYREAD           := DbInfo.DBI_DIRTYREAD
 DEFINE DBI_POSITIONED          := DbInfo.DBI_POSITIONED
 /// <include file="XSharp.CoreDefines.xml" path="members/DbInfo.DBI_ISTEMPORARY/*" />
 DEFINE DBI_ISTEMPORARY         := DbInfo.DBI_ISTEMPORARY
+/// <summary>Identity of storage eligible for a read-only work area attachment.</summary>
+DEFINE DBI_CURSORSTORAGE       := DbInfo.DBI_CURSORSTORAGE
 /// <include file="XSharp.CoreDefines.xml" path="members/DbInfo.DBI_LOCKTEST/*" />
 DEFINE DBI_LOCKTEST            := DbInfo.DBI_LOCKTEST
 /// <include file="XSharp.CoreDefines.xml" path="members/DbInfo.DBI_CODEPAGE_HB/*" />

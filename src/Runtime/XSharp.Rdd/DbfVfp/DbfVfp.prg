@@ -16,12 +16,15 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFVFP/*" />
 [DebuggerDisplay("DBFVFP ({Alias,nq})")];
-PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, IDbWriteRules, IDbTransactableRdd
+PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, IVfpHeaderLock, IVfpValidatedAppend, IVfpAutoIncrement, IDbCatalogLinkEdit, IDbWriteRules, IDbTransactableRdd
     PRIVATE CONST VFP_BACKLINKSIZE := 262 AS LONG
     PRIVATE oDbcTable       as DbcTable
     PRIVATE _hasWriteRules AS Nullable<LOGIC>
     PRIVATE _recordRuleProperties AS DatabasePropertyCollection
     PRIVATE _ruleBuffer AS BYTE[]
+    PRIVATE _appendValueAt AS Func<INT,OBJECT>
+    PRIVATE _appendDeleted AS LOGIC
+    PRIVATE _appendCsv AS LOGIC
     PRIVATE _appendValues AS Dictionary<INT,OBJECT>
     PRIVATE _newMemoBlocks AS List<INT>
     PRIVATE _oldMemoBlocks AS HashSet<INT>
@@ -38,8 +41,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         END SET
     END PROPERTY
 
-    PRIVATE _defaultColumns AS DbfColumn[]
-    PRIVATE _defaultBlocks AS ICodeblock[]
+    PRIVATE _hasDefaults AS Nullable<LOGIC>
+    PRIVATE _autoIncError AS LOGIC
+    PROPERTY IVfpAutoIncrement.AutoIncError AS LOGIC GET SELF:_autoIncError SET SELF:_autoIncError := VALUE
 
     PROTECT _NullColumn     AS DbfNullColumn            // Column definition for _NullFlags, used in DBFVFP driver
     PROTECT _NullCount      AS LONG   // to count the NULL and Length bits for DBFVFP
@@ -49,6 +53,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         RETURN
     OVERRIDE PROPERTY NullColumn as DbfNullColumn => SELF:_NullColumn
     OVERRIDE PROPERTY Driver         AS STRING GET nameof(DBFVFP)
+    PROPERTY IVfpBufferedDml.OpenSequence AS INT64 GET IIF(SELF:IsAttachedReader .OR. SELF:IsRiLookup, 0, SELF:_openOrder)
     PUBLIC PROPERTY DbcName          AS STRING AUTO
     PUBLIC PROPERTY DbcPosition      AS INT GET DbfHeader.SIZE + SELF:_Fields:Length  * DbfField.SIZE +1
     PUBLIC PROPERTY CatalogName      AS STRING GET SELF:DbcName SET SELF:DbcName := VALUE
@@ -56,21 +61,74 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
     PUBLIC NEW PROPERTY FullPath     AS STRING GET SUPER:FullPath
     PUBLIC PROPERTY IsDbcTable       AS LOGIC GET !String.IsNullOrEmpty(SELF:DbcName) .AND. !SELF:_Header:TableFlags:HasFlag(DBFTableFlags.IsDBC)
     OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         LOCAL isOk AS LOGIC
+        IF openInfo:CreateCodePage > 0 .AND. ;
+           (INT)CodePageExtensions.ToCodePage(CodePageExtensions.ToHeaderCodePage((OsCodepage)openInfo:CreateCodePage)) != openInfo:CreateCodePage
+            SELF:_dbfError(Error{"Code page number is invalid"}, 1914u, Gencode.EG_ARG, "DBFVFP.Create", FALSE)
+            RETURN FALSE
+        ENDIF
+        IF openInfo:CreateTemporary .AND. openInfo:Shared
+            openInfo := openInfo:Clone()
+            openInfo:Shared := FALSE
+        ENDIF
         var aFieldCopy := SELF:_Fields // Save the fields, because the parent Create() will remove the flags
         isOk := SUPER:Create(openInfo)
         SELF:_OemConvert := FALSE
         IF isOk
             SELF:_Fields := aFieldCopy
+            IF openInfo:CreateCodePage == 0
+                SELF:_Header:CodePage := DbfHeaderCodepage.CP_DBF_DOS_OLD
+            ELSEIF openInfo:CreateCodePage > 0
+                SELF:_Header:CodePage := CodePageExtensions.ToHeaderCodePage((OsCodepage)openInfo:CreateCodePage)
+                SELF:_determineCodePage()
+            ENDIF
             SELF:_SetFoxHeader()
             SELF:InitializeVfpLocks()
         ENDIF
-        // read fields again so the field flags are correct, since these depend on the FoxPro version in the header
-        // that was just written
-        SELF:_readFieldsHeader()
-
+        // The provisional DBF header already assigned V/Q length bits. Rebuild
+        // the entire bitmap from the final FoxPro field flags, just as on open.
+        SELF:_NullCount := 0
+        IF !isOk .OR. !SELF:_readFieldsHeader()
+            RETURN FALSE
+        ENDIF
+        SELF:_autoIncError := RuntimeState.GetValue<LOGIC>(Set.AutoIncError)
         SELF:_ReadDbcInfo()
-        RETURN isOk
+        IF openInfo:CreateTemporary
+            SELF:DeleteOnClose := TRUE
+            // Blob cursors require physical storage. Persist with CreateNew for both files.
+            IF !SELF:Stream:IsPersistent .AND. SELF:_Fields:Any({ field => field:FieldType == DbFieldType.Blob })
+                TRY
+                    SELF:PersistCursorFiles()
+                CATCH
+                    SELF:Close()
+                    THROW
+                END TRY
+            ENDIF
+        ENDIF
+        RETURN TRUE
+
+    INTERNAL OVERRIDE METHOD _OpenStream(creating AS LOGIC) AS LOGIC
+        IF !creating .OR. !SELF:OpenInfo:CreateTemporary .OR. SELF:Shared .OR. SELF:GetType() != typeof(DBFVFP)
+            RETURN SUPER:_OpenStream(creating)
+        ENDIF
+        TRY
+            // A temporary DBF can already be in use without a directory entry.
+            SELF:_FileName := Path.GetFullPath(SELF:_FileName)
+            IF SELF:HasOtherOpenAreaForSamePath() .OR. File.Exists(SELF:_FileName) .OR. Directory.Exists(SELF:_FileName)
+                SELF:_dbfError(IOException{"Temporary file already exists: " + SELF:_FileName}, ERDD.CREATE_FILE, Gencode.EG_CREATE)
+                RETURN FALSE
+            ENDIF
+            SELF:_oStream := XSharp.IO.DbStream{SELF:_FileName}
+            SELF:_hFile := IntPtr.Zero
+            RETURN TRUE
+        CATCH failure AS Exception WHEN !(failure IS RddError)
+            SELF:_dbfError(failure, ERDD.CREATE_FILE, Gencode.EG_CREATE)
+            RETURN FALSE
+        END TRY
 
     PROTECTED OVERRIDE METHOD _checkField( dbffld REF DbfField) AS LOGIC
         IF dbffld:Type:IsVfp()
@@ -131,10 +189,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         SELF:_Header:HeaderLen += VFP_BACKLINKSIZE
         SELF:_HeaderLength   += VFP_BACKLINKSIZE
-        SELF:_writeHeader()
-        // Adjust the file size to accomodate the backlink data
-        SELF:_putEndOfFileMarker()
-        _oStream:SafeSetLength(SELF:_HeaderLength)
+        IF !SELF:_writeHeader() .OR. !SELF:_putEndOfFileMarker() .OR. !_oStream:SafeSetLength(SELF:_HeaderLength)
+            SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.Create")
+        ENDIF
         RETURN
 
     /// <inheritdoc />
@@ -193,17 +250,59 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         SELF:_Encoding := System.Text.Encoding.GetEncoding( codePage )
         SELF:_OemConvert := FALSE
 
-    OVERRIDE METHOD Open ( info AS DbOpenInfo) AS LOGIC
+    PRIVATE _opening AS DbPublicationAccess
+    INTERNAL ExclusiveRecoveryChecked AS LOGIC
+
+    INTERNAL METHOD BeginOpenAccess() AS LOGIC
+        IF VfpRiScope.CommitOpen != NULL .AND. Object.ReferenceEquals(VfpRiScope.CommitOpen, SELF:PublicationGate)
+            SELF:_opening := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, TRUE, SELF)
+            RETURN TRUE
+        ENDIF
+        SELF:ExclusiveRecoveryChecked := FALSE
+        VAR opened := SELF:TryOpenPublicationAccess(OUT SELF:_opening)
+        SELF:ExclusiveRecoveryChecked := opened .AND. !SELF:Shared
+        RETURN opened
+
+    OVERRIDE METHOD Open(info AS DbOpenInfo) AS LOGIC
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
+        TRY
+            VAR opened := SELF:OpenVfp(info)
+            IF !opened
+                RETURN FALSE
+            ENDIF
+            // A transaction can reopen a parked owner in place of this instance.
+            VAR applyDefaults := info:ApplyBufferingDefault .AND. SELF:GetType() == TYPEOF(DBFVFP)
+            VAR owner := IIF(applyDefaults, (DBFVFP)RuntimeState.DataSession:GetRDD(info:Workarea), SELF)
+            owner:_autoIncError := RuntimeState.GetValue<LOGIC>(Set.AutoIncError)
+            IF applyDefaults .AND. RuntimeState.DataSession:TryGetCursorPropertyDefault(CursorProperty.Buffering, OUT VAR mode) .AND. ;
+                    Convert.ToInt32(mode) > 1
+                IF !RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
+                    owner:_dbfError(1589u, Gencode.EG_UNSUPPORTED, "USE", "Table or row buffering requires SET MULTILOCKS ON.", FALSE)
+                    RETURN FALSE
+                ENDIF
+                owner:_edits := VfpEdits{}{Mode := Convert.ToInt32(mode)}
+            ENDIF
+            RETURN TRUE
+        FINALLY
+            SELF:_opening:Dispose()
+            SELF:_opening := DbPublicationAccess{}
+        END TRY
+
+    PRIVATE METHOD OpenVfp(info AS DbOpenInfo) AS LOGIC
         LOCAL lOk AS LOGIC
         LOCAL lOld AS LOGIC
-        IF SELF:TryReopenTransactionTable(info, OUT VAR reopened)
+        IF info:CursorSource == NULL .AND. SELF:TryReopenTransactionTable(info, OUT VAR reopened)
             RETURN reopened
         ENDIF
         // Delay auto open until after we have read the DBC name and we have read the long fieldnames
         lOld := XSharp.RuntimeState.AutoOpen
         XSharp.RuntimeState.AutoOpen := FALSE
+        SELF:DbcName := ""
         SELF:_NullCount := 0
-        SELF:_defaultColumns := NULL
+        SELF:_hasDefaults := NULL
         SELF:RecordRuleProperties := NULL
         SELF:_ruleBlocks := NULL
         SELF:_predicates := NULL
@@ -217,7 +316,17 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         SELF:_riInsertTrigger := VfpRiTrigger.Missing
         SELF:_riUpdateTrigger := VfpRiTrigger.Missing
         SELF:_riDeleteTrigger := VfpRiTrigger.Missing
-        SELF:_defaultBlocks := NULL
+        IF info:CursorSource IS DBFVFP VAR source
+            // Resolve candidate and primary tags against the same catalog before loading the CDX.
+            SELF:DbcName := source:DbcName
+            SELF:oDbcTable := source:oDbcTable
+            IF source:RecordRuleProperties != NULL
+                SELF:RecordRuleProperties := DatabasePropertyCollection{}
+                CopyProperties(source:RecordRuleProperties, SELF:RecordRuleProperties)
+            ENDIF
+            SELF:DeleteOnClose := source:DeleteOnClose
+            info:CursorCandidateTags := source:OpenInfo:CursorCandidateTags
+        ENDIF
         TRY
             lOk := SUPER:Open(info)
             IF lOk
@@ -227,6 +336,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             XSharp.RuntimeState.AutoOpen := lOld
         END TRY
         IF lOk
+            IF info:CursorSource != NULL
+                RETURN TRUE
+            ENDIF
             IF SELF:_Header:Version:IsVfp()
                 SELF:_ReadDbcInfo()
             ENDIF
@@ -268,41 +380,76 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
 
+    PRIVATE METHOD ReadBacklinkBytes() AS BYTE[]
+        VAR position := SELF:DbcPosition
+        // A legacy DBF can start its first record immediately after the field terminator.
+        IF !SELF:_Header:Version:IsVfp() .OR. position + VFP_BACKLINKSIZE > SELF:_HeaderLength .OR. ;
+            SELF:_oStream:Length < SELF:_HeaderLength
+            SELF:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "DBFVFP.ReadBacklink", "Missing Visual FoxPro database backlink space")
+        ENDIF
+        VAR buffer := BYTE[]{VFP_BACKLINKSIZE}
+        IF !_oStream:SafeReadAt(position, buffer, buffer:Length)
+            SELF:_dbfError(Subcodes.ERDD_READ, Gencode.EG_READ, "DBFVFP.ReadBacklink")
+        ENDIF
+        RETURN buffer
+
     PROTECTED METHOD _ReadDbcInfo() AS VOID
-        LOCAL nPos := SELF:DbcPosition AS LONG
-        LOCAL buffer AS BYTE[]
-        buffer := BYTE[]{VFP_BACKLINKSIZE}
+        VAR buffer := SELF:ReadBacklinkBytes()
+        VAR count := System.Array.IndexOf<BYTE>(buffer, 0)
+        IF count < 0
+            SELF:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "DBFVFP.ReadBacklink")
+        ENDIF
         SELF:DbcName := ""
-        IF _oStream:SafeReadAt(nPos, buffer, buffer:Length)
-            LOCAL enc := SELF:_Encoding ?? RuntimeState.WinEncoding AS System.Text.Encoding
-            VAR cName := enc:GetString(buffer):Replace(e"\0","")
-            IF ! String.IsNullOrEmpty(cName)
-                SELF:DbcName := Path.Combine(Path.GetDirectoryName(SELF:_FileName), cName)
-                SELF:_ReadDbcFieldNames()
-            ENDIF
+        IF count > 0
+            VAR enc := SELF:_Encoding ?? RuntimeState.WinEncoding
+            VAR cName := enc:GetString(buffer, 0, count)
+            SELF:DbcName := Path.Combine(Path.GetDirectoryName(SELF:_FileName), cName)
+            SELF:_ReadDbcFieldNames()
         ENDIF
         RETURN
 
-    /// <summary>
-    /// Writes the 262-byte DBC backlink slot in the DBF header with <paramref name="cPath"/>.
-    /// Pass an empty string to zero-out the backlink (free-table mode).
-    /// </summary>
+    PRIVATE METHOD StoreBacklink(source AS XSharp.IO.DbStream, buffer AS BYTE[], fullName AS STRING) AS VOID
+        SELF:RejectStorageChange("DBFVFP.WriteBacklink", TRUE)
+        TRY
+            IF source != SELF:_oStream .OR. SELF:_ReadOnly .OR. !source:SafeWriteAt(SELF:DbcPosition, buffer, buffer:Length)
+                SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.WriteBacklink")
+            ENDIF
+            // A backlink alone does not set DBF's record-changed flag.
+            source:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+        CATCH failure AS IOException
+            SELF:_dbfError(failure, Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.WriteBacklink")
+        END TRY
+        SELF:DbcName := fullName
+        RETURN
+
+    PRIVATE METHOD PrepareLinkBytes(cPath AS STRING, restore OUT System.Action) AS System.Action
+        SELF:RejectStorageChange("DBFVFP.WriteBacklink", TRUE)
+        VAR source := SELF:_oStream
+        VAR previous := SELF:ReadBacklinkBytes()
+        VAR previousName := SELF:DbcName
+        VAR buffer := BYTE[]{VFP_BACKLINKSIZE}
+        VAR fullName := ""
+        IF !String.IsNullOrEmpty(cPath)
+            VAR enc := SELF:_Encoding ?? RuntimeState.WinEncoding
+            VAR bytes := enc:GetBytes(cPath)
+            IF bytes:Length >= buffer:Length .OR. cPath:Contains(e"\0") .OR. !String.Equals(enc:GetString(bytes), cPath, StringComparison.Ordinal)
+                SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFVFP.WriteBacklink", "Database path cannot be stored in the DBF header")
+            ENDIF
+            fullName := Path.GetFullPath(Path.Combine(Path.GetDirectoryName(SELF:_FileName), cPath))
+            System.Array.Copy(bytes, buffer, bytes:Length)
+        ENDIF
+        restore := { => SELF:StoreBacklink(source, previous, previousName) }
+        RETURN { => SELF:StoreBacklink(source, buffer, fullName) }
+
+    /// <summary>Validate the new link before changing the catalog and retain the original bytes for recovery.</summary>
+    PUBLIC METHOD PrepareBacklink(catalogPath AS STRING, restore OUT System.Action) AS System.Action
+        VAR link := IIF(String.IsNullOrEmpty(catalogPath), "", DbcManager.MakeRelativePath(SELF:_FileName, catalogPath))
+        RETURN SELF:PrepareLinkBytes(link, OUT restore)
+
+    /// <summary>Write a database path or clear the backlink for a free table.</summary>
     PUBLIC METHOD WriteBacklink(cPath AS STRING) AS VOID
-        LOCAL nPos   := SELF:DbcPosition AS LONG
-        LOCAL buffer := BYTE[]{VFP_BACKLINKSIZE} AS BYTE[]
-        IF ! String.IsNullOrEmpty(cPath)
-            LOCAL enc := SELF:_Encoding ?? RuntimeState.WinEncoding AS System.Text.Encoding
-            LOCAL bName := enc:GetBytes(cPath) AS BYTE[]
-            System.Array.Copy(bName, buffer, Math.Min(bName:Length, VFP_BACKLINKSIZE - 1))
-        ENDIF
-        _oStream:SafeWriteAt(nPos, buffer, buffer:Length)
-        // Update the in-memory DBC path so subsequent reads are consistent
-        IF String.IsNullOrEmpty(cPath)
-            SELF:DbcName := ""
-        ELSE
-            SELF:DbcName := System.IO.Path.GetFullPath( ;
-                System.IO.Path.Combine(System.IO.Path.GetDirectoryName(SELF:_FileName), cPath))
-        ENDIF
+        VAR apply := SELF:PrepareLinkBytes(cPath, OUT NULL)
+        apply()
         RETURN
 
     /// <summary>Computes and writes a relative backlink path to <paramref name="cCatalogPath"/>.</summary>
@@ -340,12 +487,28 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         // (the structural .DCX is opened with FileShare.None and can't be reopened).
         VAR oDb := Dbc.FindDatabase(cDbcFile)
         IF oDb == NULL
-            Dbc.Open(cDbcFile, TRUE, TRUE, FALSE)
+            // An implicit FoxPro open must allow structural tag changes without selecting the DBC.
+            VAR active := DbcManager.ActiveDatabase
+            TRY
+                IF RuntimeState.Dialect != XSharpDialect.FoxPro .OR. !Dbc.Open(cDbcFile, TRUE, FALSE, FALSE)
+                    Dbc.Open(cDbcFile, TRUE, TRUE, FALSE)
+                ENDIF
+            FINALLY
+                IF RuntimeState.Dialect == XSharpDialect.FoxPro
+                    DbcManager.Activate(active)
+                ENDIF
+            END TRY
             oDb := Dbc.FindDatabase(cDbcFile)
         ENDIF
         IF oDb != NULL
             VAR baseName := System.IO.Path.GetFileNameWithoutExtension(SELF:FileName)
-            VAR oTable := oDb:FindTable(System.IO.Path.GetFileName(baseName))
+            VAR oTable := oDb:FindTable(baseName)
+            // Logical names and DBF basenames can refer to different tables in the same DBC.
+            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. oTable != NULL .AND. ;
+                !String.Equals(DbcManager.ResolveTablePath(oDb, oTable, baseName), SELF:FullPath, StringComparison.OrdinalIgnoreCase)
+                oTable := DbTableFileSwap.FindRegistrationByPath(oDb, SELF:FullPath) ?? oTable
+                oTable:GetData()
+            ENDIF
             IF oTable == NULL .AND. !String.IsNullOrEmpty(SELF:Alias)
                 oTable := oDb:FindTable(SELF:Alias)
             ENDIF
@@ -403,13 +566,30 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         RETURN isOk
 
+    INTERNAL METHOD IsTemporaryIndex(fileName AS STRING) AS LOGIC
+        RETURN SELF:DeleteOnClose .AND. SELF:Exclusive .AND. SELF:GetType() == typeof(DBFVFP) .AND. ;
+            !SELF:IsTransactable .AND. SELF:IsStructuralIndex(fileName)
+
     OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
         LOCAL oResult AS OBJECT
         oResult := NULL
         BEGIN SWITCH nOrdinal
+        CASE DbInfo.DBI_ROLLBACK
+            oResult := SUPER:Info(nOrdinal, oNewValue)
+            IF !SELF:DrainRetiredMemos()
+                oResult := FALSE
+            ENDIF
+        CASE DbInfo.DBI_CANPUTREC WHEN SELF:_edits != NULL
+            oResult := FALSE
+        CASE DbInfo.DBI_CODEPAGE WHEN SELF:_Header:CodePage == DbfHeaderCodepage.CP_DBF_DOS_OLD
+            oResult := 0
         CASE DbInfo.DBI_ISTEMPORARY
             oResult := SELF:DeleteOnClose
-            IF oNewValue IS LOGIC VAR lValue
+            IF oNewValue IS LOGIC VAR lValue .AND. lValue != SELF:DeleteOnClose .AND. ;
+                !SELF:RejectStorageChange("DBI_ISTEMPORARY")
+                IF SELF:DeleteOnClose .AND. !lValue .AND. SELF:IsOpen
+                    SELF:PersistCursorFiles()
+                ENDIF
                 SELF:DeleteOnClose := lValue
             ENDIF
         OTHERWISE
@@ -425,21 +605,23 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         LOCAL lOk AS LOGIC
         LOCAL lMustReadNull AS LOGIC
         lMustReadNull := ! SELF:_BufferValid
-        IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:_RecCount
+        IF lMustReadNull .AND. !SELF:EoF .AND. SELF:RecNo <= SELF:NavigationCount
+            IF SELF:_edits != NULL .AND. SELF:ReadBufferRow(OUT VAR pending)
+                SELF:LoadRecordImage(pending:Image)
+                RETURN TRUE
+            ENDIF
             VAR txn := SELF:GetActiveTxnTable(FALSE)
-            IF txn != NULL .AND. txn:TryGetRecord(SELF:_RecNo, OUT VAR staged)
-                Array.Copy(staged, SELF:_RecordBuffer, SELF:_RecordLength)
-                SELF:_BufferValid := TRUE
-                SELF:_isValid := TRUE
-                SELF:_Deleted := (SELF:_RecordBuffer[0] == (BYTE)c'*')
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-                ENDIF
+            IF txn != NULL .AND. (SELF:_storageContext == NULL .OR. !SELF:HasPendingWriterRecord()) .AND. ;
+                    txn:TryGetRecord(SELF:_RecNo, OUT VAR staged)
+                SELF:LoadRecordImage(staged)
                 RETURN TRUE
             ENDIF
         ENDIF
         lOk := SUPER:_readRecord()
-        IF lOk .AND. SELF:_NullColumn != NULL .AND. lMustReadNull
+        IF !lOk .AND. DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+            SELF:_dbfError(Subcodes.ERDD_READ, Gencode.EG_READ, "DBFVFP.ReadRecord")
+        ENDIF
+        IF lOk .AND. SELF:_NullColumn != NULL .AND. (lMustReadNull .OR. !SELF:_BufferValid)
             SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
         ENDIF
         RETURN lOk
@@ -452,79 +634,22 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         IF SELF:CheckRecoveryPending()
             RETURN FALSE
         ENDIF
+        IF SELF:IsAttachedReader
+            RETURN SELF:_CheckReadOnlyWrite()
+        ENDIF
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, supplied)
 
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
-        IF SELF:_appendValues != NULL .OR. SELF:HasWriteRules
-            RETURN SELF:PrepareCheckedAppend(buffer)
+        IF SELF:_submittingAppend != NULL .OR. SELF:_appendValueAt != NULL .OR. SELF:_appendValues != NULL .OR. SELF:HasWriteRules
+            RETURN SELF:PrepareCheckedAppend(buffer, supplied)
         ENDIF
-        IF SELF:_defaultColumns == NULL
-            SELF:_defaultColumns := SELF:_Fields:OfType<DbfColumn>():Where({ column => ;
-                !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrEmpty(column:DefaultValue) }):ToArray()
-            IF SELF:_defaultColumns:Length != 0
-                SELF:_defaultBlocks := ICodeblock[]{SELF:_defaultColumns:Length}
-            ENDIF
+        IF !SELF:_hasDefaults:HasValue
+            SELF:_hasDefaults := SELF:_Fields:Any({ field => field != NULL .AND. !String.IsNullOrEmpty(field:DefaultValue) })
         ENDIF
-        IF SELF:_defaultColumns:Length == 0
-            RETURN buffer
-        ENDIF
-        LOCAL result := buffer AS BYTE[]
-        LOCAL memoBlocks := NULL AS List<INT>
-        VAR workareas := RuntimeState.DataSession
-        VAR previousArea := workareas:CurrentWorkareaNO
-        TRY
-            FOR LOCAL index := 0 AS INT TO SELF:_defaultColumns:Length - 1
-                VAR column := SELF:_defaultColumns[index]
-                IF supplied != NULL .AND. supplied:Invoke(column:Ordinal)
-                    LOOP
-                ENDIF
-                VAR block := SELF:_defaultBlocks[index]
-                IF block == NULL
-                    block := SELF:Compile(column:DefaultValue)
-                    IF block == NULL
-                        THROW Error{"Invalid default expression for " + column:Name}
-                    ENDIF
-                    SELF:_defaultBlocks[index] := block
-                ENDIF
-                VAR value := SELF:EvalBlock(block)
-                IF Object.ReferenceEquals(result, buffer)
-                    result := (BYTE[])buffer:Clone()
-                ENDIF
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:GetValue(result)
-                ENDIF
-                IF column:IsMemo .AND. value != NULL .AND. value != DBNull.Value
-                    value := SELF:AllocateStagedMemo(column, value, REF memoBlocks)
-                ENDIF
-                IF !column:PutValue(value, result)
-                    THROW Error{"Could not apply default to " + column:Name}
-                ENDIF
-                IF SELF:_NullColumn != NULL
-                    SELF:_NullColumn:PutValue(0, result)
-                    SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-                ENDIF
-            NEXT
-            IF SELF:_NullColumn != NULL .AND. !Object.ReferenceEquals(result, buffer)
-                SELF:_NullColumn:GetValue(result)
-            ENDIF
-            SELF:TrackMemoChanges(memoBlocks)
-            RETURN result
-        CATCH
-            IF SELF:_NullColumn != NULL
-                SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
-            ENDIF
-            IF memoBlocks != NULL .AND. SELF:_Memo IS FPTMemo VAR memo
-                FOREACH VAR blockNumber IN memoBlocks
-                    memo:DeleteBlock(blockNumber)
-                NEXT
-            ENDIF
-            THROW
-        FINALLY
-            workareas:CurrentWorkareaNO := previousArea
-        END TRY
+        RETURN IIF(SELF:_hasDefaults:Value, SELF:PrepareCheckedAppend(buffer, supplied), buffer)
 
     PUBLIC PROPERTY HasWriteRules AS LOGIC
         GET
@@ -545,15 +670,59 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         IF SELF:CheckRecoveryPending()
             RETURN FALSE
         ENDIF
+        IF SELF:IsAttachedReader
+            RETURN SELF:_CheckReadOnlyWrite()
+        ENDIF
         IF SELF:_ruleBuffer != NULL .OR. SELF:_validatingRule
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, NULL)
 
-    PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
-        IF SELF:_ruleBuffer != NULL .OR. SELF:_appendValues != NULL
+    // VALUES, MEMVAR, NAME and SELECT reject supplied keys before reserving counters.
+    METHOD IVfpAutoIncrement.CheckAutoIncrement(supplied AS Predicate<INT>) AS LOGIC
+        IF SELF:_autoIncError .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            VAR field := SELF:_SuppliedAutoIncrement(supplied)
+            RETURN field == NULL .OR. SELF:AllowGeneratedField(field)
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD AllowGeneratedField(field AS DbfColumn) AS LOGIC
+        IF SELF:_autoIncError
+            VAR name := field:ColumnName:ToUpperInvariant()
+            SELF:_dbfError(2088u, Gencode.EG_READONLY, "FIELDPUT", "Field " + name + " is read-only", FALSE)
+            RuntimeState.LastRddError:Data["DBFVFP.ReadOnlyField"] := name
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    PUBLIC METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
+        RETURN SELF:AppendValidatedValues(supplied, valueAt, FALSE, FALSE)
+
+    PRIVATE METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>, deleted AS LOGIC, csv AS LOGIC) AS LOGIC
+        SELF:CheckAppendRecursion()
+        SELF:_appendDeleted := deleted
+        SELF:_appendCsv := csv
+        SELF:_appendValueAt := valueAt
+        TRY
+            RETURN SELF:AppendWithSuppliedFields(FALSE, supplied)
+        FINALLY
+            SELF:_appendValueAt := NULL
+            SELF:_appendDeleted := FALSE
+            SELF:_appendCsv := FALSE
+        END TRY
+
+    PRIVATE METHOD CheckAppendRecursion() AS VOID
+        IF SELF:_ruleBuffer != NULL .OR. SELF:_appendValues != NULL .OR. SELF:_appendValueAt != NULL
             THROW Error{"Recursive append in a CHECK rule"}
         ENDIF
+        RETURN
+
+    PUBLIC METHOD AppendValues(assignments AS System.Action) AS LOGIC
+        IF !SELF:_CheckReadOnlyWrite() .OR. !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
+        SELF:CheckAppendRecursion()
         SELF:_appendValues := Dictionary<INT,OBJECT>{}
         TRY
             assignments()
@@ -562,23 +731,61 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             SELF:_appendValues := NULL
         END TRY
 
-    PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[]) AS BYTE[]
+    // Evaluate in declaration order against the new image, including earlier supplied values.
+    PRIVATE METHOD AppendValue(column AS DbfColumn, index AS INT, supplied AS Predicate<INT>, value OUT OBJECT) AS LOGIC
+        value := NULL
+        IF supplied != NULL .AND. supplied:Invoke(index)
+            IF SELF:_appendValueAt == NULL
+                RETURN FALSE
+            ENDIF
+            value := SELF:_appendValueAt:Invoke(index)
+        ELSEIF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT value)
+            RETURN TRUE
+        ELSEIF !SELF:_appendCsv .AND. !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
+            value := SELF:EvalRuleExpression(column:DefaultValue)
+        ELSE
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
+    PRIVATE METHOD PrepareCheckedAppend(buffer AS BYTE[], supplied AS Predicate<INT>) AS BYTE[]
         SELF:_ruleBuffer := (BYTE[])buffer:Clone()
+        IF SELF:_appendDeleted
+            SELF:_ruleBuffer[0] := (BYTE)c'*'
+        ENDIF
+        // Earlier field rules can read a memo before its block has been allocated.
+        SELF:_imageMemos := SELF:_submittingAppend?:Memos
         TRY
             FOR LOCAL index := 1 AS INT TO SELF:FieldCount
                 VAR column := (DbfColumn)SELF:_Fields[index - 1]
-                IF SELF:_appendValues != NULL .AND. SELF:_appendValues:TryGetValue(index, OUT VAR value)
+                IF SELF:_submittingAppend != NULL
+                    IF column:IsMemo
+                        SELF:StageRuleValue(column, SELF:_submittingAppend:Memos[index])
+                    ENDIF
+                    // Buffered fields were checked on assignment or when leaving the row.
+                    LOOP
+                ELSEIF column IS DbfAutoIncrementColumn .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                    IF SELF:_appendValueAt != NULL .AND. supplied(index) .AND. !SELF:AllowGeneratedField(column)
+                        THROW RuntimeState.LastRddError
+                    ENDIF
+                ELSEIF SELF:AppendValue(column, index, supplied, OUT VAR value)
+                    IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. !SELF:ValidAssignment(column, value)
+                        THROW RuntimeState.LastRddError
+                    ENDIF
                     SELF:StageRuleValue(column, value)
-                ELSEIF !(column IS DbfAutoIncrementColumn) .AND. !String.IsNullOrWhiteSpace(column:DefaultValue)
-                    SELF:StageRuleValue(column, SELF:EvalRuleExpression(column:DefaultValue))
                 ENDIF
-                SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+                IF !SELF:_appendDeleted
+                    SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
+                ENDIF
             NEXT
             SELF:CheckRecordRule()
             SELF:ValidateCandidateKeys(0)
             SELF:ValidateRestrictInsert(FALSE)
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
+            ENDIF
+            IF SELF:_submittingAppend != NULL .AND. SELF:_newMemoBlocks != NULL .AND. SELF:IsParticipatingInTransaction
+                DbCommitJournal.Probe("stage.memo", SELF:FullPath)
             ENDIF
             SELF:TrackMemoChanges(SELF:_newMemoBlocks)
             RETURN SELF:_ruleBuffer
@@ -590,6 +797,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             THROW
         FINALLY
             SELF:_ruleBuffer := NULL
+            SELF:_imageMemos := NULL
             SELF:_newMemoBlocks := NULL
             SELF:_oldMemoBlocks := NULL
         END TRY
@@ -655,7 +863,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
 
     PRIVATE METHOD CheckRecordRule() AS VOID
         VAR properties := SELF:RecordRuleProperties
-        IF properties != NULL
+        IF properties != NULL .AND. !(SELF:_ruleBuffer != NULL .AND. SELF:_ruleBuffer[0] == (BYTE)c'*')
             SELF:CheckRule(properties:GetValue<STRING>(DatabasePropertyType.RuleExpression), ;
                 properties:GetValue<STRING>(DatabasePropertyType.RuleText), SELF:Alias, 1583u)
         ENDIF
@@ -666,6 +874,16 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             RETURN NULL
         ENDIF
         USING VAR lease := operation
+        IF SELF:_edits != NULL .AND. SELF:MustForceRel
+            SELF:ResolveBufferRelation()
+        ENDIF
+        IF SELF:_imageMemos != NULL .AND. SELF:_imageMemos:TryGetValue(nFldPos, OUT VAR savedMemo)
+            RETURN savedMemo
+        ENDIF
+        IF SELF:_ruleBuffer == NULL .AND. SELF:_edits != NULL .AND. SELF:ReadBufferRow(OUT VAR row) .AND. ;
+                row:Memos != NULL .AND. row:Memos:TryGetValue(nFldPos, OUT VAR memoValue)
+            RETURN memoValue
+        ENDIF
         IF SELF:_ruleBuffer == NULL
             RETURN SUPER:GetValue(nFldPos)
         ENDIF
@@ -678,14 +896,14 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         VAR value := column:GetValue(SELF:_ruleBuffer)
         IF column:IsMemo .AND. value IS LONG VAR block
-            IF block > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
-                RETURN memo:DecodeValue(memo:_area:GetBlock(block))
+            IF SELF:_Memo IS FPTMemo VAR memo
+                RETURN memo:DecodeField(column, memo:_area:GetBlock(block), SELF:ReturnRawData)
             ENDIF
             RETURN column:BlankValue()
         ENDIF
         RETURN value
 
-    PRIVATE METHOD StageRuleValue(column AS DbfColumn, value AS OBJECT) AS VOID
+    PRIVATE METHOD StageRuleValue(column AS DbfColumn, value AS OBJECT, fromFile := FALSE AS LOGIC) AS VOID
         IF SELF:_NullColumn != NULL
             SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
         ENDIF
@@ -696,8 +914,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
                 ENDIF
                 SELF:_oldMemoBlocks:Add(previous)
             ENDIF
-            IF value != NULL .AND. value != DBNull.Value
-                value := SELF:AllocateStagedMemo(column, value, REF SELF:_newMemoBlocks)
+            IF fromFile .OR. (value != NULL .AND. value != DBNull.Value)
+                value := SELF:AllocateStagedMemo(column, value, REF SELF:_newMemoBlocks, fromFile)
+            ELSEIF !column:IsNullable .AND. SELF:_storageContext != NULL
+                value := 0
             ENDIF
         ENDIF
         IF !column:PutValue(value, SELF:_ruleBuffer)
@@ -708,13 +928,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         RETURN
 
-    PRIVATE METHOD AllocateStagedMemo(column AS DbfColumn, value AS OBJECT, blocks REF List<INT>) AS INT
-        IF !(SELF:_Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
-            THROW Error{"Could not write memo " + column:Name}
-        ENDIF
-        VAR bytes := IIF(column:IsBinary, (BYTE[])value, memo:EncodeValue(value))
-        // Preserve the published row's memo until this write passes validation.
-        VAR block := memo:_area:PutBlock(0, bytes)
+    PRIVATE METHOD AllocateStagedMemo(column AS DbfColumn, value AS OBJECT, blocks REF List<INT>, ;
+            fromFile := FALSE AS LOGIC) AS INT
+        VAR block := SELF:WriteMemoBlock(column, value, fromFile)
         IF block <= 0
             THROW Error{"Could not write memo " + column:Name}
         ENDIF
@@ -722,13 +938,14 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             blocks := List<INT>{}
         ENDIF
         blocks:Add(block)
-        DbCommitJournal.Probe("stage.memo", SELF:FullPath)
         RETURN block
 
     PRIVATE METHOD ReleaseRuleMemoBlocks(committed AS LOGIC) AS VOID
         IF SELF:_Memo IS FPTMemo VAR memo
             IF committed
-                IF !SELF:TrackMemoChanges(SELF:_newMemoBlocks, SELF:_oldMemoBlocks) .AND. SELF:_oldMemoBlocks != NULL
+                IF SELF:_memoPublicationHandled
+                    SELF:TrackMemoChanges(SELF:_newMemoBlocks)
+                ELSEIF !SELF:TrackMemoChanges(SELF:_newMemoBlocks, SELF:_oldMemoBlocks) .AND. SELF:_oldMemoBlocks != NULL
                     FOREACH VAR block IN SELF:_oldMemoBlocks
                         memo:DeleteBlock(block)
                     NEXT
@@ -741,7 +958,31 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         RETURN
 
+    PRIVATE METHOD ValidAssignment(column AS DbfColumn, value AS OBJECT) AS LOGIC
+        IF value == NULL .OR. value == DBNull.Value
+            IF !column:IsNullable
+                SELF:_dbfError(1581u, Gencode.EG_DATATYPE, "FIELDPUT", "Field does not accept null values.", FALSE)
+                RETURN FALSE
+            ENDIF
+        ELSEIF !(value IS STRING) .AND. ((column:FieldType == DbFieldType.Memo .AND. !(value IS BYTE[])) .OR. ;
+                (column:FieldType == DbFieldType.Character .AND. !(value IS CHAR)))
+            SELF:_dbfError(9u, Gencode.EG_DATATYPE, "FIELDPUT", "Data type mismatch.", FALSE)
+            RETURN FALSE
+        ENDIF
+        RETURN TRUE
+
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
+        IF SELF:_edits != NULL .AND. SELF:_appendValues == NULL .AND. SELF:_ruleBuffer == NULL
+            RETURN SELF:BufferChange(nFldPos, value)
+        ENDIF
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:_GetColumn(nFldPos) IS DbfColumn VAR field
+            IF field IS DbfAutoIncrementColumn
+                RETURN SELF:AllowGeneratedField(field)
+            ENDIF
+            IF !SELF:ValidAssignment(field, value)
+                RETURN FALSE
+            ENDIF
+        ENDIF
         // EditCore takes its own publication lease. Release it before an implicit
         // cascade transaction reserves this table for publication.
         IF SELF:_cascadeUpdate .AND. SELF:_cascade == NULL .AND. SELF:_ruleBuffer == NULL .AND. ;
@@ -766,32 +1007,48 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             IF SELF:HasWriteRules .AND. !SELF:EoF
                 RETURN SELF:EditRecord({ => SELF:PutValue(nFldPos, value) })
             ENDIF
-            IF !SELF:EoF .AND. SELF:HasMemo .AND. SELF:IsParticipatingInTransaction
-                VAR memoColumn := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
-                IF memoColumn != NULL .AND. memoColumn:IsMemo
-                    RETURN SELF:PutMemoInTransaction(memoColumn, value)
-                ENDIF
-            ENDIF
             RETURN SUPER:PutValue(nFldPos, value)
         ENDIF
+        RETURN SELF:PutRuleValue(nFldPos, value)
+
+    PRIVATE METHOD PutRuleValue(nFldPos AS LONG, value AS OBJECT, fromFile := FALSE AS LOGIC) AS LOGIC
         VAR column := SELF:_GetColumn(nFldPos) ASTYPE DbfColumn
         IF column == NULL
             RETURN FALSE
         ENDIF
         VAR previous := SELF:GetValue(nFldPos)
-        SELF:StageRuleValue(column, value)
-        IF !Object.Equals(previous, SELF:GetValue(nFldPos))
+        SELF:StageRuleValue(column, value, fromFile)
+        IF SELF:_ruleBuffer[0] != (BYTE)c'*' .AND. !Object.Equals(previous, SELF:GetValue(nFldPos))
             SELF:CheckRule(column:RuleExpression, column:RuleText, column:ColumnName, 1582u)
         ENDIF
         RETURN TRUE
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
-        IF SELF:_cascade == NULL .AND. SELF:_cascadeUpdate
-            RETURN SELF:RunCascade({ => SELF:EditCore(assignments) })
+        RETURN SELF:EditRecord(assignments, OUT NULL)
+
+    PRIVATE METHOD EditRecord(assignments AS System.Action, accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
+        IF !SELF:_CheckReadOnlyWrite()
+            RETURN FALSE
         ENDIF
-        RETURN SELF:EditCore(assignments)
+        IF SELF:_edits != NULL
+            RETURN SELF:BufferAssignments(assignments)
+        ENDIF
+        IF SELF:_cascade == NULL .AND. SELF:_cascadeUpdate
+            RETURN SELF:RunCascade({ => SELF:EditCore(assignments) }, OUT accepted)
+        ENDIF
+        TRY
+            RETURN SELF:EditCore(assignments, OUT accepted)
+        CATCH ex AS Exception
+            SELF:_ReportVfpWriteError(ex, "DBFVFP.EditRecord")
+            RETURN FALSE
+        END TRY
 
     PRIVATE METHOD EditCore(assignments AS System.Action) AS LOGIC
+        RETURN SELF:EditCore(assignments, OUT NULL)
+
+    PRIVATE METHOD EditCore(assignments AS System.Action, accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -807,9 +1064,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             RETURN FALSE
         ENDIF
         SELF:_ruleBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
-        LOCAL committed := FALSE AS LOGIC
         LOCAL publishing := FALSE AS LOGIC
-        VAR transactionRecord := IIF(SELF:IsParticipatingInTransaction, SELF:_CaptureReplaySnapshot(), NULL)
+        LOCAL saved := NULL AS VfpReplayRecordSnapshot
         LOCAL indexWrite := NULL AS IDisposable
         TRY
             assignments()
@@ -819,46 +1075,72 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             SELF:CheckRecordRule()
             indexWrite := SELF:_BeginAppendIndexWrite()
             SELF:ValidateCandidateKeys(SELF:RecNo)
-            IF SELF:_cascade == NULL
+            VAR deleting := SELF:_ruleBuffer[0] == (BYTE)c'*' .AND. SELF:_RecordBuffer[0] != (BYTE)c'*'
+            IF SELF:_cascade != NULL
+                SELF:_cascade:Collect(SELF, SELF:_RecordBuffer, IIF(deleting, NULL, SELF:_ruleBuffer))
+            ELSEIF deleting
+                SELF:ValidateParentRestriction(SELF:_riDeletes, FALSE)
+            ELSE
                 SELF:ValidateRestrictInsert(TRUE)
                 SELF:ValidateParentRestriction(SELF:_riUpdates, TRUE)
-            ELSE
-                SELF:_cascade:Collect(SELF, SELF:_RecordBuffer, SELF:_ruleBuffer)
             ENDIF
             VAR candidate := SELF:_ruleBuffer
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
             ENDIF
+            saved := SELF:_CaptureReplaySnapshot()
+            SELF:_recordWritten := FALSE
             IF !SELF:GoHot()
                 RETURN FALSE
             ENDIF
             publishing := TRUE
             Array.Copy(candidate, SELF:_RecordBuffer, candidate:Length)
+            SELF:_Deleted := candidate[0] == (BYTE)c'*'
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(candidate)
             ENDIF
-            committed := SELF:GoCold()
-            RETURN committed
+            RETURN SELF:PublishCheckedEdit(OUT accepted)
         CATCH ex AS Exception
             SELF:_ReportVfpWriteError(ex, "DBFVFP.EditRecord")
             RETURN FALSE
         FINALLY
-            indexWrite?:Dispose()
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
             ENDIF
-            IF !committed .AND. publishing .AND. transactionRecord != NULL
-                SELF:_Hot := FALSE
-                SELF:_RestoreRecordBufferAfterReplay(transactionRecord)
-                publishing := FALSE
+            TRY
+                IF !accepted .AND. publishing
+                    SELF:_Hot := FALSE
+                    SELF:_RestoreRecordBufferAfterReplay(saved)
+                    publishing := FALSE
+                ENDIF
+                IF accepted .OR. !publishing
+                    SELF:ReleaseRuleMemoBlocks(accepted)
+                ENDIF
+            FINALLY
+                SELF:_newMemoBlocks := NULL
+                SELF:_oldMemoBlocks := NULL
+                indexWrite?:Dispose()
+            END TRY
+        END TRY
+
+    // Keep record acceptance separate from later header, memo or unlock errors.
+    PRIVATE METHOD PublishCheckedEdit(accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
+        SELF:_recordWritten := FALSE
+        TRY
+            VAR ok := SELF:GoCold()
+            accepted := ok
+            RETURN ok
+        FINALLY
+            IF !SELF:IsParticipatingInTransaction .AND. SELF:_recordWritten
+                accepted := TRUE
+                IF SELF:_Hot
+                    SELF:_Hot := FALSE
+                    SELF:_bufferHeaderPending := TRUE
+                ENDIF
             ENDIF
-            IF committed .OR. !publishing
-                SELF:ReleaseRuleMemoBlocks(committed)
-            ENDIF
-            SELF:_newMemoBlocks := NULL
-            SELF:_oldMemoBlocks := NULL
         END TRY
 
     INTERNAL METHOD _ReportVfpWriteError(ex AS Exception, methodName AS STRING) AS VOID
@@ -878,6 +1160,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             subCode := Subcodes.ERDD_WRITE
         ENDIF
         SELF:_dbfError(ex, subCode, gencode, methodName, FALSE)
+        IF subCode == 1884u .AND. ex:Data["DBFVFP.CandidateTag"] IS STRING VAR tag
+            RuntimeState.LastRddError:Data["DBFVFP.CandidateTag"] := tag
+        ENDIF
         RETURN
 
     PROTECTED OVERRIDE METHOD IsPrimaryOrderTag(tagName AS STRING) AS LOGIC
@@ -912,21 +1197,54 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             SELF:oDbcTable:Indexes:Any({entry => String.Equals(entry:ObjectName, tag, StringComparison.OrdinalIgnoreCase) .AND. ;
                 entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
 
+    PRIVATE METHOD PrepareMaintenance(operation AS STRING, reindex := FALSE AS LOGIC) AS LOGIC
+        IF SELF:BufferMode >= 4
+            IF reindex
+                IF !SELF:TryValidatePendingRow()
+                    RETURN FALSE
+                ENDIF
+                IF SELF:_edits:Rows:Count == 0
+                    RETURN TRUE
+                ENDIF
+            ENDIF
+            SELF:_dbfError(1579u, Gencode.EG_UNSUPPORTED, operation, FALSE)
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:LeaveBufferRow()
+
     OVERRIDE METHOD Pack() AS LOGIC
         IF SELF:RejectTransactionCommand("DBFVFP.Pack")
+            RETURN FALSE
+        ENDIF
+        IF SELF:DeleteOnClose .AND. SELF:BufferMode < 4 .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            SELF:_dbfError(1115u, Gencode.EG_UNSUPPORTED, "DBFVFP.Pack", FALSE)
+            RETURN FALSE
+        ENDIF
+        IF !SELF:PrepareMaintenance("DBFVFP.Pack")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Pack()
 
     OVERRIDE METHOD Zap() AS LOGIC
-        IF SELF:RejectTransactionCommand("DBFVFP.Zap")
+        IF SELF:RejectTransactionCommand("DBFVFP.Zap") .OR. !SELF:PrepareMaintenance("DBFVFP.Zap")
             RETURN FALSE
         ENDIF
         RETURN SUPER:Zap()
 
     OVERRIDE METHOD OrderCreate(info AS DbOrderCreateInfo) AS LOGIC
-        IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate")
+        // INDEX ON passes CANDIDATE via OrdCondSet. Consume it even if this command fails.
+        IF SELF:OrderCondInfo:IsCandidate .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            SELF:OrderCondInfo:IsCandidate := FALSE
+            info:Candidate := TRUE
+        ENDIF
+        IF SELF:RejectTransactionCommand("DBFVFP.OrderCreate") .OR. !SELF:PrepareMaintenance("DBFVFP.OrderCreate")
             RETURN FALSE
+        ENDIF
+        IF !info:CatalogManaged .AND. SELF:IsDatabaseIndex(info:BagName)
+            IF !(info:Order IS STRING VAR tag) .OR. String.IsNullOrWhiteSpace(tag)
+                info:Order := CdxOrderBag.DefaultTagName(SELF:FullPath)
+            ENDIF
+            RETURN SELF:ChangeDatabaseIndex((STRING)info:Order, info)
         ENDIF
         VAR created := SUPER:OrderCreate(info)
         IF created .AND. !SELF:_Header:Version:IsVfp()
@@ -941,13 +1259,18 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         RETURN created
 
     PRIVATE METHOD EnsureStructuralIndex() AS VOID
-        IF !SELF:IsOpen .OR. SELF:oDbcTable == NULL .OR. ;
+        IF !SELF:IsOpen .OR. SELF:oDbcTable == NULL .OR. SELF:_indexList:Bags:Any({bag => bag:Structural}) .OR. ;
             (String.IsNullOrEmpty(SELF:oDbcTable:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey)) .AND. ;
-                !SELF:oDbcTable:Indexes:Any({entry => entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)})) .OR. ;
-            SELF:_indexList:Bags:Any({bag => bag:Structural})
+                !SELF:oDbcTable:Indexes:Any({entry => entry:Properties:GetValue<LOGIC>(DatabasePropertyType.IsUnique)}))
             RETURN
         ENDIF
-        SELF:OpenStructuralIndex()
+        // Opening each tag evaluates its expression on record one. Keep the caller's row.
+        VAR state := SELF:_GetState()
+        TRY
+            SELF:OpenStructuralIndex()
+        FINALLY
+            SELF:_SetState(state)
+        END TRY
         RETURN
 
     PRIVATE METHOD OpenStructuralIndex() AS VOID
@@ -960,17 +1283,44 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         RETURN
 
+    METHOD DropStagedKey(orderInfo AS DbOrderInfo) AS LOGIC
+        IF SELF:Shared .OR. SELF:IsDbcTable .OR. SELF:RejectTransactionCommand("DBFVFP.DropStagedKey")
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:DestroyOrder(orderInfo)
+
     OVERRIDE METHOD OrderDestroy(orderInfo AS DbOrderInfo) AS LOGIC
         IF SELF:RejectTransactionCommand("DBFVFP.OrderDestroy")
             RETURN FALSE
         ENDIF
-        IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag:Candidate
-            THROW Error{"Cannot remove a key constraint with an index command"}
+        LOCAL destroyed AS LOGIC
+        IF SELF:_indexList:FindOrder(orderInfo, OUT VAR tag) .AND. tag != NULL .AND. SELF:IsDatabaseIndex(tag:OrderBag:FullPath)
+            destroyed := SELF:ChangeDatabaseIndex(tag:OrderName, NULL)
+        ELSE
+            IF tag != NULL .AND. SELF:_storageContext == NULL .AND. tag:Candidate
+                THROW Error{"Cannot remove a key constraint with an index command"}
+            ENDIF
+            destroyed := SELF:DestroyOrder(orderInfo)
         ENDIF
+        IF destroyed .AND. SELF:_edits != NULL
+            SELF:_edits:Tag := NULL
+            SELF:_edits:Keys := NULL
+            SELF:_edits:Position := NULL
+            IF tag != NULL .AND. tag:Unique
+                FOREACH VAR row IN SELF:_edits:Rows:Values
+                    row:UniqueKeys?:Remove(tag)
+                NEXT
+            ENDIF
+        ENDIF
+        RETURN destroyed
+
+    PRIVATE METHOD DestroyOrder(orderInfo AS DbOrderInfo) AS LOGIC
         VAR destroyed := SUPER:OrderDestroy(orderInfo)
-        IF destroyed .AND. !SELF:_Header:Version:IsVfp()
+        IF destroyed .AND. (SELF:DeleteOnClose .OR. !SELF:_Header:Version:IsVfp())
             SELF:MarkDbfHeader(SELF:_FileName, FALSE)
-            SELF:InitializeVfpLocks()
+            IF !SELF:_Header:Version:IsVfp()
+                SELF:InitializeVfpLocks()
+            ENDIF
         ENDIF
         RETURN destroyed
 
@@ -1000,7 +1350,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
         ENDIF
         RETURN CandidateWriteLock{bag}
 
-    PRIVATE METHOD ValidateCandidateKeys(recordNumber AS DWORD) AS VOID
+    PRIVATE METHOD ValidateCandidateKeys(recordNumber AS DWORD, pending := NULL AS Predicate<DWORD>) AS VOID
         VAR bag := SELF:CandidateBag()
         IF bag != NULL
             VAR areas := RuntimeState.DataSession
@@ -1010,7 +1360,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
                 areas:CurrentWorkareaNO := SELF:Area
                 FOREACH VAR tag IN bag:Tags
                     IF tag:Candidate
-                        tag:ValidateCandidate(recordNumber)
+                        VAR key := tag:ValidateCandidate(recordNumber, pending)
+                        IF key != NULL .AND. pending != NULL .AND. SELF:_edits:Rows:Count > 1
+                            SELF:ValidatePendingCandidates(tag, key)
+                        ENDIF
                     ENDIF
                 NEXT
             FINALLY
@@ -1032,29 +1385,31 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpHeaderLock, IDbCatalogLink, I
             THROW Error{"A CHECK rule cannot move or flush its own record"}
         ENDIF
         IF !SELF:_Hot
-            RETURN SUPER:GoCold()
+            RETURN SELF:DrainRetiredMemos() .AND. SUPER:GoCold()
         ENDIF
         IF !SELF:IsParticipatingInTransaction
             IF SELF:_riWriteScope == NULL .AND. SELF:HasRiRules
                 RETURN SELF:GoColdWithRi()
             ENDIF
-            RETURN SUPER:GoCold()
+            RETURN SELF:GoColdPublication()
         ENDIF
         VAR transaction := SELF:GetActiveTxnTable(TRUE)
         VAR ownsScope := transaction:BeginOperation()
         LOCAL accepted := FALSE AS LOGIC
         TRY
-            accepted := SUPER:GoCold()
+            accepted := SELF:GoColdPublication()
             RETURN accepted
         FINALLY
             IF ownsScope
                 IF !accepted
                     // A subsequent unlock or reposition must not retry a rejected write.
-                    SELF:_Hot := FALSE
-                    SELF:_BufferValid := FALSE
+                    SELF:DiscardPendingTransactionRecord()
                     SELF:_InvalidateInputBuffer()
                 ENDIF
                 transaction:FinishOperation(accepted)
+                IF accepted .AND. SELF:HasOtherAreas
+                    SELF:PublishRecordChange()
+                ENDIF
             ENDIF
         END TRY
 

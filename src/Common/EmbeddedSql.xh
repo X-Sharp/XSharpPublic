@@ -1,0 +1,39 @@
+﻿// Licensed under the Apache License, Version 2.0.
+#ifndef XSHARP_EMBEDDEDSQL_XH
+#define XSHARP_EMBEDDEDSQL_XH
+#ifndef __DIALECT_FOXPRO__
+#command CREATE CURSOR <*clauses*> => __SqlCreateCursorCommon(<"udc">)
+#command CREATE TABLE <*clauses*> => __SqlCreateTableCommon(<"udc">)
+#command ALTER TABLE <*clauses*> => __SqlAlterTableCommon(<"udc">)
+#command DROP TABLE <(table)> => __SqlDropTableCommon(<"table">)
+
+#command INSERT INTO <(table)> FROM ARRAY <ArrayName> => __SqlInsertFromArrayCommon(<"table">, <ArrayName>)
+#command INSERT INTO <(table)> FROM NAME <ObjectName> => __SqlInsertFromObjectCommon(<"table">, <ObjectName>)
+#command INSERT INTO <(table)> FROM MEMVAR => __SqlInsertMemVarCommon(<"table">)
+
+#command SELECT <*selectbeforefrom*> FROM <*selectafterfrom*> => __SqlSelectCommon(<"udc">)
+
+#command UPDATE <*tableName*> SET <*setclauses*> => __SqlUpdateCommon(<"udc">)
+#command DELETE <*target*> FROM <*sources*> => __SqlDeleteCommon(<"udc">)
+#command DELETE FROM <*sources*> => __SqlDeleteCommon(<"udc">)
+
+// Keep VALUES expressions in the caller. Only names and SELECT text are resolved at runtime.
+#command INSERT INTO <(table)> <s:SELECT> <*query*> => ;
+    __SqlInsertSelectCommon(<"table">, NULL, <"s">+" "+<"query">)
+#command INSERT INTO <(table)> ( <fields,...> ) <s:SELECT> <*query*> => ;
+    __SqlInsertSelectCommon(<"table">, \<STRING\>{ <"fields"> }, <"s">+" "+<"query">)
+#command INSERT INTO ( <nameExpr> ) ( <fields,...> ) <s:SELECT> <*query*> => ;
+    __SqlInsertSelectCommon("(" + <"nameExpr"> + ")", \<STRING\>{ <"fields"> }, <"s">+" "+<"query">)
+#command INSERT INTO & <nameVar> [.] ( <fields,...> ) <s:SELECT> <*query*> => ;
+    __SqlInsertSelectCommon("&" + <"nameVar">, \<STRING\>{ <"fields"> }, <"s">+" "+<"query">)
+
+#command INSERT INTO <(table)> VALUES ( <values,...> ) => ;
+    __SqlInsertValuesCommon(<"table">, NULL, \<USUAL\>{ <values> })
+#command INSERT INTO <(table)> ( <fields,...> ) VALUES ( <values,...> ) => ;
+    __SqlInsertValuesCommon(<"table">, \<STRING\>{ <"fields"> }, \<USUAL\>{ <values> })
+#command INSERT INTO ( <nameExpr> ) ( <fields,...> ) VALUES ( <values,...> ) => ;
+    __SqlInsertValuesCommon("(" + <"nameExpr"> + ")", \<STRING\>{ <"fields"> }, \<USUAL\>{ <values> })
+#command INSERT INTO & <nameVar> [.] ( <fields,...> ) VALUES ( <values,...> ) => ;
+    __SqlInsertValuesCommon("&" + <"nameVar">, \<STRING\>{ <"fields"> }, \<USUAL\>{ <values> })
+#endif
+#endif

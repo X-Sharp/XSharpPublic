@@ -68,6 +68,40 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.False(IsBlank(DBNull.Value))
         END METHOD
 
+        // Every low-level function that takes a file handle (an INT64 in VFP): the handle must reach
+        // XSharp.Core as an IntPtr built with IntPtr{n}, otherwise a 32-bit program crashes. Values from VFP 9.
+        [Fact, Trait("Category", "File")];
+        METHOD FileHandleFunctionsTest() AS VOID
+            LOCAL cFile AS STRING
+            LOCAL nHandle AS INT64
+            cFile := Path.Combine(Path.GetTempPath(), "vfp_test_" + Guid.NewGuid():ToString("N") + ".txt")
+            TRY
+                nHandle := FCreate(cFile)
+                Assert.True(nHandle > 0)
+                Assert.Equal(7, FPutS(nHandle, "hello"))
+                Assert.Equal(5, FWrite(nHandle, "world"))
+                Assert.True(FFlush(nHandle))
+                Assert.Equal(12, FSeek(nHandle, 0, 2))
+                Assert.Equal(0, FSeek(nHandle, 0, 0))
+                Assert.False(FEof(nHandle))
+                Assert.Equal("hello", FGetS(nHandle))
+                Assert.Equal("wor", FRead(nHandle, 3))
+                Assert.False(FEof(nHandle))
+                Assert.Equal(3L, FChSize(nHandle, 3))
+                Assert.Equal(3, FSeek(nHandle, 0, 2))
+                Assert.True(FClose(nHandle))
+                nHandle := 0
+                Assert.Equal("hel", File.ReadAllText(cFile))
+            FINALLY
+                IF nHandle > 0
+                    FClose(nHandle)
+                ENDIF
+                IF File.Exists(cFile)
+                    File.Delete(cFile)
+                ENDIF
+            END TRY
+        END METHOD
+
         [Fact, Trait("Category", "File")];
         METHOD FCreateAndFOpenTest() AS VOID
             LOCAL cFile AS STRING
@@ -178,6 +212,38 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal(15, nSize)
         END METHOD
 
+        [Fact, Trait("Category", "DBF"), Trait("Suite", "EmbeddedSQL")];
+        METHOD AFieldsReadsRequestedArea() AS VOID
+            CREATE CURSOR field_source (id I AUTOINC NEXTVALUE 10 STEP 3, label C(12) NULL, data M NOCPTRANS)
+            CREATE CURSOR field_other (other I)
+            LOCAL ARRAY definitions[1]
+            Assert.Equal(3, (INT)AFields(definitions, "field_source"))
+            Assert.Equal("FIELD_OTHER", Alias():ToUpperInvariant())
+            Assert.Equal("I", (STRING)definitions[1, 2])
+            Assert.False((LOGIC)definitions[1, 6])
+            Assert.Equal(10, (INT)definitions[1, 17])
+            Assert.Equal(3, (INT)definitions[1, 18])
+            Assert.Equal("C", (STRING)definitions[2, 2])
+            Assert.True((LOGIC)definitions[2, 5])
+            Assert.True((LOGIC)definitions[3, 6])
+            USE IN field_other
+            USE IN field_source
+        END METHOD
+
+        [Fact, Trait("Category", "DBF")];
+        METHOD AFieldsNoCpTransMetadata() AS VOID
+            CREATE CURSOR field_flags (rawtxt C(10) NOCPTRANS, mm M NOCPTRANS, vb Q(8), bb W, vv V(12), num N(8,2))
+            LOCAL ARRAY definitions[1]
+            Assert.Equal(6, (INT)AFields(definitions))
+            Assert.Equal(18, (INT)ALen(definitions, 2))
+            FOR LOCAL row := 1 AS INT TO 6
+                Assert.Equal("CMQWVN":Substring(row - 1, 1), (STRING)definitions[row, 2])
+                Assert.Equal(row <= 2, (LOGIC)definitions[row, 6])
+                Assert.Equal(0, (INT)definitions[row, 18])
+            NEXT
+            USE IN field_flags
+        END METHOD
+
         [Fact, Trait("Category", "DBF")];
         METHOD TestAFieldsFunction() AS VOID
             CREATE CURSOR TestCursor (ID I, NAME C(25))
@@ -205,8 +271,9 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal("", cWaveSet)
 
             SET BELL ON
-            VAR lBellState := SET("BELL")
-            Assert.True(lBellState)
+            // As in VFP, SET("BELL") returns "ON" or "OFF"
+            VAR cBellState := SET("BELL")
+            Assert.Equal("ON", cBellState)
         END METHOD
 
         #pragma options ("undeclared", on)
@@ -215,10 +282,11 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             LOCAL cResult AS STRING
 
             #pragma warnings (9073, off) // Deliberately unresolved variable
-            cResult := __VfpVarType({ || SomeNonExistentVariable123 })
+            cResult := VarType(SomeNonExistentVariable123)
             Assert.Equal("U", cResult)
 
-            cResult := __VfpVarType({ || SomeNonExistentVariable123 }, .T.)
+            Assert.Throws<XSharp.Error>({ => @@VarType(SomeNonExistentVariable123) })
+            cResult := VarType(SomeNonExistentVariable123, .T.)
             #pragma warnings (9073, default)
             Assert.Equal("U", cResult)
         END METHOD

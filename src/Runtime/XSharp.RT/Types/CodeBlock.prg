@@ -135,5 +135,6 @@ PUBLIC CLASS XSharp._Codeblock INHERIT XSharp.Codeblock IMPLEMENTS IRtCodeblock
 
     /// <include file="XSharp.RT.Docs.xml" path="doc/_Codeblock.IsBlock/*" />
     PUBLIC PROPERTY IsBlock AS LOGIC GET _lIsBlock
+    INTERNAL PROPERTY InnerBlock AS ICodeblock GET _innerBlock
 END CLASS
 

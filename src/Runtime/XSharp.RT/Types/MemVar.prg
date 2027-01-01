@@ -13,6 +13,28 @@ USING System.Text
 USING System.Threading
 USING XSharp.Internal
 
+/// <exclude />
+SEALED CLASS XSharp.Internal.LocalLayout
+    INTERNAL PROPERTY Slots AS Dictionary<STRING, INT> AUTO GET PRIVATE SET
+
+    INTERNAL CONSTRUCTOR(names AS STRING[])
+        Slots := Dictionary<STRING, INT>{names:Length, StringComparer.OrdinalIgnoreCase}
+        FOREACH VAR name IN names
+            Slots:Add(name, Slots:Count)
+        NEXT
+        RETURN
+END CLASS
+
+// A frame belongs to one marked call. Only names and slot numbers are shared.
+INTERNAL STRUCTURE XSharp.LocalFrame
+    INTERNAL Accessor AS Func<INT, LOGIC, USUAL, USUAL>
+    INTERNAL Slots AS Dictionary<STRING, INT>
+    INTERNAL Writable AS LOGIC
+    INTERNAL Overrides AS Dictionary<INT, USUAL>
+    INTERNAL Snapshot AS ConcurrentDictionary<STRING, USUAL>
+    INTERNAL Updated AS LOGIC
+END STRUCTURE
+
 // Class that holds the memvars for a certain level on the callstack
 [DebuggerDisplay("{DebuggerDisplay(),nq}")];
 INTERNAL CLASS XSharp.MemVarLevel
@@ -25,10 +47,15 @@ INTERNAL CLASS XSharp.MemVarLevel
     INTERNAL PROPERTY Stack          AS STRING  AUTO
 #endif
 
-        PRIVATE  _localsUpdated AS LOGIC
+    PRIVATE _localsUpdated AS LOGIC
+    PRIVATE _frame AS XSharp.LocalFrame
+    PRIVATE _frames AS Stack<XSharp.LocalFrame>
         // We mark MemvarLevels declared in the runtime with TRUE
     INTERNAL CONSTRUCTOR (nDepth AS INT, lSystem AS LOGIC)
-        Variables   := ConcurrentDictionary<STRING, XSharp.MemVar>{StringComparer.OrdinalIgnoreCase}
+        // Only the shared public level needs storage before its first insertion.
+        IF nDepth == -1
+            SELF:EnsureVariables()
+        ENDIF
         Depth       := nDepth
         SystemLevel := lSystem
 #ifdef DEBUG
@@ -37,35 +64,41 @@ INTERNAL CLASS XSharp.MemVarLevel
         DataSession := NULL
         RETURN
 
+    PRIVATE METHOD EnsureVariables() AS VOID
+        IF Variables == NULL
+            Variables := ConcurrentDictionary<STRING, XSharp.MemVar>{StringComparer.OrdinalIgnoreCase}
+        ENDIF
+        RETURN
+
     INTERNAL METHOD Add(variable AS XSharp.MemVar) AS VOID
+        SELF:EnsureVariables()
         variable:Level := SELF
         Variables:TryAdd(variable:Name, variable)
         RETURN
 
     INTERNAL METHOD ContainsKey(cName AS STRING) AS LOGIC
-        RETURN Variables:ContainsKey(cName)
+        RETURN SELF:TryGetValue(cName, OUT VAR _)
 
     INTERNAL METHOD TryGetValue(cName AS STRING, oMemVar OUT XSharp.MemVar) AS LOGIC
-        RETURN Variables:TryGetValue(cName, OUT oMemVar )
+        oMemVar := NULL
+        RETURN Variables != NULL .AND. Variables:TryGetValue(cName, OUT oMemVar)
 
     INTERNAL METHOD Remove(cName AS STRING) AS LOGIC
-        RETURN Variables:TryRemove(cName, out var _)
+        RETURN Variables != NULL .AND. Variables:TryRemove(cName, OUT VAR _)
 
     INTERNAL PROPERTY SELF[Name AS STRING] AS XSharp.MemVar
     GET
-        IF Variables:TryGetValue(Name, OUT VAR oMemVar)
-            RETURN oMemVar
-        ENDIF
-        RETURN NULL
+        SELF:TryGetValue(Name, OUT VAR oMemVar)
+        RETURN oMemVar
     END GET
     END PROPERTY
 
-    INTERNAL PROPERTY Keys AS ICollection<STRING> GET Variables:Keys
+    INTERNAL PROPERTY Keys AS ICollection<STRING> GET Variables?:Keys ?? System.Array.Empty<STRING>()
 
     INTERNAL METHOD Clear() AS VOID STRICT
-        Variables:Clear()
+        Variables?:Clear()
 
-    INTERNAL PROPERTY Count AS INT GET Variables:Count
+    INTERNAL PROPERTY Count AS INT GET Variables?:Count ?? 0
 
     INTERNAL METHOD SetDataSession(oNewSession as XSharp.RDD.DataSession) AS VOID
         IF oNewSession != NULL
@@ -81,8 +114,59 @@ INTERNAL CLASS XSharp.MemVarLevel
         RETURN
 
 #region Locals support
-        // Set value for local and mark as 'updated'
-    INTERNAL METHOD UpdateLocal(cName AS STRING, uValue IN USUAL) AS VOID
+    INTERNAL METHOD EnterLocals(layout AS LocalLayout, accessor AS Func<INT, LOGIC, USUAL, USUAL>, writable AS LOGIC) AS VOID
+        // A single call on an empty level needs no saved frame.
+        IF _frame:Accessor != NULL .OR. Locals != NULL
+            IF _frames == NULL
+                _frames := Stack<XSharp.LocalFrame>{}
+            ENDIF
+            _frame:Snapshot := Locals
+            _frame:Updated := _localsUpdated
+            _frames:Push(_frame)
+            SELF:ClearLocals()
+            _frame := XSharp.LocalFrame{}
+        ENDIF
+        _frame:Slots := layout:Slots
+        _frame:Accessor := accessor
+        _frame:Writable := writable
+        RETURN
+
+    INTERNAL METHOD ExitLocals() AS VOID
+        IF _frames != NULL .AND. _frames:Count > 0
+            _frame := _frames:Pop()
+            Locals := _frame:Snapshot
+            _localsUpdated := _frame:Updated
+            _frame:Snapshot := NULL
+        ELSE
+            _frame := XSharp.LocalFrame{}
+            SELF:ClearLocals()
+        ENDIF
+        RETURN
+
+    PRIVATE METHOD FindSlot(name AS STRING, slot OUT INT) AS LOGIC
+        slot := -1
+        IF _frame:Slots == NULL
+            RETURN FALSE
+        ENDIF
+        IF String.Equals(name, "THIS", StringComparison.OrdinalIgnoreCase)
+            name := "SELF"
+        ENDIF
+        RETURN _frame:Slots:TryGetValue(name, OUT slot) .OR. ;
+            (String.Equals(name, "SELF", StringComparison.OrdinalIgnoreCase) .AND. _frame:Slots:TryGetValue("_THIS", OUT slot))
+
+    // A legacy snapshot published inside a live call takes precedence.
+    INTERNAL METHOD UpdateLocal(cName AS STRING, uValue IN USUAL, slot AS INT) AS VOID
+        IF slot >= 0
+            IF _frame:Writable
+                _frame:Accessor:Invoke(slot, TRUE, uValue)
+            ELSE
+                IF _frame:Overrides == NULL
+                    _frame:Overrides := Dictionary<INT, USUAL>{}
+                ENDIF
+                _frame:Overrides[slot] := uValue
+            ENDIF
+            RETURN
+        ENDIF
         SELF:SetLocal(cName, uValue)
         _localsUpdated  := TRUE
         RETURN
@@ -101,21 +185,25 @@ INTERNAL CLASS XSharp.MemVarLevel
         RETURN
 
         // find local and value returns TRUE when found (value could also be NIL !)
-    INTERNAL METHOD FindLocal(cName AS STRING, uValue OUT USUAL) AS LOGIC
-        if cName:ToLower() == "this"
-            cName := "SELF"
-        endif
-        IF Locals != NULL .AND. Locals:TryGetValue(cName, OUT uValue)
-            RETURN TRUE
-        ENDIF
-        if cName:ToLower() == "self"
-            cName := "_this"
-        endif
-        IF Locals != NULL .AND. Locals:TryGetValue(cName, OUT uValue)
-            RETURN TRUE
-        ENDIF
+    INTERNAL METHOD FindLocal(cName AS STRING, uValue OUT USUAL, slot OUT INT, readValue AS LOGIC) AS LOGIC
+        slot := -1 // A snapshot has no live slot.
         uValue := NIL
-        RETURN FALSE
+        IF Locals != NULL
+            IF String.Equals(cName, "THIS", StringComparison.OrdinalIgnoreCase)
+                cName := "SELF"
+            ENDIF
+            IF Locals:TryGetValue(cName, OUT uValue) .OR. ;
+                (String.Equals(cName, "SELF", StringComparison.OrdinalIgnoreCase) .AND. Locals:TryGetValue("_this", OUT uValue))
+                RETURN TRUE
+            ENDIF
+        ENDIF
+        IF !SELF:FindSlot(cName, OUT slot)
+            RETURN FALSE
+        ENDIF
+        IF readValue .AND. (_frame:Overrides == NULL .OR. !_frame:Overrides:TryGetValue(slot, OUT uValue))
+            uValue := _frame:Accessor:Invoke(slot, FALSE, NIL)
+        ENDIF
+        RETURN TRUE
 
         // Get local or NIL
     INTERNAL METHOD GetLocal(cName AS STRING) AS USUAL
@@ -125,6 +213,7 @@ INTERNAL CLASS XSharp.MemVarLevel
         RETURN NIL
 
     INTERNAL PROPERTY LocalsUpdated AS LOGIC GET _localsUpdated
+    // The legacy cleanup protocol must see only snapshots, even inside a live call.
     INTERNAL PROPERTY HasLocals     AS LOGIC GET Locals?:Count > 0
 #endregion
     INTERNAL METHOD DebuggerDisplay() AS STRING
@@ -264,21 +353,29 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
         return result
 
     /// <exclude />
-    STATIC PRIVATE METHOD CheckCurrent() AS MemVarLevel
-        IF MemVarLevels:Count() == 0 .OR. MemVarLevels:Peek():Depth < Depth
-            MemVarLevels:Push( MemVarLevel{ Depth , IsSystem} )
+    STATIC INTERNAL METHOD CheckCurrent() AS MemVarLevel
+        VAR state := Info
+        VAR levels := state:Levels
+        IF levels:Count > 0
+            VAR top := levels:Peek()
+            IF top:Depth >= state:Depth
+                RETURN top
+            ENDIF
         ENDIF
-        RETURN MemVarLevels:Peek()
+        VAR level := MemVarLevel{state:Depth, state:IsSystem}
+        levels:Push(level)
+        RETURN level
 
 
     /// <include file="XSharp.RT.Docs.xml" path="doc/MemVar.ReleasePrivates/*" />
     STATIC METHOD ReleasePrivates(nLevel AS INT) AS LOGIC
-        var current := CheckCurrent()
-        current:RestoreDataSession()
-        DO WHILE MemVarLevels:Count > 0 .AND. MemVarLevels:Peek():Depth >= nLevel
-            MemVarLevels:Pop()
+        // An unused scope has no level. Leave any enclosing session in place.
+        VAR state := Info
+        VAR levels := state:Levels
+        DO WHILE levels:Count > 0 .AND. levels:Peek():Depth >= nLevel
+            levels:Pop():RestoreDataSession()
         ENDDO
-        Depth --
+        state:Depth--
         RETURN TRUE
 
 
@@ -324,9 +421,9 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
             oMemVar := PublicFind(cName)
             IF oMemVar != NULL
                 Publics:Remove(oMemVar:Name)
-            ELSEIF LocalFind(cName, OUT VAR _ , OUT VAR oLevel)
+            ELSEIF LocalFind(cName, OUT VAR _ , OUT VAR oLevel, OUT VAR slot, FALSE)
                 wasLocal := TRUE
-                oLevel:UpdateLocal(cName, NIL)
+                oLevel:UpdateLocal(cName, NIL, slot)
             ENDIF
         ELSE
             LOCAL oLevel AS MemVarLevel
@@ -407,16 +504,17 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
 
 #region Locals
 
-    INTERNAL STATIC METHOD GetHigherLevelLocal(name AS STRING, startDepth AS LONG, uValue OUT USUAL,level OUT MemVarLevel) AS LOGIC
+    INTERNAL STATIC METHOD GetHigherLevelLocal(name AS STRING, startDepth AS LONG, uValue OUT USUAL, level OUT MemVarLevel, slot OUT INT, readValue AS LOGIC) AS LOGIC
         // Check for locals declared one level up. We do not count Levels created in the runtime
         //
         uValue := NIL
         level  := NULL
+        slot := -1
         FOREACH VAR previous IN MemVarLevels
             IF previous:Depth >= startDepth
                 LOOP
             ENDIF
-            IF previous:FindLocal(name, OUT uValue)
+            IF previous:FindLocal(name, OUT uValue, OUT slot, readValue)
                 level := previous
                 RETURN TRUE
             ENDIF
@@ -428,13 +526,12 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
 
 
     INTERNAL STATIC METHOD LocalFind(name AS STRING, uValue OUT USUAL, level OUT MemVarLevel) AS LOGIC
+        RETURN LocalFind(name, OUT uValue, OUT level, OUT VAR _, TRUE)
+
+    PRIVATE STATIC METHOD LocalFind(name AS STRING, uValue OUT USUAL, level OUT MemVarLevel, slot OUT INT, readValue AS LOGIC) AS LOGIC
         level := NULL
         VAR current := CheckCurrent()
-        IF current == NULL
-            uValue := NIL
-            RETURN FALSE
-        ENDIF
-        IF current:FindLocal(name, OUT uValue)
+        IF current:FindLocal(name, OUT uValue, OUT slot, readValue)
             level := current
             RETURN TRUE
         ENDIF
@@ -442,7 +539,7 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
         IF ! current:SystemLevel
             RETURN FALSE
         ENDIF
-        RETURN GetHigherLevelLocal(name, current:Depth, OUT uValue, OUT level)
+        RETURN GetHigherLevelLocal(name, current:Depth, OUT uValue, OUT level, OUT slot, readValue)
 
     INTERNAL STATIC METHOD ClearLocals() AS VOID
         VAR current := CheckCurrent()
@@ -469,7 +566,7 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
     INTERNAL STATIC METHOD LocalPut(name AS STRING, uValue IN USUAL) AS VOID
         VAR current := CheckCurrent()
         IF current != NULL
-            IF LocalFind(name, OUT VAR _ , OUT VAR level)
+            IF current:SystemLevel .AND. LocalFind(name, OUT VAR _, OUT VAR level, OUT VAR _, FALSE) .AND. level != current .AND. level:HasLocals
                 level:SetLocal(name, uValue)
             ENDIF
             current:SetLocal(name, uValue)
@@ -569,8 +666,8 @@ PRIVATE STATIC ThreadList := ThreadLocal< MemVarThreadInfo >{ {=> MemVarThreadIn
     /// <include file="XSharp.RT.Docs.xml" path="doc/MemVar._Put/*" />
     STATIC METHOD _Put(cName AS STRING, uValue AS USUAL) AS USUAL
         // Local takes precedence over private
-        IF LocalFind(cName, OUT VAR _, OUT VAR level)
-            level:UpdateLocal(cName, uValue)
+        IF LocalFind(cName, OUT VAR _, OUT VAR level, OUT VAR slot, FALSE)
+            level:UpdateLocal(cName, uValue, slot)
             RETURN uValue
         ENDIF
         LOCAL oMemVar AS XSharp.MemVar

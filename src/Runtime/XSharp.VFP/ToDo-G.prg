@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -19,13 +19,6 @@ FUNCTION GetCursorAdapter( cAlias )
     // RETURN NULL
 
 /// <summary>-- todo --</summary>
-/// <include file="VFPDocs.xml" path="Runtimefunctions/getnextmodified/*" />
-[FoxProFunction("GETNEXTMODIFIED", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Stub, FoxCriticality.High)];
-FUNCTION GetNextModified( nRecordNumber , uArea , lNoFire)
-    THROW NotImplementedException{}
-    // RETURN 0
-
-/// <summary>-- todo --</summary>
 /// <include file="VFPDocs.xml" path="Runtimefunctions/getobject/*" />
 [FoxProFunction("GETOBJECT", FoxFunctionCategory.ClassAndObject, FoxEngine.Interop, FoxFunctionStatus.Stub, FoxCriticality.High)];
 FUNCTION GetObject( uType , cClassName) AS OBJECT
@@ -38,5 +31,3 @@ FUNCTION GetObject( uType , cClassName) AS OBJECT
 FUNCTION GetResultSet( ) AS LONG
     THROW NotImplementedException{}
     // RETURN 0
-
-

@@ -20,6 +20,10 @@ BEGIN NAMESPACE VFPXPorterTest
             Assert.AreEqual( XSharpReferenceMode.NuGet, settings:XSharpReferences )
             Assert.AreEqual( "", settings:XSharpPackageVersion )
             Assert.AreEqual( SolutionFormat.Sln, settings:SolutionFormat )
+            // VFP programs are 32-bit
+            Assert.AreEqual( TargetPlatform.x86, settings:TargetPlatform )
+            // /fox2: arr = value fills the array, as in VFP
+            Assert.IsTrue( settings:FoxArraySupport )
 
         [TestMethod];
         METHOD ExplicitPackageVersionWins() AS VOID

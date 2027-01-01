@@ -45,6 +45,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string Date = "global::XSharp.__Date";
         internal const string Array = "global::XSharp.__Array";
         internal const string FoxArray = "global::XSharp.__FoxArray";
+        internal const string VfpException = "global::XSharp.VFP.Exceptions.Exception";
         internal const string Symbol = "global::XSharp.__Symbol";
         internal const string Psz = "global::XSharp.__Psz";
         internal const string Codeblock = "global::XSharp.Codeblock";
@@ -86,6 +87,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string InitClassMethod = "INITCLASS";
         internal const string AxitMethod = "AXIT";
         internal const string DoDefault = "DODEFAULT";
+        internal const string VarType = "VARTYPE";
+        internal const string Parameters = "PARAMETERS";
     }
     internal static class XSharpSpecialNames
     {
@@ -138,6 +141,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string ParenExprSuffix = "$ParenExpr$";
         internal const string XppStaticClassPrefix = "Xs$XppStaticClasses";
         internal const string ThisForm = "Xs$ThisForm";
+
+        internal const string ExitTryLabel = "Xs$ExitTry";
         internal const string FindForm = "FindForm";
         internal const string This = "Xs$This";
         internal const string FunctionsClass = "Functions";
@@ -169,6 +174,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string RTCompilerOptionFox3 = "CompilerOptionFox3";
         internal const string RTCompilerOptionOvf = "CompilerOptionOvf";
         internal const string AddObject = "AddObject";
+        internal const string FoxInitProperties = "_InitProperties";
         internal const string GetProperty = "_GetProperty";
         internal const string SetProperty = "_SetProperty";
 
@@ -236,12 +242,19 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string NIL = "_NIL";
         internal const string WrapRawExceptionVn = "._WrapRawException";
         internal const string WrapRawExceptionXs = ".WrapRawException";
+        internal const string InitLocalsLayout = "__InitLocalsLayout";
+        internal const string LocalsEnterLayout = "__LocalsEnterLayout";
+        internal const string LocalsExit = "__LocalsExit";
         internal const string LocalPut = "__LocalPut";
         internal const string LocalGet = "__LocalGet";
         internal const string LocalsUpdated = "__LocalsUpdated";
         internal const string LocalsClear = "__LocalsClear";
         internal const string HasLocals = "__HasLocals";
+        internal const string FoxCast = "__FoxCast";
+        internal const string VfpVarType = "__VfpVarType";
         internal const string FoxRedim = "__FoxRedim";
+        internal const string VfpException = "__VfpException";
+        internal const string VfpCatchWhen = "__VfpCatchWhen";
         internal const string FoxAssign = "__FoxAssign";
         internal const string FoxFillArray = "__FoxFillArray";
         internal const string FoxArrayAccess = "__FoxArrayAccess";
@@ -296,7 +309,6 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string StringAlloc = GlobalRT + ReservedNames.StringAlloc;
         internal const string PushWorkarea = GlobalRT + ReservedNames.PushWorkarea;
         internal const string PopWorkarea = GlobalRT + ReservedNames.PopWorkarea;
-        internal const string Evaluate = GlobalRT + ReservedNames.Evaluate;
         internal const string IVarGet = GlobalRT + ReservedNames.IVarGet;
         internal const string IVarPut = GlobalRT + ReservedNames.IVarPut;
         internal const string LocalPut = GlobalRT + ReservedNames.LocalPut;
@@ -304,6 +316,8 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string LocalsUpdated = GlobalRT + ReservedNames.LocalsUpdated;
         internal const string LocalsClear = GlobalRT + ReservedNames.LocalsClear;
         internal const string FoxRedim = GlobalVFP + ReservedNames.FoxRedim;
+        internal const string VfpException = GlobalVFP + ReservedNames.VfpException;
+        internal const string VfpCatchWhen = GlobalVFP + ReservedNames.VfpCatchWhen;
         internal const string TextOut = GlobalVFP + ReservedNames.TextOut;
     }
 

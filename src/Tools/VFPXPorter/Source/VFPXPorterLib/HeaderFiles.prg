@@ -32,6 +32,8 @@ CLASS HeaderFiles
     PROPERTY ExpandElif AS LOGIC AUTO := TRUE
     /// <summary>#IF calling a function becomes #IF .F. in the copied headers (XPorterSettings.DisableFunctionIf).</summary>
     PROPERTY DisableFunctionIf AS LOGIC AUTO := TRUE
+    /// <summary>Abbreviated VFP function names are expanded in the copied headers (XPorterSettings.ExpandAbbreviations).</summary>
+    PROPERTY ExpandAbbreviations AS LOGIC AUTO := TRUE
     // Output files created since the last TakeNewFiles()
     PRIVATE _newFiles AS List<STRING>
 
@@ -93,6 +95,9 @@ CLASS HeaderFiles
         ENDIF
         IF SELF:DisableFunctionIf
             CodeConverter.DisableFunctionIf( output )
+        ENDIF
+        IF SELF:ExpandAbbreviations
+            CodeConverter.ExpandFunctionAbbreviations( output, CodeConverter.VfpFunctions )
         ENDIF
         Directory.CreateDirectory( targetFolder )
         File.WriteAllLines( target, output, UTF8Encoding{ TRUE } )

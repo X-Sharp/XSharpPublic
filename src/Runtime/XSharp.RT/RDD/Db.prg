@@ -409,7 +409,8 @@ FUNCTION DbEval(cbExecute, cbForCondition, cbWhileCondition, nNext, nRecord, lRe
     TRY
         // Do not throw error when VoDb.Eval was aborted because of a FALSE condition returned
         // by the cbExecute block
-        VAR lOk := VoDb.Eval(cbExecute, cbForCondition, cbWhileCondition, nNext, nRecord, lRest)
+        VAR lOk := VoDb.Eval(cbExecute, cbForCondition, cbWhileCondition, nNext, nRecord, lRest, ;
+            !lNoOpt:IsNil .AND. (LOGIC)lNoOpt)
         IF ! lOk .and. RuntimeState.LastRddError != NULL
             DoError(__FUNCTION__)
         ENDIF

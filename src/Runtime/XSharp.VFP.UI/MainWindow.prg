@@ -94,10 +94,26 @@ BEGIN NAMESPACE XSharp.VFP.UI
 
 		// ── Forms collection ──────────────────────────────────────────────────
 		/// <summary>
-		/// Returns the live <see cref="Form"/> at VFP 1-based position <paramref name="i"/> in the registered-forms list. Equivalent to VFP <c>_Screen.Forms(i)</c>.
+		/// The live forms, like VFP <c>_Screen.Forms</c>: <c>FOR EACH oForm IN _Screen.Forms</c>, <c>_Screen.Forms[i]</c> (1-based),
+		/// <c>_Screen.Forms.Count</c>. Late bound code can also write <c>_Screen.Forms(i)</c>.
 		/// </summary>
-		PUBLIC METHOD Forms( i AS INT ) AS Form
-			RETURN SELF:_Forms[ i - 1 ]
+		PROPERTY Forms AS FormsCollection GET FormsCollection{ SELF:_Forms }
+
+		/// <summary>
+		/// The active form, like VFP <c>_Screen.ActiveForm</c>: the active MDI child, else the active VFP form of the
+		/// application; NULL when there is none. Hides the static <see cref="System.Windows.Forms.Form.ActiveForm"/>.
+		/// </summary>
+		NEW PROPERTY ActiveForm AS Form
+			GET
+				IF SELF:ActiveMdiChild IS Form VAR mdiChild
+					RETURN mdiChild
+				ENDIF
+				IF System.Windows.Forms.Form.ActiveForm IS Form VAR active .AND. active != SELF
+					RETURN active
+				ENDIF
+				RETURN NULL
+			END GET
+		END PROPERTY
 
 		/// <summary>
 		/// Number of forms currently registered with this window. Equivalent to VFP <c>_Screen.FormCount</c>.
@@ -175,4 +191,31 @@ BEGIN NAMESPACE XSharp.VFP.UI
             RETURN NULL
 
 	END CLASS
+
+	/// <summary>
+	/// The VFP <c>_Screen.Forms</c> collection: a 1-based, read-only view of the live forms.
+	/// </summary>
+	CLASS FormsCollection IMPLEMENTS IEnumerable<Form>
+		PRIVATE _list AS List<Form>
+
+		CONSTRUCTOR( list AS List<Form> )
+			SELF:_list := list
+			RETURN
+
+		/// <summary>The form at VFP 1-based position <paramref name="i"/>.</summary>
+		PROPERTY SELF[ i AS INT ] AS Form GET SELF:_list[ i - 1 ]
+
+		/// <summary>Number of forms (VFP <c>_Screen.FormCount</c>).</summary>
+		PROPERTY Count AS INT GET SELF:_list:Count
+
+		/// <inheritdoc />
+		PUBLIC METHOD GetEnumerator() AS IEnumerator<Form>
+			// a copy: a form closed inside the loop must not break the enumeration
+			RETURN List<Form>{ SELF:_list }:GetEnumerator()
+
+		/// <inheritdoc />
+		METHOD System.Collections.IEnumerable.GetEnumerator() AS System.Collections.IEnumerator
+			RETURN SELF:GetEnumerator()
+	END CLASS
+
 END NAMESPACE // XSharp.VFP.UI

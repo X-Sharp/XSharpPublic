@@ -276,8 +276,6 @@ namespace XSharp.MacroCompiler.Preprocessor
                 case XSharpLexer.INTERPOLATED_STRING_CONST:
                 case XSharpLexer.INCOMPLETE_STRING_CONST:
                 case XSharpLexer.TEXT_STRING_CONST:
-// TODO nvk
-// case TokenType.BRACKETED_STRING_CONST:
                     return true;
             }
             return false;

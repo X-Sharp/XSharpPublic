@@ -228,6 +228,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 			VAR Ok := SUPER:Read()
             System.Diagnostics.Debug.Assert (SELF:PageType:HasFlag(CdxPageType.Leaf))
             IF Ok
+                // A restored tag directory can have the same key count but different page numbers.
+                SELF:_leaves := NULL
                 SELF:_getValues()
             ENDIF
             RETURN Ok

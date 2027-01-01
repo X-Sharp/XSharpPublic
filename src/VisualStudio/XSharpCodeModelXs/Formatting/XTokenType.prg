@@ -337,6 +337,7 @@ ENUM XTokenType AS SHORT
     MEMBER @@PP_first:= XSharpLexer.PP_FIRST
     MEMBER @@PP_command:= XSharpLexer.PP_COMMAND
     MEMBER @@PP_define:= XSharpLexer.PP_DEFINE
+    MEMBER @@PP_elif:= XSharpLexer.PP_ELIF
     MEMBER @@PP_else:= XSharpLexer.PP_ELSE
     MEMBER @@PP_endif:= XSharpLexer.PP_ENDIF
     MEMBER @@PP_endregion:= XSharpLexer.PP_ENDREGION

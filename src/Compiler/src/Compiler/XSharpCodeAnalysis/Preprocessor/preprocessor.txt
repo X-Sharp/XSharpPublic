@@ -1,5 +1,9 @@
 Preprocessor specs
 
+Conditional compilation supports #if <expression>, #ifdef <identifier>, and
+#ifndef <identifier>, followed by any number of #elif <expression> branches,
+an optional #else, and #endif. Only the first matching branch is included;
+expressions in later branches or inactive enclosing blocks are not evaluated.
 
 #command LHS   => RHS
 #translate LHS => RHS

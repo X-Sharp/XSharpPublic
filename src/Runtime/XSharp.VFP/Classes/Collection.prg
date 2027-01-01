@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -14,10 +14,12 @@ USING System.Text
 BEGIN NAMESPACE XSharp.VFP
 
     CLASS Collection INHERIT VFP.Abstract IMPLEMENTS  IEnumerable
-        PRIVATE aItems AS List<OBJECT>
-        PRIVATE aDict  AS SortedList<STRING, OBJECT>
+        // The items and their keys, in the order of the collection (the order of Add(), or Before/After).
+        // aKeys is NULL for a collection without keys. Like in VFP, the first Add() decides whether the
+        // collection uses keys; after Remove(-1) the collection is empty and can be used either way again.
+        PRIVATE aItems := List<OBJECT>{} AS List<OBJECT>
+        PRIVATE aKeys  AS List<STRING>
         PRIVATE nKeySort := CollectionSort.IndexAscending AS CollectionSort
-        PRIVATE PROPERTY Initialized as LOGIC GET aItems != NULL_OBJECT .OR. aDict != NULL_OBJECT
         PROPERTY KeySort AS LONG
             GET
                 RETURN nKeySort
@@ -44,204 +46,110 @@ BEGIN NAMESPACE XSharp.VFP
         METHOD AddObject(oValue AS OBJECT, cKey := "" AS STRING, oBefore := NIL AS USUAL, oAfter:= NIL AS USUAL) AS LOGIC
             RETURN SELF:Add(oValue, cKey, oBefore, oAfter)
 
+        /// <summary>Add an item, optionally with a key, at the end or before/after an item (an index or a key).</summary>
         METHOD Add(oValue AS OBJECT, cKey := "" AS STRING, oBefore := NIL AS USUAL, oAfter:= NIL AS USUAL) AS LOGIC
-            LOCAL nPos      AS LONG
-            IF !Initialized
-                IF !String.IsNullOrEmpty(cKey)
-                    aDict   := SortedList<STRING, OBJECT>{}
-                    aDict:Add(cKey, oValue)
-                ELSE
-                    aItems := List<OBJECT>{}
-                    aItems:Add(oValue)
+            LOCAL nPos AS LONG
+            LOCAL lHasKey := ! String.IsNullOrEmpty(cKey) AS LOGIC
+            IF aItems:Count == 0
+                aKeys := IIF(lHasKey, List<STRING>{}, NULL)
+            ELSEIF aKeys != NULL
+                IF ! lHasKey
+                    THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_MISSING_KEY)}
                 ENDIF
-            ELSE
-                IF aDict != NULL_OBJECT
-                    IF String.IsNullOrEmpty(cKey)
-                        // Error
-                        THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_MISSING_KEY)}
-                    ELSE
-                        // The dictionary is sorted, so forget about before or after
-                        IF aDict:ContainsKey(cKey)
-                            THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_DUPLICATE_KEY, cKey)}
-                        ELSE
-                            aDict:Add(cKey, oValue)
-                        ENDIF
-                    ENDIF
-                ELSE
-                    IF !String.IsNullOrEmpty(cKey)
-                        THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_NO_KEY_ALLOWED)}
-                    ELSE
-                        DO CASE
-                        CASE IsNil(oBefore) .AND. IsNil(oAfter)
-                            aItems:Add(oValue)
-                        CASE IsNumeric(oBefore) .AND. IsNil(oAfter)
-                            nPos := (LONG) oBefore
-                            IF nPos <= aItems:Count
-                                aItems:Insert(nPos-1, oValue)
-                            ELSE
-                                aItems:Add(oValue)
-                            ENDIF
-                        CASE IsNil(oBefore) .AND. IsNumeric(oAfter)
-                            nPos := (LONG) oAfter
-                            IF nPos < aItems:Count
-                                aItems:Insert(nPos+1, oValue)
-                            ELSE
-                                aItems:Add(oValue)
-                            ENDIF
-                        OTHERWISE
-                             THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_INVALID_BEFORE_AFTER)}
-                        END CASE
-                    ENDIF
-                ENDIF
+            ELSEIF lHasKey
+                THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_NO_KEY_ALLOWED)}
             ENDIF
-    		RETURN TRUE
-    	END METHOD
+            IF lHasKey .AND. aKeys:Contains(cKey)
+                THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_DUPLICATE_KEY, cKey)}
+            ENDIF
+            DO CASE
+            CASE IsNil(oBefore) .AND. IsNil(oAfter)
+                nPos := aItems:Count
+            CASE IsNil(oAfter)
+                nPos := SELF:_FindPosition(oBefore, "Before") - 1
+            CASE IsNil(oBefore)
+                nPos := SELF:_FindPosition(oAfter, "After")
+            OTHERWISE
+                THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_INVALID_BEFORE_AFTER)}
+            END CASE
+            aItems:Insert(nPos, oValue)
+            IF aKeys != NULL
+                aKeys:Insert(nPos, cKey)
+            ENDIF
+            RETURN TRUE
+        END METHOD
 
-    PROPERTY Count AS LONG
-        GET
-            IF SELF:Initialized
-			    IF SELF:aItems != NULL
-				    RETURN aItems:Count
-			    ELSE
-				    RETURN aDict:Count
-                ENDIF
-            ENDIF
-            RETURN 0
-		END GET
-    END PROPERTY
+        PROPERTY Count AS LONG GET aItems:Count
 
-    METHOD Item(oKey AS USUAL) AS OBJECT
-        LOCAL nPos AS LONG
-        LOCAL cKey AS STRING
-        IF !SELF:Initialized
-            THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_MEMBER_NOT_FOUND,"Item",oKey)}
-        ENDIF
-        IF IsNumeric(oKey)
-            nPos := (LONG) oKey
-            IF nPos > 0 .AND. nPos <= aItems:Count
-                RETURN aItems[nPos-1]
-            ELSE
-                THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_INCORRECT_INDEX)}
+        /// <summary>The item at a position (1 based, in the order of the collection) or with a key.</summary>
+        METHOD Item(oKey AS USUAL) AS OBJECT
+            RETURN aItems[SELF:_FindPosition(oKey, "Item") - 1]
+
+        /// <summary>Remove the item at a position or with a key; Remove(-1) removes all items.</summary>
+        METHOD Remove(oKey AS USUAL) AS LOGIC
+            IF IsNumeric(oKey) .AND. (LONG) oKey == -1
+                aItems:Clear()
+                aKeys := NULL
+                RETURN TRUE
             ENDIF
-        ELSEIF IsString(oKey)
-            IF aDict != NULL
-                cKey := (STRING) oKey
-                IF aDict:ContainsKey(cKey)
-                    RETURN aDict[cKey]
-                ELSE
-                    THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_MEMBER_NOT_FOUND, "Key", "'"+cKey+"'")}
+            VAR nPos := SELF:_FindPosition(oKey, "Remove") - 1
+            aItems:RemoveAt(nPos)
+            IF aKeys != NULL
+                aKeys:RemoveAt(nPos)
+            ENDIF
+            RETURN TRUE
+
+        /// <summary>GetKey(nIndex) returns the key of the item at that position ("" when there is none);
+        /// GetKey(cKey) returns the position of the item with that key (0 when there is none).</summary>
+        PUBLIC METHOD GetKey(uKey AS USUAL) AS OBJECT
+            IF IsNumeric(uKey)
+                VAR nPos := (LONG) uKey
+                IF aKeys != NULL .AND. nPos >= 1 .AND. nPos <= aKeys:Count
+                    RETURN aKeys[nPos - 1]
                 ENDIF
-            ELSE
-                THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_NOT_INDEXED_BY_KEY)}
+                RETURN ""
+            ELSEIF IsString(uKey)
+                IF aKeys != NULL
+                    RETURN aKeys:IndexOf((STRING) uKey) + 1
+                ENDIF
+                RETURN 0
             ENDIF
-        ELSE
             THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_INCORRECT_KEYTYPE)}
-        ENDIF
 
-    PUBLIC METHOD IEnumerable.GetEnumerator() AS IEnumerator
-        IF aDict != NULL
-            SWITCH SELF:nKeySort
-            CASE CollectionSort.IndexAscending
-                VAR aTemp := SortedList<OBJECT, OBJECT>{ }
-                FOREACH VAR oItem IN SELF:aDict
-                    aTemp:Add(oItem:Value, oItem:Value)
-                NEXT
-                RETURN CollectionEnumerator<OBJECT>{aTemp:GetEnumerator()}
-
-            CASE CollectionSort.IndexDescending
-                VAR aTemp := SortedList<OBJECT, OBJECT>{ ReversedComparer<OBJECT>{}}
-                FOREACH VAR oItem IN SELF:aDict
-                    aTemp:Add(oItem:Value, oItem:Value)
-                NEXT
-                RETURN CollectionEnumerator<OBJECT>{aTemp:GetEnumerator()}
-
-            CASE CollectionSort.KeyAscending
-                RETURN CollectionEnumerator<STRING>{aDict:GetEnumerator()}
-            CASE CollectionSort.KeyDescending
-                VAR aTemp := SortedList<STRING, OBJECT>{ ReversedComparer<STRING>{}}
-                FOREACH VAR oItem IN SELF:aDict
-                    aTemp:Add(oItem:Key, oItem:Value)
-                NEXT
-                RETURN CollectionEnumerator<STRING>{aTemp:GetEnumerator()}
-            END SWITCH
-        ELSE
-            SWITCH SELF:nKeySort
-            CASE CollectionSort.IndexAscending
-                RETURN aItems:GetEnumerator()
-            CASE CollectionSort.IndexDescending
-                VAR aTemp := List<OBJECT>{}
-                aTemp:AddRange(aItems)
-                aTemp:Reverse()
-                RETURN aTemp:GetEnumerator()
-            CASE CollectionSort.KeyAscending
-                VAR aTemp := List<Object>{ }
-                FOREACH VAR oItem IN SELF:aItems
-                    aTemp:Add(oItem)
-                NEXT
-                RETURN aTemp:GetEnumerator()
-            CASE CollectionSort.KeyDescending
-                VAR aTemp := List<Object>{}
-                FOREACH VAR oItem IN SELF:aItems
-                    aTemp:Add(oItem)
-                NEXT
-                aTemp:Reverse()
-                RETURN aTemp:GetEnumerator()
-            END SWITCH
-        ENDIF
-        RETURN NULL
-
-    PUBLIC METHOD GetKey(uKey AS USUAL) AS OBJECT
-        LOCAL nPos AS LONG
-        LOCAL oKey AS OBJECT
-        IF ! SELF:Initialized
-            RETURN 0
-        ENDIF
-        oKey := uKey
-        IF aDict != NULL_OBJECT
-            VAR nHash := oKey:GetHashCode()
-            FOREACH VAR oPair IN aDict
-                VAR oItem := oPair:Value
-                IF oItem:GetHashCode() == nHash .AND. Object.Equals(oItem, oKey)
-                    RETURN oPair:Key
+        /// The 1 based position of an index or a key, or an error when it does not match an item.
+        PRIVATE METHOD _FindPosition(oKey AS USUAL, cWhat AS STRING) AS LONG
+            LOCAL nPos AS LONG
+            IF IsNumeric(oKey)
+                nPos := (LONG) oKey
+            ELSEIF IsString(oKey)
+                IF aKeys == NULL
+                    THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_NOT_INDEXED_BY_KEY)}
                 ENDIF
-            NEXT
-        ELSEIF IsNumeric(uKey)
-            nPos := -1
-            VAR nHash := oKey:GetHashCode()
-            FOREACH VAR oItem IN aItems
-                nPos++
-                IF oItem:GetHashCode() == nHash .AND. Object.Equals(oItem, oKey)
-                    RETURN nPos
-                ENDIF
-            NEXT
-        ENDIF
-        RETURN 0
+                nPos := aKeys:IndexOf((STRING) oKey) + 1     // case sensitive, like VFP
+            ELSE
+                THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_INCORRECT_KEYTYPE)}
+            ENDIF
+            IF nPos < 1 .OR. nPos > aItems:Count
+                THROW Exception{__VfpStr(VFPErrors.VFP_COLLECTION_MEMBER_NOT_FOUND, cWhat, oKey)}
+            ENDIF
+            RETURN nPos
 
-
-    INTERNAL CLASS CollectionEnumerator<T>  IMPLEMENTS  IEnumerator
-        PRIVATE oEnum AS IEnumerator<KeyValuePair<T, OBJECT>>
-        CONSTRUCTOR(oEnumerator AS IEnumerator<KeyValuePair<T, OBJECT> >)
-            SELF:oEnum :=oEnumerator
-            RETURN
-        PROPERTY Current AS OBJECT
-        GET
-            VAR oValue := oEnum:Current
-            RETURN oValue:Value
-            END GET
-    END PROPERTY
-        METHOD MoveNext AS LOGIC
-            RETURN oEnum:MoveNext()
-        METHOD Reset AS VOID
-            oEnum:Reset()
-            RETURN
-    END CLASS
-    INTERNAL CLASS ReversedComparer<T> IMPLEMENTS IComparer<T>
-        PRIVATE oCompare AS IComparer<T>
-        CONSTRUCTOR()
-            oCompare := System.Collections.Generic.Comparer<T>.Default
-        METHOD Compare(x AS T, y AS T) AS LONG
-            RETURN oCompare:Compare(x,y) * -1
-    END CLASS
+        /// FOR EACH follows KeySort: 0 the order of the collection, 1 the reverse order,
+        /// 2 ascending keys, 3 descending keys (without keys: the order of the collection and its reverse).
+        PUBLIC METHOD IEnumerable.GetEnumerator() AS IEnumerator
+            LOCAL aOrder AS List<LONG>
+            aOrder := Enumerable.Range(0, aItems:Count):ToList()
+            IF aKeys != NULL .AND. nKeySort >= CollectionSort.KeyAscending
+                aOrder:Sort( { x AS LONG, y AS LONG => String.CompareOrdinal(aKeys[x], aKeys[y]) } )
+            ENDIF
+            IF nKeySort == CollectionSort.IndexDescending .OR. nKeySort == CollectionSort.KeyDescending
+                aOrder:Reverse()
+            ENDIF
+            VAR aResult := List<OBJECT>{aItems:Count}
+            FOREACH VAR nPos IN aOrder
+                aResult:Add(aItems[nPos])
+            NEXT
+            RETURN aResult:GetEnumerator()
 
     INTERNAL ENUM CollectionSort
         MEMBER IndexAscending := 0

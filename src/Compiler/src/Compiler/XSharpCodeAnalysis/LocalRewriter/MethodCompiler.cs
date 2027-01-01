@@ -85,7 +85,8 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
             if (xnode is XSharpParser.IMemberContext iec)
             {
-                 body = LocalRewriter.RemoveUnusedVars(iec.Data, body, diagnostics);
+                body = LocalRewriter.RemoveUnusedVars(iec.Data, body, diagnostics);
+                body = CallerLocalRewriter.Rewrite(method, body, methodOrdinal, compilationState, diagnostics);
             }
 
             return body;

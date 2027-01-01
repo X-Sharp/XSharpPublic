@@ -185,40 +185,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// <c>RuntimeState.LastRddError</c>).</returns>
         STATIC METHOD AddTable(cFileName AS STRING, cLongName AS STRING) AS LOGIC
             DbTransactionManager.ThrowIfInTransaction("ADD TABLE")
-            // Resolve extension + full path before reading field names
-            IF String.IsNullOrEmpty(System.IO.Path.GetExtension(cFileName))
-                cFileName := System.IO.Path.ChangeExtension(cFileName, ".DBF")
-            ENDIF
-            cFileName := System.IO.Path.GetFullPath(cFileName)
-            IF ! System.IO.File.Exists(cFileName)
-                Fail(Error{"ADD TABLE: file not found: " + cFileName})
-                RETURN FALSE
-            ENDIF
-
-            // Open the DBF briefly to read physical field names, then close it.
-            // The full overload below will open it again for the actual DBC work.
-            LOCAL aFieldNames := List<STRING>{} AS List<STRING>
-            LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
-            TRY
-                IF CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_RDTBL_", FALSE, FALSE)
-                    TRY
-                        LOCAL oRddTmp := NULL AS OBJECT
-                        IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddTmp) .AND. oRddTmp IS IRdd VAR oRdd
-                            FOR LOCAL nFld := 1 TO oRdd:FieldCount
-                                aFieldNames:Add(oRdd:FieldName(nFld))
-                            NEXT
-                        ENDIF
-                    FINALLY
-                        CoreDb.CloseArea()
-                    END TRY
-                ENDIF
-            FINALLY
-                IF savedArea > 0
-                    CoreDb.Select(savedArea, OUT NULL)
-                ENDIF
-            END TRY
-
-            RETURN AddTable(cFileName, cLongName, aFieldNames)
+            RETURN AddTable(cFileName, cLongName, NULL, FALSE)
 
         /// <summary>
         /// Implements VFP <c>ADD TABLE</c> / <c>CREATE TABLE</c> DBC registration,
@@ -269,73 +236,103 @@ BEGIN NAMESPACE XSharp.RDD
                 cLongName := System.IO.Path.GetFileNameWithoutExtension(cFileName)
             ENDIF
 
-            // ── Open the DBF in a temporary work area ─────────────────────────
-            // IDbCatalogLink gives us typed access to catalog backlinks without
-            // requiring a compile-time reference to XSharp.Rdd.
-            LOCAL lOk    := FALSE  AS LOGIC
-            LOCAL oLink  := NULL   AS IDbCatalogLink
-            LOCAL nArea  := 0      AS DWORD
-            LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
+            RETURN ChangeTableLink(oActiveDbc, cFileName, NULL, preserveLocks, { table =>
+                IF aLongFieldNames == NULL
+                    aLongFieldNames := List<STRING>{}
+                    FOR LOCAL nFld := 1 TO table:FieldCount
+                        aLongFieldNames:Add(table:FieldName(nFld))
+                    NEXT
+                ENDIF
+                IF !_RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, TRUE, fieldProperties, tableProperties, candidateTags, relations)
+                    THROW Error{"Could not register database table " + cLongName}
+                ENDIF
+            })
 
+        INTERNAL STATIC METHOD BelongsToDatabase(link AS STRING, databasePath AS STRING) AS LOGIC
+            RETURN !String.IsNullOrEmpty(link) .AND. String.Equals(System.IO.Path.GetFullPath(link), ;
+                System.IO.Path.GetFullPath(databasePath), StringComparison.OrdinalIgnoreCase)
+
+        // Hold the DBF exclusively through both the catalog change and any recovery.
+        PRIVATE STATIC METHOD ChangeTableLink(database AS DbcDatabase, fileName AS STRING, detach AS DbcTable, ;
+            preserveLocks AS LOGIC, register AS System.Action<IRdd>) AS LOGIC
+            VAR savedArea := RuntimeState.CurrentWorkarea
+            VAR callerSession := RuntimeState.Workareas
+            LOCAL problem := NULL AS Exception
+            LOCAL nArea := 0 AS DWORD
             TRY
-                IF ! CoreDb.UseArea(TRUE, "DBFVFP", cFileName, "_ADDTBL_", FALSE, FALSE)
-                    Fail(Error{"ADD TABLE: cannot open " + cFileName})
-                    RETURN FALSE
+                VAR tempAlias := "_DBC" + Guid.NewGuid():ToString("N"):Substring(0, 6)
+                IF !CoreDb.UseArea(TRUE, "DBFVFP", fileName, tempAlias, FALSE, FALSE)
+                    THROW Error{"Cannot open database table " + fileName}
                 ENDIF
-                nArea := RuntimeState.Workareas:CurrentWorkarea:Area
-
-                LOCAL oRddVal := NULL AS OBJECT
-                IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IDbCatalogLink VAR catalogLink
-                    oLink := catalogLink
+                VAR table := RuntimeState.Workareas:CurrentWorkarea
+                nArea := table:Area
+                IF !(table IS IDbCatalogLinkEdit VAR link)
+                    THROW Error{"Driver cannot edit the database backlink for " + fileName}
                 ENDIF
-                IF oLink == NULL
-                    Fail(Error{"ADD TABLE: driver does not implement IDbCatalogLink for " + cFileName})
-                    RETURN FALSE
-                ENDIF
-
-                // ── Verify the table is a free table (empty backlink) ──────────────
-                IF ! String.IsNullOrEmpty(oLink:CatalogName)
-                    Fail(Error{"ADD TABLE: " + cFileName + " is already linked to a database"})
-                    RETURN FALSE
-                ENDIF
-
-                // ── Register Table + Field records in the DBC, then write the backlink
-                LOCAL writeAndLink := { =>
-                    lOk := _RegisterTableInDbc(oActiveDbc, cLongName, aLongFieldNames, cFileName, TRUE, fieldProperties, tableProperties, candidateTags, relations)
-                    IF lOk
-                        CoreDb.Select(nArea, OUT NULL)
-                        oLink:WriteRelativeBacklink(oActiveDbc:FileName)
-                        IF oLink IS IRdd VAR oRddFlush .AND. !oRddFlush:Flush()
-                            THROW Error{"Could not flush the database backlink for " + cFileName}
-                        ENDIF
-                        oActiveDbc:Reload()
+                IF detach == NULL
+                    IF !String.IsNullOrEmpty(link:CatalogName)
+                        THROW Error{"ADD TABLE: " + fileName + " is already linked to a database"}
                     ENDIF
-                } AS System.Action
+                ELSEIF !BelongsToDatabase(link:CatalogName, database:FileName)
+                    THROW Error{"REMOVE TABLE: incorrect database backlink for " + fileName}
+                ENDIF
+                VAR apply := link:PrepareBacklink(IIF(detach == NULL, database:FileName, ""), OUT VAR restore)
+                LOCAL changed := FALSE AS LOGIC
+                LOCAL change := { catalog, retired =>
+                    IF detach != NULL
+                        RetireCatalogRecords(catalog, detach:ObjectID, retired)
+                    ENDIF
+                    RuntimeState.SetDataSession(callerSession)
+                    IF register != NULL
+                        register(table)
+                    ENDIF
+                    CoreDb.Select(nArea, OUT NULL)
+                    CatalogFault?:Invoke("catalog.link", fileName)
+                    changed := TRUE
+                    apply()
+                    CatalogFault?:Invoke("catalog.link.flush", fileName)
+                    IF !table:Flush()
+                        THROW Error{"Could not flush the database backlink for " + fileName}
+                    ENDIF
+                    database:Reload()
+                    CatalogFault?:Invoke("catalog.link.changed", fileName)
+                } AS System.Action<IRdd,List<DWORD>>
 
                 IF preserveLocks
-                    writeAndLink()
+                    // SQL already owns catalog and staged file recovery.
+                    change(NULL, NULL)
                 ELSE
-                    VAR callerSession := RuntimeState.Workareas
-                    RunCatalogChange(oActiveDbc, { catalog, retired =>
-                        RuntimeState.SetDataSession(callerSession)
-                        writeAndLink()
+                    RunCatalogChange(database, change, { =>
+                        IF changed
+                            CatalogFault?:Invoke("catalog.link.restore", fileName)
+                            restore()
+                            IF !table:Flush()
+                                THROW Error{"Could not restore the database backlink for " + fileName}
+                            ENDIF
+                        ENDIF
                     })
                 ENDIF
-
-                RETURN lOk
-            CATCH failure AS Error
+                RETURN TRUE
+            CATCH failure AS Exception
                 IF preserveLocks
                     THROW
                 ENDIF
-                Fail(failure)
+                problem := failure
                 RETURN FALSE
             FINALLY
-                IF nArea > 0
-                    CoreDb.Select(nArea, OUT NULL)
-                    CoreDb.CloseArea()
-                ENDIF
-                IF savedArea > 0
-                    CoreDb.Select(savedArea, OUT NULL)
+                TRY
+                    IF nArea > 0
+                        CoreDb.Select(nArea, OUT NULL)
+                        CoreDb.CloseArea()
+                    ENDIF
+                FINALLY
+                    Activate(database)
+                    IF savedArea > 0
+                        CoreDb.Select(savedArea, OUT NULL)
+                    ENDIF
+                END TRY
+                IF problem != NULL
+                    Fail(problem)
                 ENDIF
             END TRY
 
@@ -380,6 +377,7 @@ BEGIN NAMESPACE XSharp.RDD
                     THROW Error{"Could not register database table " + name}
                 ENDIF
                 openResult()
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
             })
             RETURN
 
@@ -414,60 +412,212 @@ BEGIN NAMESPACE XSharp.RDD
                 database:Reload()
                 RuntimeState.SetDataSession(callerSession)
                 openResult()
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
             })
             RETURN
 
         /// <summary>Updates stored properties for an existing table field atomically inside a catalog transaction.</summary>
         PUBLIC STATIC METHOD UpdateTableFieldProperties(database AS DbcDatabase, tableName AS STRING, ;
             fieldPosition AS INT, fieldProperties AS DatabasePropertyCollection, openResult AS System.Action) AS VOID
+            IF fieldPosition <= 0
+                THROW Error{"Invalid field position"}
+            ENDIF
+            AlterTableRegistration(database, tableName, fieldPosition, NULL, { properties =>
+                properties:Remove(DatabasePropertyType.DefaultValue)
+                properties:Remove(DatabasePropertyType.RuleExpression)
+                properties:Remove(DatabasePropertyType.RuleText)
+                IF fieldProperties != NULL
+                    FOREACH VAR item IN fieldProperties
+                        properties:Add(item:Key, item:Value)
+                    NEXT
+                ENDIF
+            }, NULL, NULL, 0, openResult)
+            RETURN
+
+        // Position zero addresses the table itself. Keep object IDs and unrelated memo entries intact.
+        PUBLIC STATIC METHOD AlterTableRegistration(database AS DbcDatabase, tableName AS STRING, ;
+            fieldPosition AS INT, newName AS STRING, updateProperties AS System.Action<DatabasePropertyCollection>, ;
+            candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action) AS VOID
+            AlterTableRegistration(database, tableName, fieldPosition, newName, updateProperties, ;
+                candidateTag, relation, dropObject, openResult, NULL, NULL, NULL)
+            RETURN
+
+        PUBLIC STATIC METHOD AlterTableRegistration(database AS DbcDatabase, tableName AS STRING, ;
+            fieldPosition AS INT, newName AS STRING, updateProperties AS System.Action<DatabasePropertyCollection>, ;
+            candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action, ;
+            addedName AS STRING, addedProperties AS DatabasePropertyCollection, ;
+            updateTable AS System.Action<DatabasePropertyCollection>) AS VOID
+            AlterTableRegistration(database, tableName, fieldPosition, newName, updateProperties, ;
+                candidateTag, relation, dropObject, openResult, addedName, addedProperties, updateTable, 0)
+            RETURN
+
+        INTERNAL STATIC METHOD AlterTableRegistration(database AS DbcDatabase, tableName AS STRING, ;
+            fieldPosition AS INT, newName AS STRING, updateProperties AS System.Action<DatabasePropertyCollection>, ;
+            candidateTag AS STRING, relation AS DatabasePropertyCollection, dropObject AS INT, openResult AS System.Action, ;
+            addedName AS STRING, addedProperties AS DatabasePropertyCollection, ;
+            updateTable AS System.Action<DatabasePropertyCollection>, dropIndex AS INT) AS VOID
             VAR callerSession := RuntimeState.Workareas
             RunCatalogChange(database, { catalog, retired =>
                 VAR table := database:FindTable(tableName)
                 IF table == NULL
                     THROW Error{"Could not find database table " + tableName}
                 ENDIF
-                IF fieldPosition < 1 .OR. fieldPosition > table:Fields:Count
+                IF fieldPosition < 0 .OR. fieldPosition > table:Fields:Count
                     THROW Error{"Invalid database field position for " + tableName}
                 ENDIF
-                LOCAL fieldId := (INT)table:Fields[fieldPosition - 1]:ObjectID AS INT
-                LOCAL targetRec := 0u AS DWORD
-                FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
-                    IF !catalog:GoTo(recno)
-                        THROW Error{"Could not read the database catalog"}
-                    ENDIF
-                    IF !catalog:Deleted .AND. (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == fieldId
-                        targetRec := recno
-                        EXIT
-                    ENDIF
-                NEXT
-                IF targetRec == 0u
-                    THROW Error{"Could not locate database catalog record for field position " + fieldPosition:ToString()}
+                LOCAL fieldId := IIF(fieldPosition == 0, table:ObjectID, table:Fields[fieldPosition - 1]:ObjectID) AS INT
+                IF dropObject > 0
+                    RetireCatalogRecords(catalog, dropObject, retired)
                 ENDIF
-                LOCAL oldMemo := catalog:GetValue((INT)DbcObject.POS_PROPERTY) AS OBJECT
-                LOCAL oldBytes := IIF(oldMemo IS BYTE[] VAR b, b, BYTE[]{0}) AS BYTE[]
-                LOCAL memoBytes := IIF(fieldProperties != NULL, fieldProperties:SaveToMemo(), BYTE[]{0}) AS BYTE[]
+                IF dropIndex > 0
+                    RetireCatalogRecords(catalog, dropIndex, retired)
+                ENDIF
                 CoreDb.Select(database:Area, OUT NULL)
+                IF addedName != NULL .OR. candidateTag != NULL .OR. relation != NULL
+                    VAR nextId := NextObjectId(catalog)
+                    IF addedName != NULL
+                        _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_FIELD, addedName}, TRUE)
+                        IF addedProperties != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, addedProperties:SaveToMemo())
+                            THROW Error{"Could not register field " + addedName}
+                        ENDIF
+                        CatalogFault?:Invoke("catalog.field", database:FileName)
+                        nextId++
+                    ENDIF
+                    IF candidateTag != NULL
+                        WriteIndexRegistration(table, nextId, candidateTag, TRUE)
+                        nextId++
+                    ENDIF
+                    IF relation != NULL
+                        _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_RELATION, "Relation " + nextId:ToString()}, TRUE)
+                        IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, relation:SaveToMemo())
+                            THROW Error{"Could not register relation"}
+                        ENDIF
+                        CatalogFault?:Invoke("catalog.relation", database:FileName)
+                    ENDIF
+                ENDIF
+                VAR undo := Stack<System.Action>{}
                 TRY
-                    IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, memoBytes)
-                        THROW Error{"Could not write updated database field properties"}
+                    IF newName != NULL .OR. updateProperties != NULL
+                        ChangeCatalogProperties(catalog, fieldId, newName, updateProperties, undo, database:FileName)
+                    ENDIF
+                    IF updateTable != NULL
+                        ChangeCatalogProperties(catalog, table:ObjectID, NULL, updateTable, undo, database:FileName)
                     ENDIF
                     IF !catalog:Flush()
-                        THROW Error{"Could not flush updated database field properties"}
+                        THROW Error{"Could not flush updated database properties"}
                     ENDIF
                     database:Reload()
                     RuntimeState.SetDataSession(callerSession)
                     openResult()
-                CATCH
+                    CatalogFault?:Invoke("catalog.changed", database:FileName)
+                CATCH failure AS Exception
                     RuntimeState.SetDataSession(DbcDataSession)
                     CoreDb.Select(database:Area, OUT NULL)
-                    IF catalog:GoTo(targetRec)
-                        CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes)
-                        catalog:Flush()
+                    VAR errors := List<Exception>{}
+                    FOREACH VAR restore IN undo
+                        RecoverCatalogStep(restore, errors)
+                    NEXT
+                    IF errors:Count != 0
+                        errors:Insert(0, failure)
+                        THROW AggregateException{"Property recovery failed in " + database:FileName, errors}
                     ENDIF
                     THROW
                 END TRY
             })
             RETURN
+
+        PRIVATE STATIC METHOD WriteIndexRegistration(table AS DbcTable, nextId AS INT, tag AS STRING, candidate AS LOGIC) AS VOID
+            VAR properties := DatabasePropertyCollection{}
+            properties:Add(DatabasePropertyType.IsUnique, candidate)
+            _writeRecord(<OBJECT>{nextId, table:ObjectID, DbcObject.NAME_INDEX, tag}, TRUE)
+            IF !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
+                THROW Error{"Could not register index " + tag}
+            ENDIF
+            CatalogFault?:Invoke("catalog.index", table:Database:FileName)
+            RETURN
+
+        INTERNAL STATIC METHOD ChangeIndexRegistration(database AS DbcDatabase, path AS STRING, tag AS STRING, ;
+            info AS DbOrderCreateInfo, apply AS System.Action, restore AS System.Action) AS DbcTable
+            VAR callerSession := RuntimeState.Workareas
+            LOCAL updated := NULL AS DbcTable
+            RunCatalogChange(database, { catalog, retired =>
+                IF (LOGIC)catalog:Info(DBI_READONLY, NULL)
+                    THROW DbTransactionManager.CreateError(111u, "Cannot update a read-only database.")
+                ENDIF
+                IF catalog:Shared
+                    database:Reload()
+                ENDIF
+                VAR table := DbTableFileSwap.FindRegistrationByPath(database, path)
+                IF table == NULL
+                    THROW Error{"Could not find database table " + path}
+                ENDIF
+                table:GetData()
+                VAR existing := table:Indexes:Find({ item => String.Equals(item:ObjectName, tag, StringComparison.OrdinalIgnoreCase) })
+                IF String.Equals(table:Properties:GetValue<STRING>(DatabasePropertyType.PrimaryKey), tag, StringComparison.OrdinalIgnoreCase) .OR. ;
+                    table:Relations:Exists({ relation => String.Equals(relation:ChildTag, tag, StringComparison.OrdinalIgnoreCase) }) .OR. ;
+                    (existing != NULL .AND. database:FindReferencingTable(table, tag) != NULL)
+                    THROW DbTransactionManager.CreateError(1577u, "Cannot change a primary or related tag " + tag)
+                ENDIF
+                IF existing != NULL
+                    RetireCatalogRecords(catalog, existing:ObjectID, retired)
+                ENDIF
+                IF info != NULL
+                    RuntimeState.SetDataSession(callerSession)
+                    apply()
+                    RuntimeState.SetDataSession(DbcDataSession)
+                    CoreDb.Select(database:Area, OUT NULL)
+                    WriteIndexRegistration(table, NextObjectId(catalog), tag, info:Candidate)
+                ENDIF
+                IF !catalog:Flush()
+                    THROW Error{"Could not flush the changed database catalog"}
+                ENDIF
+                database:Reload()
+                updated := database:FindTable(table:ObjectName)
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
+                // Removing the final tag can delete the CDX. Do it only after the catalog has succeeded.
+                IF info == NULL
+                    RuntimeState.SetDataSession(callerSession)
+                    apply()
+                ENDIF
+            }, restore)
+            RETURN updated
+
+        PRIVATE STATIC METHOD ChangeCatalogProperties(catalog AS IRdd, objectId AS INT, newName AS STRING, ;
+            update AS System.Action<DatabasePropertyCollection>, undo AS Stack<System.Action>, path AS STRING) AS VOID
+            FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
+                IF !catalog:GoTo(recno)
+                    THROW Error{"Could not read the database catalog"}
+                ENDIF
+                IF catalog:Deleted .OR. (INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) != objectId
+                    LOOP
+                ENDIF
+                VAR targetRec := recno
+                VAR oldMemo := catalog:GetValue((INT)DbcObject.POS_PROPERTY)
+                LOCAL oldBytes := IIF(oldMemo IS BYTE[] VAR b, b, BYTE[]{0}) AS BYTE[]
+                VAR oldName := catalog:GetValue((INT)DbcObject.POS_OBJECTNAME)
+                VAR properties := DatabasePropertyCollection{}
+                IF update != NULL
+                    properties:FillFromMemo(oldBytes)
+                    update(properties)
+                ENDIF
+                undo:Push({ =>
+                    CatalogFault?:Invoke("catalog.property.restore", path)
+                    IF !catalog:GoTo(targetRec) .OR. ;
+                       (newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, oldName)) .OR. ;
+                       (update != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, oldBytes)) .OR. !catalog:Flush()
+                        THROW Error{"Could not restore properties in " + path}
+                    ENDIF
+                })
+                IF newName != NULL .AND. !catalog:PutValue((INT)DbcObject.POS_OBJECTNAME, (OBJECT)newName)
+                    THROW Error{"Could not rename catalog field"}
+                ENDIF
+                IF update != NULL .AND. !CoreDb.FieldPutBytes(DbcObject.POS_PROPERTY, properties:SaveToMemo())
+                    THROW Error{"Could not update database properties"}
+                ENDIF
+                CatalogFault?:Invoke("catalog.properties", path)
+                RETURN
+            NEXT
+            THROW Error{"Could not locate database catalog object " + objectId:ToString()}
 
         PRIVATE STATIC METHOD NextObjectId(catalog AS IRdd) AS INT
             LOCAL nextId := 1 AS INT
@@ -479,6 +629,48 @@ BEGIN NAMESPACE XSharp.RDD
             NEXT
             RETURN nextId
 
+        [ThreadStatic];
+        INTERNAL STATIC CatalogFault := NULL AS System.Action<STRING, STRING>
+
+        /// <summary>Retire a SQL table while its reserved files can still be restored.</summary>
+        PUBLIC STATIC METHOD RemoveTableRegistration(database AS DbcDatabase, table AS DbcTable, ;
+            backup AS System.Action) AS VOID
+            RunCatalogChange(database, { catalog, retired =>
+                IF database:FindReferencingTable(table) != NULL
+                    VAR failure := Error{"Table " + table:ObjectName + " is referenced in a relation."}
+                    failure:SubCode := 1577u
+                    THROW failure
+                ENDIF
+                backup()
+                RetireCatalogRecords(catalog, (INT)table:ObjectID, retired)
+                database:Reload()
+                CatalogFault?:Invoke("catalog.changed", database:FileName)
+            })
+            RETURN
+
+        PRIVATE STATIC METHOD RecoverCatalogStep(action AS System.Action, errors AS List<Exception>) AS VOID
+            TRY
+                action()
+            CATCH first AS Exception
+                TRY
+                    action()
+                CATCH second AS Exception
+                    errors:Add(first)
+                    errors:Add(second)
+                END TRY
+            END TRY
+            RETURN
+
+        PRIVATE STATIC METHOD RestoreCatalogRow(catalog AS IRdd, recno AS DWORD, deleted AS LOGIC, ;
+            errors AS List<Exception>, path AS STRING) AS VOID
+            RecoverCatalogStep({ =>
+                CatalogFault?:Invoke("catalog.restore", path)
+                IF !catalog:GoTo(recno) .OR. (catalog:Deleted != deleted .AND. !IIF(deleted, catalog:Delete(), catalog:Recall()))
+                    THROW Error{"Could not restore catalog record " + recno:ToString() + " in " + path}
+                ENDIF
+            }, errors)
+            RETURN
+
         PRIVATE STATIC METHOD RetireCatalogRecords(catalog AS IRdd, objectId AS INT, retired AS List<DWORD>) AS VOID
             FOR LOCAL recno := 1u AS DWORD TO catalog:RecCount
                 IF !catalog:GoTo(recno)
@@ -487,6 +679,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF !catalog:Deleted .AND. ((INT)catalog:GetValue((INT)DbcObject.POS_OBJECTID) == objectId .OR. ;
                     (INT)catalog:GetValue((INT)DbcObject.POS_PARENTID) == objectId)
                     retired:Add(recno)
+                    CatalogFault?:Invoke("catalog.retire", recno:ToString())
                     IF !catalog:Delete()
                         THROW Error{"Could not retire a database catalog record"}
                     ENDIF
@@ -497,7 +690,26 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
             RETURN
 
-        PRIVATE STATIC METHOD RunCatalogChange(database AS DbcDatabase, change AS System.Action<IRdd,List<DWORD>>) AS VOID
+        INTERNAL STATIC PROPERTY CatalogSync AS OBJECT GET _syncRoot
+
+        INTERNAL STATIC METHOD SchemaCatalog(database AS DbcDatabase) AS IRdd
+            VAR rdd := DbcDataSession:GetRDD(database:Area)
+            IF rdd == NULL .OR. rdd:Shared .OR. (LOGIC)rdd:Info(DBI_READONLY, NULL)
+                THROW System.IO.IOException{"Durable schema changes require an exclusive writable catalog " + database:FileName}
+            ENDIF
+            RETURN rdd
+
+        INTERNAL STATIC METHOD RefreshSchema(database AS DbcDatabase) AS VOID
+            VAR previous := RuntimeState.SetDataSession(DbcDataSession)
+            TRY
+                ((IDbTransactableRdd)SchemaCatalog(database)):RefreshAfterTransactionChange()
+                database:Reload()
+            FINALLY
+                RuntimeState.SetDataSession(previous)
+            END TRY
+            RETURN
+
+        PRIVATE STATIC METHOD RunCatalogChange(database AS DbcDatabase, change AS System.Action<IRdd,List<DWORD>>, undoLink := NULL AS System.Action) AS VOID
             BEGIN LOCK _syncRoot
                 VAR callerSession := RuntimeState.Workareas
                 VAR catalog := DbcDataSession:GetRDD(database:Area)
@@ -520,26 +732,31 @@ BEGIN NAMESPACE XSharp.RDD
                     started := TRUE
                     change(catalog, retired)
                 CATCH failure AS Exception
-                    IF started
-                        TRY
+                    IF started .AND. !DbSchemaChange.Owns(database:FileName)
+                        RuntimeState.SetDataSession(DbcDataSession)
+                        VAR errors := List<Exception>{}
+                        IF undoLink != NULL
+                            RuntimeState.SetDataSession(callerSession)
+                            RecoverCatalogStep(undoLink, errors)
                             RuntimeState.SetDataSession(DbcDataSession)
-                            FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
-                                IF !catalog:GoTo(recno) .OR. (!catalog:Deleted .AND. !catalog:Delete())
-                                    THROW Error{"Could not remove a partial database catalog record"}
-                                ENDIF
-                            NEXT
-                            FOREACH VAR recno IN retired
-                                IF !catalog:GoTo(recno) .OR. (catalog:Deleted .AND. !catalog:Recall())
-                                    THROW Error{"Could not restore a database catalog record"}
-                                ENDIF
-                            NEXT
+                        ENDIF
+                        FOR LOCAL recno := initialCount + 1u AS DWORD TO catalog:RecCount
+                            RestoreCatalogRow(catalog, recno, TRUE, errors, database:FileName)
+                        NEXT
+                        FOREACH VAR recno IN retired
+                            RestoreCatalogRow(catalog, recno, FALSE, errors, database:FileName)
+                        NEXT
+                        RecoverCatalogStep({ =>
+                            CatalogFault?:Invoke("catalog.flush", database:FileName)
                             IF !catalog:Flush()
-                                THROW Error{"Could not flush the restored SELECT catalog"}
+                                THROW Error{"Could not flush restored catalog " + database:FileName}
                             ENDIF
-                            database:Reload()
-                        CATCH recovery AS Exception
-                            THROW AggregateException{"Database catalog recovery failed", failure, recovery}
-                        END TRY
+                        }, errors)
+                        RecoverCatalogStep({ => database:Reload() }, errors)
+                        IF errors:Count != 0
+                            errors:Insert(0, failure)
+                            THROW AggregateException{"Database catalog recovery failed in " + database:FileName, errors}
+                        ENDIF
                     ENDIF
                     THROW
                 FINALLY
@@ -797,7 +1014,6 @@ BEGIN NAMESPACE XSharp.RDD
                 Fail(Error{"REMOVE TABLE: table '" + cName + "' not found in active database"})
                 RETURN FALSE
             ENDIF
-            LOCAL nTableId := (INT) oTable:ObjectID AS INT
 
             VAR child := oActiveDbc:FindReferencingTable(oTable)
             IF child != NULL
@@ -808,64 +1024,18 @@ BEGIN NAMESPACE XSharp.RDD
             ENDIF
 
             LOCAL cDbfPath := ResolveTablePath(oActiveDbc, oTable, cName) AS STRING
-            LOCAL lOk := TRUE AS LOGIC
+            IF !lDelete .AND. !lRecycle
+                RETURN ChangeTableLink(oActiveDbc, cDbfPath, oTable, FALSE, NULL)
+            ENDIF
             TRY
-                RunCatalogChange(oActiveDbc, { catalog, retired =>
-                    RetireCatalogRecords(catalog, nTableId, retired)
-                    oActiveDbc:Reload()
-                })
-            CATCH failure AS Error
+                DbSchemaChange.CheckPending(cDbfPath)
+                VAR swap := DbTableFileSwap{cDbfPath, ".fpt", Guid.NewGuid():ToString("N"), "_SQLDROP", TRUE, CatalogFault}
+                swap:Drop(oActiveDbc, oTable)
+                RETURN TRUE
+            CATCH failure AS Exception
                 Fail(failure)
                 RETURN FALSE
             END TRY
-
-            // ── Zero the backlink in the DBF header ────────────────────────
-            IF System.IO.File.Exists(cDbfPath)
-                LOCAL savedArea := RuntimeState.CurrentWorkarea AS DWORD
-                TRY
-                    IF CoreDb.UseArea(TRUE, "DBFVFP", cDbfPath, "_REMTBL_", FALSE, FALSE)
-                        LOCAL nArea := RuntimeState.Workareas:CurrentWorkarea:Area AS DWORD
-                        TRY
-                            LOCAL oRddVal := NULL AS OBJECT
-                            IF CoreDb.Info(DBI_RDD_OBJECT, REF oRddVal) .AND. oRddVal IS IDbCatalogLink VAR catalogLink
-                                catalogLink:ClearBacklink()
-                                IF catalogLink IS IRdd VAR rdd
-                                    rdd:Flush()
-                                ENDIF
-                            ENDIF
-                        FINALLY
-                            CoreDb.Select(nArea, OUT NULL)
-                            CoreDb.CloseArea()
-                        END TRY
-                    ENDIF
-                FINALLY
-                    IF savedArea > 0
-                        CoreDb.Select(savedArea, OUT NULL)
-                    ENDIF
-                END TRY
-
-                // ── Optionally delete / recycle the .DBF and companions ────
-                IF lDelete .OR. lRecycle
-                    LOCAL cBase := System.IO.Path.Combine( ;
-                        System.IO.Path.GetDirectoryName(cDbfPath), ;
-                        System.IO.Path.GetFileNameWithoutExtension(cDbfPath)) AS STRING
-                    TRY
-                        System.IO.File.Delete(cDbfPath)
-                        LOCAL cMemo := cBase + ".FPT" AS STRING
-                        IF System.IO.File.Exists(cMemo)
-                            System.IO.File.Delete(cMemo)
-                        ENDIF
-                        LOCAL cIdx := cBase + ".CDX" AS STRING
-                        IF System.IO.File.Exists(cIdx)
-                            System.IO.File.Delete(cIdx)
-                        ENDIF
-                    CATCH e AS Exception
-                        Fail(e)
-                        lOk := FALSE
-                    END TRY
-                ENDIF
-            ENDIF
-            RETURN lOk
 
         /// <summary>
         /// Implements VFP <c>RENAME TABLE OldName TO NewName</c>.
@@ -1131,13 +1301,17 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Finds another table whose persistent relationship references the given table.</summary>
         PUBLIC METHOD FindReferencingTable(parent AS DbcTable) AS DbcTable
+            RETURN SELF:FindReferencingTable(parent, NULL)
+
+        INTERNAL METHOD FindReferencingTable(parent AS DbcTable, tag AS STRING) AS DbcTable
             FOREACH VAR child IN SELF:Tables
-                IF child:ObjectID == parent:ObjectID
+                IF tag == NULL .AND. child:ObjectID == parent:ObjectID
                     LOOP
                 ENDIF
                 child:GetData()
                 IF child:Relations:Exists({ relation => ;
-                    String.Equals(relation:ParentTable, parent:ObjectName, StringComparison.OrdinalIgnoreCase) })
+                    String.Equals(relation:ParentTable, parent:ObjectName, StringComparison.OrdinalIgnoreCase) .AND. ;
+                    (tag == NULL .OR. String.Equals(relation:ParentTag, tag, StringComparison.OrdinalIgnoreCase)) })
                     RETURN child
                 ENDIF
             NEXT

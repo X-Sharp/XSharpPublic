@@ -42,8 +42,14 @@
 #command SET DELIMITERS TO               =>  Set( Set.DelimChars, "::" )
 #command SET ESCAPE <x:ON,OFF,&>         =>  Set( Set.Escape, <(x)> )
 #command SET TEXTMERGE <x:ON,OFF,&>      =>  Set( Set.TextMerge, <(x)> )
+// SET TEXTMERGE ON | OFF &cShow : the macro gives SHOW, NOSHOW or nothing (VFP code that restores SET("TEXTMERGE", 3)).
+// [.] drops the dot that ends the macro (&cShow.). These rules must come before the SHOW and NOSHOW rules below, which win for the plain keywords.
+#command SET TEXTMERGE ON <(show)> [.]   =>  __SetTextMergeShow( 1, <(show)> )
+#command SET TEXTMERGE OFF <(show)> [.]  =>  __SetTextMergeShow( 2, <(show)> )
 #command SET TEXTMERGE DELIMITERS [TO <cLeft> [, <cRight>]] => ;
    SetTextMergeDelimiters(<cLeft>, iif ( <.cRight.>,<!cRight!>,<cLeft>))
+// SET TEXTMERGE DELIMITERS [TO] without delimiters restores the default << and >>
+#command SET TEXTMERGE DELIMITERS [TO]   =>  SetTextMergeDelimiters("<<", ">>")
 
 // SET TEXTMERGE [ON | OFF] [TO [FileName | MEMVAR VarName] [ADDITIVE]] [WINDOW WindowName] [SHOW | NOSHOW]
 // The WINDOW clause is ignored. The MEMVAR rule must come last, otherwise MEMVAR is read as a file name.
@@ -144,6 +150,8 @@
 #command SET <SKIP, STATUS, STEP>                    <*any*> => __UNSUPPORTED__ <(udc)>
 #command SET <x:STRICTDATE, SYSFORMATS, SYSMENU>                <*any*> => __UNSUPPORTED__ <(udc)>
 #command SET <x:TABLEPROMPT,TABLEVALIDATE, TALK>                <*any*> => __UNSUPPORTED__ <(udc)>
+// SET TALK ON | OFF is kept for SET("TALK"); this rule comes after the one above, so it is tried first
+#command SET TALK <x:ON,OFF,&>                                  => __VfpSetTalk(<(x)>)
 #command SET <x:TOPIC, TRBETWEEN, TYPEAHEAD>                    <*any*> => __UNSUPPORTED__ <(udc)>
 #command SET <x:UDFPARAMS, VIEW, VOLUME, WINDOW>                <*any*> => __UNSUPPORTED__ <(udc)>
 

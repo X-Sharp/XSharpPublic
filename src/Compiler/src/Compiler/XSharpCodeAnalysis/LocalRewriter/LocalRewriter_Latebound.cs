@@ -288,7 +288,8 @@ namespace Microsoft.CodeAnalysis.CSharp
             //
             var syntax = node.Syntax;
             _factory.Syntax = syntax;
-            var xnode = syntax.XNode as XSharpParser.MethodCallContext;
+            // MethodCallContext, or ArrayAccessContext for a FoxPro method call with []
+            var xnode = syntax.XNode as XSharpParser.ICallContext;
             if (!_compilation.Options.HasOption(CompilerOption.LateBinding, syntax))
             {
                 _diagnostics.Add(new CSDiagnostic(new CSDiagnosticInfo(ErrorCode.WRN_UndeclaredMember, loweredReceiver.Type, name, "method", "call"), syntax.Location));

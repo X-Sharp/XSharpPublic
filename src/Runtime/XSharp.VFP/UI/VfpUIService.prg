@@ -27,6 +27,8 @@ BEGIN NAMESPACE XSharp.VFP
         METHOD FontMetric(nAttribute AS LONG, cFontName AS USUAL, nFontSize AS USUAL, cFontStyle AS USUAL) AS LONG
         METHOD InputBox(cInputPrompt AS STRING, cDialogCaption AS STRING, cDefaultValue AS STRING, nTimeout AS LONG, cTimeoutValue AS STRING, cCancelValue AS STRING) AS STRING
         METHOD GetCp(nCodePage AS LONG, cText AS STRING, cDialogTitle AS STRING) AS LONG
+        /// <summary>The BROWSE command. Returns the grid when the window is still open (NOWAIT), otherwise NULL.</summary>
+        METHOD Browse(oSettings AS BrowseSettings) AS OBJECT
     END INTERFACE
 
     PUBLIC STATIC CLASS VfpUIService
@@ -178,6 +180,11 @@ BEGIN NAMESPACE XSharp.VFP
 
         VIRTUAL METHOD GetCp(nCodePage AS LONG, cText AS STRING, cDialogTitle AS STRING) AS LONG
             RETURN 0
+        END METHOD
+
+        VIRTUAL METHOD Browse(oSettings AS BrowseSettings) AS OBJECT
+            Console.WriteLine("BROWSE: " + oSettings:Title)
+            RETURN NULL
         END METHOD
     END CLASS
 

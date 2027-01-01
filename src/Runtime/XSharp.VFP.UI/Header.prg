@@ -28,6 +28,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// </summary>
 	CLASS Header INHERIT System.Windows.Forms.DataGridViewColumnHeaderCell
 
+		#include "VFPObject.xh"
+
 		CONSTRUCTOR(  )
 			SUPER()
 			RETURN
@@ -59,9 +61,25 @@ BEGIN NAMESPACE XSharp.VFP.UI
 				ENDIF
 			END GET
 			SET
+				SELF:_isFieldCaption := FALSE
 				SUPER:Value := (OBJECT) VALUE
 			END SET
 		END PROPERTY
+
+		// Is the caption the name of the field, set by the automatic layout of the grid? It then follows the field
+		// when the grid gets another RecordSource. A caption that is set by the program does not change.
+		PRIVATE _isFieldCaption AS LOGIC
+
+		INTERNAL PROPERTY _HasFieldCaption AS LOGIC GET SELF:_isFieldCaption
+
+		// Like in VFP: the name of the field with one capital
+		INTERNAL METHOD _SetFieldCaption( cField AS STRING ) AS VOID
+			IF String.IsNullOrEmpty( cField )
+				SELF:Text := ""
+			ELSE
+				SELF:Text := cField:Substring( 0, 1 ):ToUpper() + cField:Substring( 1 ):ToLower()
+			ENDIF
+			SELF:_isFieldCaption := TRUE
 
 		// ── Caption ───────────────────────────────────────────────────────────
 		/// <summary>

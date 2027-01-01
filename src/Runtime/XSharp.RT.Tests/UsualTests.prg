@@ -921,18 +921,6 @@ CLASS UsualTests
         InList("abc",1,2,Today(), 1.0)
 
     [Fact, Trait("Category", "Usual")];
-    METHOD UsualIsNilTest() AS VOID
-        LOCAL u AS USUAL
-        XSharp.RuntimeState.Dialect := XSharpDialect.VO
-        u := NIL
-        Assert.True(IsNil(u))
-        u := Null_OBJECT
-        Assert.True(IsNil(u))
-        Assert.True ( u == NULL_OBJECT )
-        Default(REF u , "test")
-        Assert.True(IsNil(u))
-        Assert.True ( u == NULL_OBJECT )
-    [Fact, Trait("Category", "Usual")];
         METHOD UsualLargeInt() AS VOID
           local u1, u2,u3 as usual
             local i1, i2,i3 as int64
@@ -953,6 +941,23 @@ CLASS UsualTests
             i3 := i1 * i2
             Assert.True(u3 == i3)
         RETURN
+END CLASS
+
+[Collection("Runtime dialect")];
+CLASS UsualDialectTests INHERIT DialectTestBase
+
+    [Fact, Trait("Category", "Usual")];
+    METHOD UsualIsNilTest() AS VOID
+        LOCAL u AS USUAL
+        XSharp.RuntimeState.Dialect := XSharpDialect.VO
+        u := NIL
+        Assert.True(IsNil(u))
+        u := Null_OBJECT
+        Assert.True(IsNil(u))
+        Assert.True ( u == NULL_OBJECT )
+        Default(REF u , "test")
+        Assert.True(IsNil(u))
+        Assert.True ( u == NULL_OBJECT )
 
     #pragma options("lb",on)
     [Fact, Trait("Category", "Usual")];
@@ -1020,14 +1025,14 @@ CLASS UsualTests
 		Assert.True( IsString(p1) )
 
 		LOCAL exact := SetExact(FALSE) AS LOGIC
-		Assert.False( u1 != u2 )
-		Assert.True(  u2 != u1 )
-		Assert.False( p1 != p2 )
-		Assert.True(  p2 != p1 )
-
-		SetExact(exact)
-
-
+        TRY
+            Assert.False( u1 != u2 )
+            Assert.True(  u2 != u1 )
+            Assert.False( p1 != p2 )
+            Assert.True(  p2 != p1 )
+        FINALLY
+            SetExact(exact)
+        END TRY
 
     CLASS Container1
         PUBLIC Data := Dictionary<STRING, INT>{} AS Dictionary<STRING, INT>

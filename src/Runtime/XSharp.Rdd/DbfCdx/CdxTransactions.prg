@@ -249,7 +249,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE _commitJournal AS DbCommitJournal
         PRIVATE _replayOverlay AS CdxTransactionOverlay
         PRIVATE _seenOverlay AS CdxTransactionOverlay
-        PRIVATE _rebuildScratch AS LOGIC
+        PRIVATE _rebuildScratch AS FileStream
         PRIVATE _transactionReadHeld AS LOGIC
         PRIVATE _seenOverlayGen := -1 AS INT
 
@@ -334,10 +334,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             VAR name := Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
             VAR stream := FileStream{name, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose}
             VAR scratch := CdxOrderBag{SELF:_oRdd}
-            scratch:_rebuildScratch := TRUE
+            scratch:_rebuildScratch := stream
             scratch:Structural := SELF:Structural
             scratch:FullPath := SELF:FullPath
-            scratch:_stream := stream
             TRY
                 IF !scratch:InitializeEmptyBag()
                     THROW IOException{"Could not initialize rebuilt index: " + SELF:FullPath}
@@ -365,7 +364,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF SELF:_replayOverlay != NULL
                 RETURN SELF:_replayOverlay
             ENDIF
-            IF !SELF:_rebuildScratch
+            IF SELF:_rebuildScratch == NULL
                 RETURN SELF:_oRdd:GetActiveCdxOverlay(SELF, createIfMissing)
             ENDIF
             RETURN NULL
@@ -396,16 +395,20 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF SELF:Shared
                     SELF:_oRdd:_InvalidateInputBuffer()
                 ENDIF
-                SELF:RefreshFromCurrentStorage()
+                SELF:RefreshFromCurrentStorage(SELF:IsAttachedReader)
                 SELF:_seenOverlay := overlay
                 SELF:_seenOverlayGen := overlay:Generation
             ENDIF
             RETURN
 
         INTERNAL METHOD RefreshAfterTransactionChange() AS VOID
-            SELF:_seenOverlayGen := -1
+            SELF:_seenOverlay := NULL
+            SELF:_seenGeneration := -1
             IF !SELF:Shared .OR. SELF:GetActiveTxnOverlay(FALSE) == NULL
-                SELF:RefreshFromCurrentStorage()
+                SELF:RefreshFromCurrentStorage(SELF:IsAttachedReader)
+                IF SELF:IsAttachedReader
+                    SELF:_seenGeneration := SELF:Generation
+                ENDIF
             ENDIF
             RETURN
 
@@ -438,7 +441,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN 0u
 
-        INTERNAL METHOD AcquireForCommit(context AS DbCommitContext) AS VOID
+        INTERNAL METHOD AcquireForCommit(context AS DbCommitContext, owner AS STRING) AS VOID
+            IF owner != NULL .AND. DbTransactionManager.TransactionDurability
+                context:RegisterDurableFile(SELF:_stream:FileStream, owner)
+            ENDIF
             SELF:AcquireCommitXLock()
             context:OnRelease({ =>
                 DbCommitJournal.Probe("unlock.cdx", SELF:FullPath)
@@ -500,6 +506,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:_UpdateRootVersion()
                 DbCommitJournal.Probe("cdx.flush", SELF:FullPath)
                 SELF:_stream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                SELF:PublishIndexGeneration()
             FINALLY
                 SELF:_commitJournal := NULL
             END TRY
@@ -513,7 +520,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF !replacement:SafeReadAt(offset, buffer, count)
                     THROW IOException{"Could not read rebuilt index: " + SELF:FullPath}
                 ENDIF
-                SELF:_commitJournal:Capture(SELF:_stream, offset, count, TRUE)
+                SELF:_commitJournal:Capture(SELF:_stream:FileStream, offset, count, TRUE)
                 IF !SELF:_stream:SafeWriteAt(offset, buffer, count)
                     THROW IOException{"Could not publish rebuilt index: " + SELF:FullPath}
                 ENDIF
@@ -522,7 +529,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             VAR tail := length
             DO WHILE tail < SELF:_stream:Length
                 VAR count := Math.Min((INT64)buffer:Length, SELF:_stream:Length - tail)
-                SELF:_commitJournal:Capture(SELF:_stream, tail, count, TRUE)
+                SELF:_commitJournal:Capture(SELF:_stream:FileStream, tail, count, TRUE)
                 tail += count
             ENDDO
             IF SELF:_stream:Length > length
@@ -538,7 +545,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             System.Array.Sort(offsets)
             FOREACH VAR offset IN offsets
                 VAR slice := pages[offset]
-                SELF:_commitJournal:Capture(SELF:_stream, offset, slice:Length)
+                SELF:_commitJournal:Capture(SELF:_stream:FileStream, offset, slice:Length)
                 IF !SELF:_stream:SafeWriteAt(offset, slice, slice:Length)
                     THROW IOException{"Failed to write CDX page during transaction commit: " + SELF:FullPath}
                 ENDIF
@@ -697,10 +704,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             IF addNew .AND. change:NewKey != NULL
                 IF SELF:Unique .OR. SELF:Candidate
-                    VAR found := SELF:_locate(change:NewKey, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
+                    VAR found := SELF:LocateUniqueInsert(change:NewKey, 0)
                     IF found != 0
                         IF SELF:Candidate .AND. found != recordNumber
-                            SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                            SELF:RejectDuplicate()
                         ENDIF
                         SELF:ClearStack()
                         RETURN

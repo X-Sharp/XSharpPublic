@@ -7,7 +7,6 @@
 
 /// <include file="XSharp.RT.Docs.xml" path="doc/Set/*" />
 FUNCTION Set(nDefine, newValue) AS USUAL CLIPPER
-    LOCAL state AS XSharp.RuntimeState
     LOCAL oOld  := NULL AS OBJECT
     LOCAL nSetting AS XSharp.Set
     LOCAL cOriginalDefine := "" AS STRING
@@ -170,23 +169,27 @@ FUNCTION Set(nDefine, newValue) AS USUAL CLIPPER
     ENDIF
 
 
-    state := XSharp.RuntimeState.GetInstance()
-    IF state:Settings:ContainsKey(nSetting)
-        oOld := state:Settings[nSetting]
-    ENDIF
+    VAR settings := XSharp.RuntimeState.GetInstance():SettingsFor(nSetting)
+    BEGIN LOCK settings
+        settings:TryGetValue(nSetting, OUT oOld)
+    END LOCK
     IF PCount() > 1
         LOCAL oNew := newValue AS OBJECT
         IF oOld != NULL_OBJECT
             IF oOld IS LOGIC .AND. oNew IS STRING VAR cNew
                 // XBase++ uses ON / OFF strings in stead of TRUE and FALSE
-                state:Settings[nSetting] := cNew:ToUpper() == "ON"
+                BEGIN LOCK settings
+                    settings[nSetting] := cNew:ToUpper() == "ON"
+                END LOCK
             ELSE
                 TRY
                     VAR oOldType := oOld:GetType()
                     IF oNew:GetType() != oOldType
                         oNew := OOPHelpers.ValueConvert(oNew, oOldType)
                     ENDIF
-                    state:Settings[nSetting] := oNew
+                    BEGIN LOCK settings
+                        settings[nSetting] := oNew
+                    END LOCK
                 CATCH
                     NOP // can't convert, so ignore assignment
                 END TRY
@@ -241,16 +244,17 @@ FUNCTION SetAltFile() AS STRING
     RETURN RuntimeState.AltFile
 
 FUNCTION SetAltFile(cFileName as STRING, lAdditive := FALSE as LOGIC) AS STRING
-    var old := RuntimeState.AltFile
-    IF String.IsNullOrEmpty(cFileName)
+    // The file is shared, but ALTERNATE settings belong to the calling thread.
+    VAR old := RuntimeState.AltFile
+    TRY
+        ConsoleHelpers.AltFile:Redirect(cFileName, lAdditive)
+    CATCH
+        RuntimeState.AltFile := ""
         SetAlternate(FALSE)
-        AltFileClose()
-    ENDIF
+        THROW
+    END TRY
     RuntimeState.AltFile := cFileName
-    IF ! String.IsNullOrEmpty(cFileName)
-        AltFileOpen(lAdditive)
-        SetAlternate(TRUE)
-    ENDIF
+    SetAlternate(!String.IsNullOrEmpty(cFileName))
     RETURN old
 
 FUNCTION SetAlternate(lNewSetting AS LOGIC) AS LOGIC
@@ -271,28 +275,24 @@ FUNCTION SetConsole(lNewSetting AS LOGIC) AS LOGIC
 
 
 FUNCTION SetTextFile() AS STRING
-    RETURN ConsoleHelpers.TextFile
+    BEGIN LOCK ConsoleHelpers.TextFile
+        RETURN ConsoleHelpers.TextFile:FileName
+    END LOCK
 
 FUNCTION SetTextFile(cFileName as STRING, lAdditive := FALSE as LOGIC) AS STRING
-    var old := ConsoleHelpers.TextFile
-    IF String.IsNullOrEmpty(cFileName)
-        SetTextOutPut(FALSE)
-        TextFileClose()
-    ENDIF
-    ConsoleHelpers.TextFile := cFileName
-    IF ! String.IsNullOrEmpty(cFileName)
-        TextFileOpen(lAdditive)
-        SetTextOutPut(TRUE)
-    ENDIF
-    RETURN old
+    RETURN ConsoleHelpers.TextFile:Redirect(cFileName, lAdditive)
 
 FUNCTION SetTextOutPut(lNewSetting AS LOGIC) AS LOGIC
-    VAR lOld := ConsoleHelpers.TextOutPut
-    ConsoleHelpers.TextOutPut := lNewSetting
-    RETURN lOld
+    BEGIN LOCK ConsoleHelpers.TextFile
+        VAR lOld := ConsoleHelpers.TextFile:Enabled
+        ConsoleHelpers.TextFile:Enabled := lNewSetting
+        RETURN lOld
+    END LOCK
 
 
 FUNCTION SetTextOutPut() AS LOGIC
-    RETURN ConsoleHelpers.TextOutPut
+    BEGIN LOCK ConsoleHelpers.TextFile
+        RETURN ConsoleHelpers.TextFile:Enabled
+    END LOCK
 
 

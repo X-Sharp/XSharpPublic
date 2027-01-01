@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -38,7 +38,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD OrderListAdd( orderInfo AS DbOrderInfo) AS LOGIC
             BEGIN LOCK SELF
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 LOCAL fullPath AS STRING
                 fullPath := orderInfo:BagName
                 IF String.IsNullOrEmpty(System.IO.Path.GetDirectoryName(fullPath))
@@ -56,13 +58,17 @@ BEGIN NAMESPACE XSharp.RDD
 
             BEGIN LOCK SELF
 
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 RETURN SELF:_indexList:CloseAll() .and. RuntimeState.LastRddError == null
             END LOCK
 
         OVERRIDE METHOD OrderListFocus(orderInfo AS DbOrderInfo) AS LOGIC
             BEGIN LOCK SELF
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 RETURN SELF:_indexList:SetFocus(orderInfo)  .and. RuntimeState.LastRddError == null
             END LOCK
 
@@ -77,7 +83,9 @@ BEGIN NAMESPACE XSharp.RDD
                     SELF:_dbfError( ERDD.READONLY, XSharp.Gencode.EG_READONLY)
                     RETURN FALSE
                 ENDIF
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 local current := SELF:CurrentOrder as NtxOrder
                 var lOk := SELF:_indexList:Rebuild()  .and. RuntimeState.LastRddError == null
                 IF lOk .and. current != null
@@ -169,14 +177,14 @@ BEGIN NAMESPACE XSharp.RDD
                     info:Result := DBNull.Value
                 ENDIF
             CASE DBOI_FILEHANDLE
-                IF workOrder != NULL
-                    info:Result := workOrder:Handle
+                IF workOrder?:Stream != NULL
+                    info:Result := workOrder:Stream:FileHandle
                 ELSE
                     info:Result := IntPtr.Zero
                 ENDIF
             CASE DBOI_FILESTREAM
-                IF workOrder != NULL
-                    info:Result := workOrder:Stream
+                IF workOrder?:Stream != NULL
+                    info:Result := workOrder:Stream:FileStream
                 ELSE
                     info:Result := NULL
                 ENDIF
@@ -336,13 +344,13 @@ BEGIN NAMESPACE XSharp.RDD
         #REGION Open, Close, Create
 
         OVERRIDE METHOD Close() AS LOGIC
-            LOCAL orderInfo AS DbOrderInfo
             BEGIN LOCK SELF
-                SELF:GoCold()
-                orderInfo := DbOrderInfo{}
-                orderInfo:AllTags := TRUE
-                SELF:OrderListDelete(orderInfo)
-                RETURN SUPER:Close()
+                VAR saved := SELF:SaveBeforeClose()
+                IF SELF:ClosePending
+                    RETURN FALSE
+                ENDIF
+                VAR closed := SELF:_indexList:CloseAll()
+                RETURN SELF:CloseTable(saved) .AND. closed
             END LOCK
 
         OVERRIDE METHOD Create( openInfo AS DbOpenInfo ) AS LOGIC
@@ -372,23 +380,24 @@ BEGIN NAMESPACE XSharp.RDD
 
 
         OVERRIDE METHOD Seek(seekInfo AS DbSeekInfo ) AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := FALSE
             BEGIN LOCK SELF
-                var index := SELF:CurrentOrder
-                IF index != NULL
-                    isOk := index:Seek(seekInfo)
+                VAR index := SELF:CurrentOrder
+                IF index == NULL
+                    SELF:_dbfError(Subcodes.ERDD_DATATYPE, Gencode.EG_NOORDER)
+                    RETURN FALSE
                 ENDIF
-                IF  !isOk
-                    SELF:_dbfError(Subcodes.ERDD_DATATYPE, Gencode.EG_NOORDER )
+                IF !index:Seek(seekInfo)
+                    RETURN FALSE
                 ENDIF
                 SELF:_CheckEofBof()
+                RETURN TRUE
             END LOCK
-            RETURN isOk
 
         OVERRIDE METHOD GoBottom() AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 local result as LOGIC
                 IF SELF:CurrentOrder != NULL
                     result := SELF:CurrentOrder:GoBottom()
@@ -401,6 +410,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD GoTop() AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 LOCAL result AS LOGIC
                 IF SELF:CurrentOrder != NULL
                     result := SELF:CurrentOrder:GoTop()
@@ -417,7 +429,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD GoTo(nRec AS DWORD) AS LOGIC
             local result as LOGIC
-            SELF:GoCold()
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
             IF SELF:CurrentOrder != NULL
                 SELF:CurrentOrder:ClearStack() // force to reseek later
             ENDIF
@@ -427,6 +441,9 @@ BEGIN NAMESPACE XSharp.RDD
 
         OVERRIDE METHOD SkipRaw( move AS LONG ) AS LOGIC
             BEGIN LOCK SELF
+                IF SELF:IsHot .AND. !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 local result as LOGIC
                 IF SELF:CurrentOrder != NULL
                     result := SELF:CurrentOrder:SkipRaw(move)
@@ -441,18 +458,16 @@ BEGIN NAMESPACE XSharp.RDD
 
         #REGION GoCold, GoHot, Flush
         OVERRIDE METHOD GoCold() AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := TRUE
             BEGIN LOCK SELF
                 IF !SELF:IsHot
-                    RETURN isOk
+                    RETURN TRUE
                 ENDIF
-                isOk := SELF:_indexList:GoCold()
-                IF !isOk
-                    RETURN isOk
-                ENDIF
-                RETURN SUPER:GoCold()
+                SELF:_recordWritten := FALSE
+                TRY
+                    RETURN SELF:_indexList:GoCold() .AND. SUPER:GoCold()
+                FINALLY
+                    SELF:CompleteKeyChanges()
+                END TRY
             END LOCK
 
         OVERRIDE METHOD GoHot() AS LOGIC
@@ -468,12 +483,8 @@ BEGIN NAMESPACE XSharp.RDD
             END LOCK
 
         OVERRIDE METHOD Flush() AS LOGIC
-            LOCAL isOk AS LOGIC
-
-            isOk := TRUE
             BEGIN LOCK SELF
-                isOk := SUPER:Flush()
-                RETURN SELF:_indexList:Flush() .AND. isOk
+                RETURN SUPER:Flush() .AND. SELF:_indexList:Flush()
             END LOCK
 
         #ENDREGION

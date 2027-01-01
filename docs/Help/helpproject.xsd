@@ -1,9 +1,6 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" 
-           xmlns:xsi="http://www.w3.org/2001/XInclude" 
-		   xmlns:xml="http://www.w3.org/XML/1998/namespace" 
-		   elementFormDefault="unqualified" 
-		   attributeFormDefault="unqualified">
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<!-- edited with XMLSpy v2008 rel. 2 (http://www.altova.com) by Alexander Halser (EC Software GmbH) -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XInclude" xmlns:xml="http://www.w3.org/XML/1998/namespace" elementFormDefault="unqualified" attributeFormDefault="unqualified">
 	<xs:import namespace="http://www.w3.org/XML/1998/namespace" schemaLocation="xml.xsd"/>
 	<xs:element name="helpproject">
 		<xs:complexType>
@@ -299,7 +296,8 @@
 																					<xs:enumeration value="EXE"/>
 																					<xs:enumeration value="EPUB"/>
 																					<xs:enumeration value="MOBI"/>
-																					<xs:enumeration value="MRKD"/>
+																					<xs:enumeration value="MKD"/>
+																					<xs:enumeration value="ZIP"/>
 																				</xs:restriction>
 																			</xs:simpleType>
 																		</xs:attribute>
@@ -325,8 +323,7 @@
 							<xs:element name="file" minOccurs="0" maxOccurs="unbounded">
 								<xs:complexType>
 									<xs:complexContent>
-										<xs:extension base="file.class">
-										</xs:extension>
+										<xs:extension base="file.class"/>
 									</xs:complexContent>
 								</xs:complexType>
 							</xs:element>
@@ -511,7 +508,7 @@
 		<xs:attribute name="id" type="xs:string"/>
 		<xs:attribute name="width" type="pixel.type"/>
 		<xs:attribute name="height" type="pixel.type"/>
-		<xs:attribute name="modified" type="xs:date"/>
+		<xs:attribute name="modified" type="xs:dateTime"/>
 		<xs:attribute name="modifiedby" type="xs:string"/>
 		<xs:attribute name="styleclass" type="xs:string"/>
 		<xs:attribute name="style" type="xs:string"/>
@@ -543,9 +540,9 @@
 		<xs:annotation>
 			<xs:documentation>Embedded SVG code in image</xs:documentation>
 		</xs:annotation>
-        <xs:simpleContent>
-			<xs:extension base="xs:base64Binary" />
-        </xs:simpleContent>
+		<xs:simpleContent>
+			<xs:extension base="xs:base64Binary"/>
+		</xs:simpleContent>
 	</xs:complexType>
 	<xs:complexType name="equation.class" mixed="true">
 		<xs:annotation>
@@ -641,14 +638,14 @@
 		</xs:annotation>
 		<xs:sequence minOccurs="0" maxOccurs="2">
 			<xs:element name="caption" type="caption.class" minOccurs="0"/>
-			<xs:element name="imagemap" minOccurs="0" maxOccurs="1">
+			<xs:element name="imagemap" minOccurs="0">
 				<xs:complexType>
 					<xs:sequence maxOccurs="unbounded">
 						<xs:element name="area" type="area.class" maxOccurs="unbounded"/>
 					</xs:sequence>
 				</xs:complexType>
 			</xs:element>
-			<xs:element name="embedded-svg" type="embedded-svg.class" minOccurs="0" maxOccurs="1"/>
+			<xs:element name="embedded-svg" type="embedded-svg.class" minOccurs="0"/>
 			<xs:element name="title" type="caption.class" minOccurs="0"/>
 		</xs:sequence>
 		<xs:attribute name="src" type="xs:string" use="required"/>
@@ -977,6 +974,7 @@
 					</xs:simpleType>
 				</xs:attribute>
 				<xs:attribute name="style" type="xs:string"/>
+				<xs:attribute name="rotation" type="xs:integer" default="0"/>
 			</xs:extension>
 		</xs:complexContent>
 	</xs:complexType>

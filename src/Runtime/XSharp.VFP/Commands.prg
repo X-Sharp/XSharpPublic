@@ -467,22 +467,100 @@ FUNCTION __VfpAppendBlank() AS LOGIC
     RETURN appended
 
 /// <exclude/>
+// INSERT [BEFORE] BLANK: inserts a blank record after (or before) the current record, as VFP does: the records
+// that follow move down one place, with their memos and deleted flag, and the new record becomes current.
+// At EOF, or in an empty table, the record is appended. As in VFP 9 the table must be opened exclusively and
+// no index may be open.
+FUNCTION __VfpInsertBlank(lBefore AS LOGIC) AS LOGIC
+    LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
+    IF oRdd == NULL
+        RETURN FALSE
+    ENDIF
+    IF oRdd:Shared
+        VAR err := Error{Gencode.EG_SHARED, "INSERT", "File must be opened exclusively."}
+        err:SubCode := 110
+        THROW err
+    ENDIF
+    IF DbOrderInfo(DBOI_ORDERCOUNT) > 0 .OR. (oRdd IS XSharp.RDD.IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1)
+        VAR err := Error{Gencode.EG_UNSUPPORTED, "INSERT", ;
+            "INSERT cannot be issued when row or table buffering is enabled or when integrity constraints are in effect."}
+        THROW err
+    ENDIF
+    LOCAL nLast := (LONG) LastRec() AS LONG
+    LOCAL nTarget AS LONG
+    IF Eof() .OR. nLast == 0
+        nTarget := nLast + 1
+    ELSEIF lBefore
+        nTarget := (LONG) RecNo()
+    ELSE
+        nTarget := (LONG) RecNo() + 1
+    ENDIF
+    IF ! __VfpAppendBlank()
+        RETURN FALSE
+    ENDIF
+    IF nTarget <= nLast
+        LOCAL nFields := FCount() AS DWORD
+        LOCAL aBlank := ArrayNew(nFields) AS ARRAY
+        LOCAL aValues := ArrayNew(nFields) AS ARRAY
+        LOCAL nField AS DWORD
+        // the appended record holds the blank values
+        FOR nField := 1 UPTO nFields
+            aBlank[nField] := FieldGet(nField)
+        NEXT
+        // move the records nTarget .. nLast one place down, starting from the end
+        LOCAL nRec AS LONG
+        FOR nRec := nLast DOWNTO nTarget
+            DbGoto(nRec)
+            LOCAL lDeleted := Deleted() AS LOGIC
+            FOR nField := 1 UPTO nFields
+                aValues[nField] := FieldGet(nField)
+            NEXT
+            DbGoto(nRec + 1)
+            FOR nField := 1 UPTO nFields
+                FieldPut(nField, aValues[nField])
+            NEXT
+            IF lDeleted
+                DbDelete()
+            ELSE
+                DbRecall()
+            ENDIF
+        NEXT
+        DbGoto(nTarget)
+        FOR nField := 1 UPTO nFields
+            FieldPut(nField, aBlank[nField])
+        NEXT
+        DbRecall()
+    ENDIF
+    RETURN TRUE
+
+/// <exclude/>
 FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
     VAR rdd := RuntimeState.Workareas:CurrentWorkarea
-    IF rdd IS XSharp.RDD.IDbWriteRules VAR rules .AND. rules:HasWriteRules
-        LOCAL ownsLock := rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) AS LOGIC
+    VAR buffered := rdd IS XSharp.RDD.IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1
+    VAR held := !buffered .AND. rdd IS XSharp.RDD.IVfpBufferedDml VAR fox .AND. fox:HasCurrentLock
+    IF rdd IS XSharp.RDD.IDbWriteRules VAR rules .AND. (buffered .OR. rules:HasWriteRules)
+        LOCAL ownsLock := !buffered .AND. !held .AND. rdd:Shared .AND. !(LOGIC)rdd:RecInfo(DBRI_LOCKED, NULL, NULL) AS LOGIC
         IF ownsLock
             DbAutoLock()
         ENDIF
+        LOCAL ok := FALSE AS LOGIC
         TRY
-            IF !rules:EditRecord(assignments)
+            ok := IIF(buffered .AND. rdd IS XSharp.RDD.IVfpBufferedDml VAR target, ;
+                target:ReplaceRow(assignments), rules:EditRecord(assignments))
+            IF !ok
                 THROW RuntimeState.LastRddError ?? Error{"Could not update " + rdd:Alias}
             ENDIF
         FINALLY
             IF ownsLock
-                rdd:UnLock(rdd:RecNo)
+                IF ok
+                    ReleaseFoxRecord(rdd)
+                ELSE
+                    rdd:UnLock(rdd:RecNo)
+                ENDIF
             ENDIF
         END TRY
+    ELSEIF held
+        assignments()
     ELSE
         DbAutoLock()
         TRY
@@ -493,7 +571,13 @@ FUNCTION __VfpEditRow(assignments AS System.Action) AS VOID
     ENDIF
     RETURN
 
+/// <exclude/>
 FUNCTION __VfpReplaceRow(assignments AS CODEBLOCK) AS LOGIC
+    // At EOF, or in an empty table, VFP replaces nothing and does not
+    // evaluate the values, and REPLACE without a scope leaves _TALLY at 0.
+    IF Eof()
+        RETURN FALSE
+    ENDIF
     __VfpEditRow({ =>
         assignments:Eval()
     })
@@ -506,11 +590,31 @@ FUNCTION __VfpFieldSet(cField AS STRING, uValue AS USUAL) AS USUAL
 FUNCTION __VfpFieldSetAdd(cField AS STRING, uValue AS USUAL) AS USUAL
     RETURN ReplaceHelpers.FieldSet(cField, uValue, TRUE)
 
+/// <exclude/>
+/// <summary>
+/// Marks the value of a REPLACE clause with ADDITIVE: REPLACE f1 WITH x ADDITIVE, f2 WITH y.
+/// FoxProCmd.xh writes the clause as f1 WITH __VfpAdditive(x), and __VfpFieldSet appends the value to the field.
+/// </summary>
+FUNCTION __VfpAdditive(uValue AS USUAL) AS USUAL
+    RETURN VfpAdditiveValue{uValue}
+
+/// The value of a REPLACE clause with ADDITIVE, see __VfpAdditive()
+INTERNAL SEALED CLASS VfpAdditiveValue
+    INTERNAL PROPERTY Value AS USUAL AUTO GET
+    INTERNAL CONSTRUCTOR(uValue AS USUAL)
+        SELF:Value := uValue
+    END CONSTRUCTOR
+END CLASS
+
 // REPLACE accepts a field with an alias (alias.field or alias->field).
 // The scope is checked in the selected work area, and the value goes to the
 // current record of the work area of the alias, like in VFP
 INTERNAL STATIC CLASS ReplaceHelpers
     INTERNAL STATIC METHOD FieldSet(cField AS STRING, uValue AS USUAL, lAdditive AS LOGIC) AS USUAL
+        IF uValue:IsObject .AND. (OBJECT) uValue IS VfpAdditiveValue VAR oAdditive
+            uValue    := oAdditive:Value
+            lAdditive := TRUE
+        ENDIF
         LOCAL nPos := cField:IndexOf("->") AS INT
         LOCAL nLen := 2 AS INT
         IF nPos < 0

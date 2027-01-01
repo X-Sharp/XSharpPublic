@@ -10754,28 +10754,64 @@ Link type<br/>
 
   <strtran>
     <summary>
-      在字符表达式或备注字段中搜索第二个字符表达式或备注字段，并将每次出现的内容替换为第三个字符表达式或备注字段。可以指定替换开始的位置以及替换的次数。
+      在字符表达式或备忘录字段中搜索第二个字符表达式或备忘录字段，并将每个匹配项替换为第三个字符表达式或备忘录字段。您可以指定替换的起始位置以及替换的次数。
     </summary>
     <param name="cSearched">
-
-      指定要搜索的字符表达式。cSearched 可以是备注字段、blob 字段或 varbinary 表达式。
-
+      指定要搜索的字符表达式。cSearched 可以是备忘录字段、BLOB 字段或 varbinary 表达式。
     </param>
     <param name="cExpressionSought">
-
-      指定要在 cSearched 中搜索的字符表达式。搜索区分大小写。cExpressionSought 可以是备注字段、blob 字段或 varbinary 表达式。cReplacement 指定用于替换 cSearched 中每次出现的 cExpressionSought 的字符表达式。省略 cReplacement 时，会将每次出现的 cExpressionSought 替换为空字符串。cReplacement 也可以是备注字段、blob 字段或 varbinary 表达式。nStartOccurrence 指定首先替换 cExpressionSought 的第几次出现。例如，如果 nStartOccurrence 为 4，则从 cSearched 中 cExpressionSought 的第四次出现开始替换，前三次出现保持不变。省略 nStartOccurrence 时，替换默认从 cExpressionSought 的第一次出现开始。nNumberOfOccurrences 指定要替换的 cExpressionSought 的出现次数。省略 nNumberOfOccurrences 时，将从 nStartOccurrence 指定的出现位置开始替换所有出现的内容。如果除必需参数外只需要指定 nFlags 设置，请为 cReplacement 指定空字符串，并为要忽略的可选数值参数指定 –1。nFlags 根据以下值指定搜索的大小写敏感性。下表列出了 nFlags 的值：
+      指定要在 cSearched 中搜索的字符表达式。搜索区分大小写。cExpressionSought 可以是备忘录字段、BLOB 字段或 varbinary 表达式。
+    </param>
+    <param name="cReplacement">
+      指定用于替换 cSearched 中每个 cExpressionSought 出现位置的字符表达式。省略 cReplacement 时，将把每个 cExpressionSought 替换为空字符串。cReplacement 也可以是备忘录字段、BLOB 字段或 varbinary 表达式。
+    </param>
+    <param name="nStartOccurrence">
+      指定要首先替换的 cExpressionSought 的哪个出现位置。
+      例如，如果 nStartOccurrence 为 4，则替换将从 cSearched 中 cExpressionSought 的第四个出现位置开始，而 cExpressionSought 的前三个出现位置保持不变。若省略 nStartOccurrence，则替换起始位置默认为 cExpressionSought 的第一个出现位置。
+    </param>
+    <param name="nNumberOfOccurrences">
+      指定要替换的 cExpressionSought 的出现次数。若省略 nNumberOfOccurrences，则将替换所有 cExpressionSought 的出现位置，从 nStartOccurrence 指定的出现位置开始。
+      若仅需指定 nFlags 设置及必填参数，请将 cReplacement 设为空字符串，并将希望忽略的可选数值参数设为 –1。
     </param>
     <param name="nFlags">
+      根据以下值指定搜索是否区分大小写。
+      下表列出了 nFlags 的取值："
       <list type="table">
-  <item><term>0</term><description>搜索区分大小写，并使用 cReplacement 的原文进行替换。（默认）<br/>此设置指定 X# 7.0 之前版本中 <b>STRTRAN( )</b> 的原始行为。<br/>也可以通过传入 –1 作为 nFlags 的值来指定默认行为。</description></item>
-  <item><term>1</term><description>搜索不区分大小写，并使用 cReplacement 的原文进行替换。</description></item>
-  <item><term>2</term><description>搜索区分大小写，并将 cReplacement 的大小写更改为与所找到的字符串的大小写一致后进行替换。</description></item>
-  <item><term>3</term><description>搜索不区分大小写，并将 cReplacement 的大小写更改为与所找到的字符串的大小写一致后进行替换。<br/>仅当找到的字符串全部为大写、全部为小写或首字母大写时，cReplacement 的大小写才会更改。</description></item>
-</list>
+        <item>
+          <term>0</term>
+          <description>
+            搜索区分大小写，且替换时使用 cReplacement 的精确文本。（默认）
+            此设置指定了 X# 7.0 之前版本中 <b>STRTRAN( )</b> 的原始行为。br
+            您还可以通过将 nFlags 值设为 –1 来指定默认行为。
+            &amp;nbsp;
+          </description>
+        </item>
+        <item>
+          <term>1</term>
+          <description>
+            搜索不区分大小写，且替换时使用与 cReplacement 完全相同的文本。
+          </description>
+        </item>
+        <item>
+          <term>2</term>
+          <description>
+            搜索区分大小写，且替换时会将 cReplacement 的大小写调整为与找到的字符串大小写一致。
+          </description>
+        </item>
+        <item>
+          <term>3</term>
+          <description>
+            搜索不区分大小写，替换时会将 cReplacement 的大小写调整为与找到的字符串一致。
+            只有当找到的字符串全是大写、小写或首字母大写时，cReplacement 的大小写才会发生变化。
+          </description>
+        </item>
+      </list>
     </param>
     <returns>
-      字符类型或 Varbinary。.br <b>STRTRAN( )</b> 返回结果字符串或 varbinary 字符串。结果的数据类型由第一个参数的数据类型决定。
+      字符或 Varbinary.br
+      <b>STRTRAN( )</b> 返回结果字符串或 varbinary 字符串。结果数据类型由第一个参数的数据类型决定。
     </returns>
+
     <example>
 
       <code language="X#">

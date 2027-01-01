@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -31,8 +31,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
         INTERNAL CONST NTX_EXTENSION     := ".NTX" AS STRING
         #endregion
         #region fields
-        PRIVATE _hFile AS IntPtr
-        PRIVATE _oStream AS FileStream
+        PRIVATE _oStream AS XSharp.IO.DbStream
         PRIVATE _Shared AS LOGIC
         PRIVATE _Hot AS LOGIC
         PRIVATE _Unique AS LOGIC
@@ -84,8 +83,7 @@ BEGIN NAMESPACE XSharp.RDD.NTX
         INTERNAL PROPERTY KeyLength     AS WORD GET _keySize
         INTERNAL PROPERTY KeyDecimals     AS WORD GET _keyDecimals
         INTERNAL PROPERTY KeyExprType     AS LONG GET _keyExprType
-        INTERNAL PROPERTY Handle AS IntPtr GET _hFile
-        INTERNAL PROPERTY Stream AS FileStream GET _oStream
+        INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET _oStream
         INTERNAL PROPERTY Condition AS STRING GET _ForExpr
         INTERNAL PROPERTY CurrentStack       AS RddStack GET  SELF:_stack[SELF:_TopStack]
         INTERNAL PROPERTY OrderName AS STRING GET _orderName
@@ -145,8 +143,6 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             SELF:_currentvalue  := RddKeyData{MAX_KEY_LEN}
             SELF:_newvalue      := RddKeyData{MAX_KEY_LEN}
             SELF:_fileName      := NULL
-            SELF:_hFile         := IntPtr.Zero
-            SELF:_oStream       := NULL
             SELF:_oRdd          := oRDD
             SELF:_Header        := NULL
             SELF:_stack         := RddStack[]{ STACK_DEPTH }
@@ -161,21 +157,39 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             SELF(oRDD)
             SELF:FileName := filePath
 
-        INTERNAL METHOD Open(dbordInfo AS DbOrderInfo ) AS LOGIC
-            LOCAL isOk AS LOGIC
-            isOk := FALSE
-            SELF:_oRdd:GoCold()
-            SELF:_Shared := SELF:_oRdd:Shared
-            SELF:_hFile    := FOpen(SELF:FullPath, SELF:_oRdd:OpenInfo:FileMode)
-            SELF:_oStream  := FGetStream(SELF:_hFile)
-            IF SELF:_oStream  != NULL_OBJECT
-                SELF:_fullPath := SELF:_oStream:Name
+        PRIVATE METHOD OpenFile(creating AS LOGIC) AS LOGIC
+            LOCAL handle := F_ERROR AS IntPtr
+            LOCAL failure := NULL AS Exception
+            TRY
+                handle := IIF(creating, FCreate2(SELF:FullPath, _OR(FC_NORMAL, FO_EXCLUSIVE)), ;
+                    FOpen(SELF:FullPath, SELF:_oRdd:OpenInfo:FileMode))
+                IF handle != F_ERROR
+                    SELF:_oStream := XSharp.IO.DbStream{handle}
+                    SELF:_fullPath := SELF:_oStream:FileName
+                    RETURN TRUE
+                ENDIF
+            CATCH ex AS Exception
+                IF handle != F_ERROR
+                    FClose(handle)
+                ENDIF
+                failure := ex
+            END TRY
+            IF creating
+                SELF:_oRdd:_dbfError(failure, Subcodes.ERDD_CREATE_ORDER, Gencode.EG_CREATE, SELF:FileName, FALSE)
+            ELSE
+                SELF:_oRdd:_dbfError(failure, ERDD.OPEN_ORDER, Gencode.EG_OPEN, SELF:FileName, FALSE)
             ENDIF
-            IF SELF:_hFile == F_ERROR
-                SELF:_oRdd:_dbfError( ERDD.OPEN_ORDER, Gencode.EG_OPEN, SELF:FileName)
+            RETURN FALSE
+
+        INTERNAL METHOD Open() AS LOGIC
+            IF !SELF:_oRdd:GoCold()
                 RETURN FALSE
             ENDIF
-            SELF:_Header := NtxHeader{ SELF, _oStream }
+            SELF:_Shared := SELF:_oRdd:Shared
+            IF !SELF:OpenFile(FALSE)
+                RETURN FALSE
+            ENDIF
+            SELF:_Header := NtxHeader{SELF}
             IF !SELF:_Header:Read()
                 SELF:_oRdd:_dbfError(ERDD.OPEN_ORDER, Gencode.EG_OPEN, SELF:FileName)
                 RETURN FALSE
@@ -211,40 +225,30 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             IF String.IsNullOrEmpty(SELF:_Header:OrdName)
 	    	// XBase++ expects the order in UPPER case
                 SELF:_orderName := Path.GetFileNameWithoutExtension(SELF:FileName):ToUpper()
-                SELF:_Header:OrdName := SELF:_orderName
-                SELF:_Header:Write()
+                IF SELF:_oStream:CanWrite
+                    SELF:_Header:OrdName := SELF:_orderName
+                    SELF:_Header:Write()
+                ENDIF
             ELSE
                 SELF:_orderName := SELF:_Header:OrdName:ToUpper()
             ENDIF
             SELF:_initLockValues()
-            SELF:_HPLocking := SELF:_Header:Signature:HasFlag(NtxHeaderFlags.HpLock)
-
-            // Copy locking scheme from DBF.
-
-            // Except
             IF SELF:_Header:Signature:HasFlag(NtxHeaderFlags.NewLock)
                 SELF:_LockOffset := LOCKOFFSET_NEW
             ELSE
-                SELF:_LockOffset:= LOCKOFFSET_OLD
+                SELF:_LockOffset := LOCKOFFSET_OLD
             ENDIF
-            isOk := TRUE
-            IF SELF:_HPLocking .AND. SELF:Shared
-                //DO
-                REPEAT
-                    IF !SELF:_lockInit()
-                        SELF:_oRdd:_dbfError( ERDD.INIT_LOCK, Gencode.EG_LOCK, "DBFNTX.LockInit", SELF:_fileName)
-                        isOk := FALSE
-                    ENDIF
-                    //WHILE (!isOk)
-                UNTIL isOk
-            ENDIF
-            IF !isOk
-                SELF:Flush()
-                SELF:Close()
+            // Only release the HP lock if initialization succeeded.
+            SELF:_HPLocking := FALSE
+            IF SELF:_Header:Signature:HasFlag(NtxHeaderFlags.HpLock)
+                IF SELF:Shared .AND. !SELF:_lockInit()
+                    SELF:_oRdd:_dbfError(ERDD.INIT_LOCK, Gencode.EG_LOCK, "DBFNTX.LockInit", SELF:_fileName)
+                    RETURN FALSE
+                ENDIF
+                SELF:_HPLocking := TRUE
             ENDIF
             SELF:AllocateBuffers()
-            SELF:GoTop()
-            RETURN isOk
+            RETURN SELF:GoTop()
 
         INTERNAL METHOD AllocateBuffers() AS VOID
             SELF:_newvalue          := RddKeyData{_keySize}
@@ -358,44 +362,72 @@ BEGIN NAMESPACE XSharp.RDD.NTX
             RETURN isOk
 
         OVERRIDE METHOD Flush() AS LOGIC
-            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_hFile != F_ERROR
-                SELF:GoCold()
-                SELF:_PageList:Flush(FALSE)
-                SELF:_Header:IndexingVersion        := 1
-                SELF:_Header:NextUnusedPageOffset   := SELF:_nextUnusedPageOffset
-                SELF:_Header:FirstPageOffset        := SELF:_firstPageOffset
-                SELF:_Header:Write( )
+            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_oStream != NULL
+                IF !SELF:GoCold() .OR. !SELF:_PageList:Flush(FALSE) .OR. !SELF:WriteCurrentHeader()
+                    RETURN FALSE
+                ENDIF
             ENDIF
             _oStream:Flush()
             RETURN TRUE
 
+        PRIVATE METHOD WriteCurrentHeader() AS LOGIC
+            SELF:_Header:IndexingVersion      := 1
+            SELF:_Header:NextUnusedPageOffset := SELF:_nextUnusedPageOffset
+            SELF:_Header:FirstPageOffset      := SELF:_firstPageOffset
+            RETURN SELF:_Header:Write()
+
         PUBLIC METHOD Commit() AS LOGIC
-            SELF:GoCold()
-            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_hFile != F_ERROR
-                SELF:_Header:IndexingVersion        := 1
-                SELF:_Header:NextUnusedPageOffset   := SELF:_nextUnusedPageOffset
-                SELF:_Header:FirstPageOffset        := SELF:_firstPageOffset
-                SELF:_Header:Write( )
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
+            IF !SELF:Shared .AND. SELF:_Hot .AND. SELF:_oStream != NULL .AND. !SELF:WriteCurrentHeader()
+                RETURN FALSE
             ENDIF
             _oStream:Flush(XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit))
             RETURN TRUE
 
         PUBLIC METHOD Close() AS LOGIC
-            SELF:Flush()
+            IF SELF:_oStream == NULL
+                RETURN TRUE
+            ENDIF
+            TRY
+                RETURN SELF:Flush()
+            FINALLY
+                SELF:CloseFile()
+            END TRY
+
+        PRIVATE METHOD CloseFile() AS VOID
             TRY
                 IF SELF:Shared .AND. SELF:_HPLocking
                     SELF:_lockExit()
                 ENDIF
-                IF SELF:_hFile != F_ERROR
-                    FClose( SELF:_hFile )
-                ENDIF
-
             FINALLY
                 SELF:_HPLocking := FALSE
-                SELF:_hFile := F_ERROR
+                VAR stream := SELF:_oStream
                 SELF:_oStream := NULL
+                stream:SafeClose()
             END TRY
-            RETURN TRUE
+
+        // Failed initialization must not flush incomplete pages or clear the original file error.
+        INTERNAL METHOD Discard(erase AS LOGIC) AS VOID
+            IF SELF:_oStream == NULL
+                RETURN
+            ENDIF
+            VAR failure := RuntimeState.FileException
+            VAR code := RuntimeState.FileError
+            VAR networkError := RuntimeState.NetErr
+            TRY
+                SELF:CloseFile()
+                IF erase
+                    FErase(SELF:FullPath)
+                ENDIF
+            CATCH ex AS Exception
+                Debug.WriteLine(ex:Message)
+            FINALLY
+                RuntimeState.FileException := failure
+                RuntimeState.FileError := code
+                RuntimeState.NetErr := networkError
+            END TRY
 
         PUBLIC METHOD GoCold() AS LOGIC
             IF SELF:_oRdd:IsHot
@@ -600,110 +632,81 @@ BEGIN NAMESPACE XSharp.RDD.NTX
 
 
 
-        INTERNAL METHOD _CountRecords(records REF DWORD ) AS LOGIC
-            LOCAL isOk AS LOGIC
-            LOCAL oldRec AS DWORD
-            LOCAL recno AS DWORD
-            LOCAL last AS DWORD
-            LOCAL count AS DWORD
+        INTERNAL METHOD _CountRecords(records REF DWORD) AS LOGIC
+            RETURN SELF:_readKeyPosition(REF records, TRUE)
 
-            isOk := TRUE
-            SELF:_oRdd:GoCold()
-            oldRec := SELF:_RecNo
-            IF SELF:Shared
-                isOk := SELF:_lockForRead()
-                IF !isOk
+        INTERNAL METHOD _getRecPos(record REF DWORD) AS LOGIC
+            RETURN SELF:_readKeyPosition(REF record, FALSE)
+
+        // A count is the position of the last visible key. Never navigate or
+        // retry a pending write after a failed save.
+        PRIVATE METHOD _readKeyPosition(position REF DWORD, countAll AS LOGIC) AS LOGIC
+            IF !SELF:_oRdd:GoCold()
+                RETURN FALSE
+            ENDIF
+            VAR oldRec := SELF:_RecNo
+            IF !SELF:_lockForRead()
+                RETURN FALSE
+            ENDIF
+            VAR isOk := FALSE
+            TRY
+                IF !countAll .AND. SELF:_TopStack == 0 .AND. !SELF:_GoToRecno(IIF(position == 0, oldRec, position))
                     RETURN FALSE
                 ENDIF
-            ENDIF
-            IF SELF:HasScope
-                SELF:_ScopeSeek(DbOrder_Info.DBOI_SCOPEBOTTOM)
-                records := SELF:_getScopePos()
-            ELSE
-                IF  XSharp.RuntimeState.Deleted  .OR. SELF:_oRdd:FilterInfo:Active
-                    SELF:_oRdd:SkipFilter(1)
+                IF SELF:HasScope
+                    IF countAll .AND. !SELF:_ScopeSeek(DbOrder_Info.DBOI_SCOPEBOTTOM)
+                        RETURN FALSE
+                    ENDIF
+                    IF !SELF:_getScopePos(OUT position)
+                        RETURN FALSE
+                    ENDIF
+                ELSEIF XSharp.RuntimeState.Deleted .OR. SELF:_oRdd:FilterInfo:Active
+                    IF !SELF:_oRdd:SkipFilter(1)
+                        RETURN FALSE
+                    ENDIF
                     oldRec := SELF:_RecNo
-                    records := 0
+                    position := 0
                     IF !SELF:_oRdd:EoF
-                        recno := SELF:_locateKey(NULL, 0, SearchMode.Top)
-                        isOk := SELF:_oRdd:__Goto(recno)
-                        IF isOk
-                            isOk := SELF:_oRdd:SkipFilter(1)
+                        VAR top := SELF:_locateKey(NULL, 0, SearchMode.Top)
+                        IF !SELF:_oRdd:__Goto(top) .OR. !SELF:_oRdd:SkipFilter(1)
+                            RETURN FALSE
                         ENDIF
-                        recno := SELF:_RecNo
-                        last := SELF:_oRdd:RecCount + 1
-                        count := 0
-                        DO WHILE recno != 0 .AND. recno < last
-                            count++
+                        VAR recno := SELF:_RecNo
+                        VAR last := IIF(countAll, SELF:_oRdd:RecCount + 1u, oldRec)
+                        position := IIF(countAll, 0u, 1u)
+                        DO WHILE recno != 0 .AND. IIF(countAll, recno < last, recno != last)
+                            position++
                             recno := SELF:_ScopeSkip(1)
                         ENDDO
-                        records := count
                     ENDIF
                 ELSE
-                    SELF:_oRdd:GoBottom()
-                    records := 0
-                    IF !SELF:_oRdd:EoF
-                        records := 1
-                        DO WHILE SELF:_findItemPos(REF records, FALSE)
+                    IF countAll .AND. !SELF:_oRdd:GoBottom()
+                        RETURN FALSE
+                    ENDIF
+                    position := 0
+                    IF !countAll .OR. !SELF:_oRdd:EoF
+                        position := 1
+                        DO WHILE SELF:_findItemPos(REF position, FALSE)
                             NOP
                         ENDDO
                     ENDIF
                 ENDIF
-            ENDIF
-            SELF:_oRdd:__Goto(oldRec)
-            IF SELF:Shared
-                isOk := SELF:_unLockForRead()
-            ENDIF
-            RETURN isOk
-
-
-        INTERNAL METHOD _getRecPos(record REF DWORD ) AS LOGIC
-            LOCAL oldRec AS DWORD
-            LOCAL recno AS DWORD
-            LOCAL count AS DWORD
-
-            SELF:_oRdd:GoCold()
-            oldRec := SELF:_RecNo
-            IF !SELF:_lockForRead()
-                RETURN FALSE
-            ENDIF
-            recno := record
-            IF recno == 0
-                recno := SELF:_RecNo
-            ENDIF
-            IF SELF:_TopStack == 0
-                SELF:_GoToRecno(recno)
-            ENDIF
-            IF SELF:HasScope
-                record := SELF:_getScopePos()
-            ELSE
-                IF XSharp.RuntimeState.Deleted .OR. SELF:_oRdd:FilterInfo:Active
-                    SELF:_oRdd:SkipFilter(1)
-                    oldRec := SELF:_RecNo
-                    record := 0
-                    IF !SELF:_oRdd:EoF
-                        recno := SELF:_locateKey(NULL, 0, SearchMode.Top)
-                        IF SELF:_oRdd:__Goto(recno)
-                            SELF:_oRdd:SkipFilter(1)
-                        ENDIF
-                        recno := SELF:_RecNo
-                        count := 1
-                        DO WHILE recno != 0 .AND. recno != oldRec
-                            count++
-                            recno := SELF:_ScopeSkip(1)
-                        ENDDO
-                        record := count
+                isOk := TRUE
+            FINALLY
+                VAR failure := IIF(isOk, NULL, XSharp.RuntimeState.LastRddError)
+                TRY
+                    IF !SELF:_oRdd:__Goto(oldRec)
+                        failure ??= XSharp.RuntimeState.LastRddError
+                        isOk := FALSE
                     ENDIF
-                ELSE
-                    record := 1
-                    DO WHILE SELF:_findItemPos(REF record, FALSE)
-                        NOP
-                    ENDDO
-                ENDIF
-            ENDIF
-            SELF:_oRdd:__Goto(oldRec)
-            RETURN SELF:_unLockForRead()
-
+                FINALLY
+                    isOk := SELF:_unLockForRead() .AND. isOk
+                    IF failure != NULL
+                        XSharp.RuntimeState.LastRddError := failure
+                    ENDIF
+                END TRY
+            END TRY
+            RETURN isOk
 
         PRIVATE METHOD _nextKey( keyMove AS LONG ) AS DWORD
             LOCAL recno			AS DWORD

@@ -16,14 +16,102 @@ using Microsoft.CodeAnalysis.Collections;
 using Microsoft.CodeAnalysis.CSharp.Symbols;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Roslyn.Utilities;
+using static LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
 namespace Microsoft.CodeAnalysis.CSharp.Symbols
 {
+    internal static class FoxClassSyntaxExtensions
+    {
+        internal static FoxclassContext GetFoxClass(this ClassDeclarationSyntax node)
+        {
+            return node.XNode as FoxclassContext ?? node.XNode?.GetChild(0) as FoxclassContext;
+        }
+
+        /// <summary>Is this the generated method that sets the inherited properties of a DEFINE CLASS ?</summary>
+        internal static bool IsFoxInitProperties(this MethodDeclarationSyntax node)
+        {
+            return node.XGenerated && node.Identifier.ValueText == XSharpSpecialNames.FoxInitProperties;
+        }
+
+        /// <summary>Name of the property when this is an assignment in the generated method, otherwise null</summary>
+        internal static string GetFoxInitPropertyName(this StatementSyntax node)
+        {
+            if (node.XNode is FoxclsfieldContext && node.Parent?.Parent is MethodDeclarationSyntax method && method.IsFoxInitProperties() &&
+                node is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Left: MemberAccessExpressionSyntax left } })
+            {
+                return left.Name.Identifier.ValueText;
+            }
+            return null;
+        }
+    }
+
     /// <summary>
     /// Represents a named type symbol whose members are declared in source.
     /// </summary>
     internal abstract partial class SourceMemberContainerTypeSymbol : NamedTypeSymbol
     {
+        /// <summary>
+        /// Must "Name = value" in a DEFINE CLASS set the inherited property Name, instead of creating a new property ?
+        /// </summary>
+        internal static bool XsSetsInheritedProperty(NamedTypeSymbol type, CSharpSyntaxNode declaration, string name)
+        {
+            if ((declaration as ClassDeclarationSyntax)?.GetFoxClass()?.InheritableProperties.Contains(name) != true)
+                return false;
+            var baseType = type.BaseTypeNoUseSiteDiagnostics;
+            // other base classes are not allowed, and do not have the method that sets the initial values
+            if (baseType is null || !baseType.InheritsFromVfpCustom())
+                return false;
+            for (; baseType is { }; baseType = baseType.BaseTypeNoUseSiteDiagnostics)
+            {
+                foreach (var member in baseType.GetMembers(name))
+                {
+                    if (member.IsStatic)
+                        continue;
+                    if (member is PropertySymbol prop && prop.ParameterCount == 0)
+                        return canAccess(prop) && prop.SetMethod is { } setter && !setter.IsInitOnly && canAccess(setter);
+                    if (member is FieldSymbol fld && canAccess(fld))
+                        return !fld.IsReadOnly && !fld.IsConst;
+                }
+            }
+            return false;
+
+            bool canAccess(Symbol symbol)
+            {
+                switch (symbol.DeclaredAccessibility)
+                {
+                    case Accessibility.Public:
+                    case Accessibility.Protected:
+                    case Accessibility.ProtectedOrInternal:
+                        return true;
+                    case Accessibility.Internal:
+                    case Accessibility.ProtectedAndInternal:
+                        return ReferenceEquals(symbol.ContainingAssembly, type.ContainingAssembly);
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Leave out the properties of a DEFINE CLASS that a base class already has, and the generated method that sets
+        /// the inherited properties when there is nothing to set.
+        /// </summary>
+        private bool XsSkipMember(MemberDeclarationSyntax member)
+        {
+            if (member.Parent is not ClassDeclarationSyntax cls || cls.GetFoxClass() is not { InheritableProperties: { Count: > 0 } })
+                return false;
+            if (member is PropertyDeclarationSyntax prop)
+                return XsSetsInheritedProperty(this, cls, prop.Identifier.ValueText);
+            if (member is MethodDeclarationSyntax method && method.IsFoxInitProperties())
+            {
+                foreach (var stmt in method.Body.Statements)
+                {
+                    if (stmt.GetFoxInitPropertyName() is { } name && XsSetsInheritedProperty(this, cls, name))
+                        return false;
+                }
+                return true;
+            }
+            return false;
+        }
 
         bool XsHasClipperProblems(BindingDiagnosticBag diagnostics)
         {

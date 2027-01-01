@@ -21,13 +21,15 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         // Methods for walking indices, so GoTop, GoBottom, Skip and Seek
         PRIVATE _mustCheckEof AS LOGIC
+        PRIVATE PROPERTY IsBuffered AS LOGIC GET SELF:_oRdd IS DBFVFP VAR fox .AND. fox:BufferMode > 1
         INTERNAL PROPERTY EmptyResultSet AS LOGIC
             GET
                 IF !SELF:_Valid
                     SELF:_oRdd:_SetEOF(TRUE)
                     RETURN TRUE
                 ENDIF
-                IF SELF:Shared .OR. _mustCheckEof .OR. SELF:_oRdd:MustForceRel
+                // A writer can make filtered rows visible without changing any index keys.
+                IF SELF:Shared .OR. SELF:_bag:IsAttachedReader .OR. _mustCheckEof .OR. SELF:_oRdd:MustForceRel
                     RETURN FALSE
                 ENDIF
                 SELF:_mustCheckEof := FALSE
@@ -79,7 +81,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
 
                     result := SELF:_oRdd:__Goto(recno)
-                    IF result
+                    IF recno == 0 .AND. SELF:IsBuffered
+                        SELF:_oRdd:_SetBOF(TRUE)
+                    ELSEIF result
                         result := SELF:_oRdd:SkipFilter(-1)
                     ENDIF
                 ENDIF
@@ -108,7 +112,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     IF !SELF:_oRdd:Found
                         SELF:_oRdd:_SetBOF(TRUE)
                         SELF:_oRdd:_SetEOF(TRUE)
-                        SELF:_scopeEmpty := TRUE
+                        SELF:_scopeEmpty := !SELF:_bag:IsAttachedReader
                     ENDIF
                 ELSE
                     SELF:_oRdd:Top := TRUE
@@ -131,6 +135,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         ENDIF
                     ELSE
                         result := SELF:_oRdd:__Goto(0)
+                        IF SELF:IsBuffered
+                            SELF:_oRdd:_SetBOF(TRUE)
+                        ENDIF
                         SELF:_oRdd:_SetEOF(TRUE)
                         result := TRUE
                     ENDIF
@@ -149,11 +156,159 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN SELF:__Compare(bLhs, _Scopes[nScope]:Buffer, nLen , 0, 0)
 
+        PRIVATE METHOD BufferedInScope(item AS RddKeyData) AS LOGIC
+            RETURN item:ForCond .AND. (!SELF:_Scopes[TOPSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, TOPSCOPE) >= 0) .AND. ;
+                (!SELF:_Scopes[BOTTOMSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, BOTTOMSCOPE) <= 0)
+
+        INTERNAL METHOD BufferedKey(record AS DWORD) AS RddKeyData
+            VAR item := RddKeyData{SELF:_keySize}
+            SELF:EvaluateKey(record, item)
+            RETURN item
+
+        INTERNAL METHOD SameBufferedKey(left AS RddKeyData, right AS RddKeyData) AS LOGIC
+            RETURN SELF:__Compare(left:Key, right:Key, SELF:_keySize, 0, 0) == 0
+
+        // UNIQUE is a sparse index. Only the CDX knows which duplicates were
+        // omitted and which keys have since lost their owner.
+        INTERNAL METHOD UniqueOwner(key AS BYTE[], visit := NULL AS Action<DWORD,BYTE[]>) AS DWORD
+            VAR previous := SELF:SaveReplayKey()
+            IF !SELF:_bag:TryReadLock()
+                SELF:ThrowException(Subcodes.ERDD_READ, Gencode.EG_READ, SELF:FileName)
+                RETURN 0
+            ENDIF
+            TRY
+                SELF:Header:UpdateWhenNeeded()
+                SELF:ClearStack()
+                IF key != NULL
+                    RETURN SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0, FALSE)
+                ENDIF
+                VAR record := SELF:_locate(NULL, 0, SearchMode.Top, SELF:_rootPage, 0, FALSE)
+                DO WHILE record != 0
+                    VAR position := SELF:CurrentStack
+                    visit(record, position:Page[position:Pos]:KeyBytes)
+                    record := SELF:_getNextKey(SkipDirection.Forward, FALSE)
+                ENDDO
+                RETURN 0
+            FINALLY
+                SELF:RestoreReplayKey(previous)
+                SELF:UnLock()
+            END TRY
+
+        INTERNAL METHOD BufferedUniqueKeys(changes AS Dictionary<DWORD,RddKeyData>) AS List<RddKeyData>
+            // After a partial TABLEUPDATE, both the CDX and the buffer can own the same key.
+            VAR owners := List<RddKeyData>{}
+            SELF:UniqueOwner(NULL, {record, bytes =>
+                IF !changes:ContainsKey(record)
+                    VAR item := RddKeyData{SELF:_keySize}{Recno := record}
+                    Array.Copy(bytes, item:Key, SELF:_keySize)
+                    IF SELF:BufferedInScope(item)
+                        owners:Add(item)
+                    ENDIF
+                ENDIF
+            })
+            FOREACH VAR change IN changes
+                VAR item := change:Value
+                IF item:Recno != 0 .AND. SELF:BufferedInScope(item)
+                    // Appends may have changed slot since validation.
+                    owners:Add(IIF(item:Recno == change:Key, item, RddKeyData{0}{Key := item:Key, Recno := change:Key}))
+                ENDIF
+            NEXT
+            RETURN SELF:SortBufferedKeys(owners)
+
+        // Local edits cannot be written into a transaction's shared CDX pages.
+        // Reuse the tag encoder, scope comparison and record-number tie breaker.
+        INTERNAL METHOD BufferedKeys(count AS DWORD, omit AS DWORD) AS List<RddKeyData>
+            VAR keys := List<RddKeyData>{}
+            FOR LOCAL record := 1 AS DWORD TO count
+                IF record == omit
+                    LOOP
+                ENDIF
+                VAR item := RddKeyData{SELF:_keySize}
+                IF !SELF:_oRdd:__Goto(record) .OR. !SELF:EvaluateKey(record, item)
+                    RETURN NULL
+                ENDIF
+                IF SELF:BufferedInScope(item)
+                    keys:Add(item)
+                ENDIF
+            NEXT
+            RETURN SELF:SortBufferedKeys(keys)
+
+        PRIVATE METHOD SortBufferedKeys(keys AS List<RddKeyData>) AS List<RddKeyData>
+            keys:Sort({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, a:Recno, b:Recno)})
+            IF SELF:Descending
+                keys:Reverse()
+            ENDIF
+            RETURN keys
+
+        INTERNAL METHOD BufferedPosition(record AS DWORD) AS RddKeyData
+            IF SELF:Stack:Empty .OR. SELF:_currentvalue:Recno != record
+                RETURN NULL
+            ENDIF
+            RETURN SELF:SaveReplayKey()
+
+        // The current row can fall out of a conditional tag or scope during SCAN.
+        // Locate its key and record-number tie breaker in the remaining order.
+        INTERNAL METHOD BufferedInsertionPoint(keys AS List<RddKeyData>, record AS DWORD) AS INT
+            RETURN SELF:BufferedInsertionPoint(keys, SELF:BufferedKey(record))
+
+        INTERNAL METHOD BufferedInsertionPoint(keys AS List<RddKeyData>, current AS RddKeyData) AS INT
+            VAR low := 0
+            VAR high := keys:Count
+            DO WHILE low < high
+                VAR mid := low + ((high - low) >> 1)
+                VAR item := keys[mid]
+                VAR comparison := SELF:__Compare(item:Key, current:Key, SELF:_keySize, item:Recno, current:Recno)
+                IF IIF(SELF:Descending, comparison > 0, comparison < 0)
+                    low := mid + 1
+                ELSE
+                    high := mid
+                ENDIF
+            ENDDO
+            RETURN low
+
+        INTERNAL METHOD BufferedSeek(keys AS List<RddKeyData>, info AS DbSeekInfo, visible AS Func<DWORD,LOGIC>, found OUT LOGIC) AS INT
+            VAR bytes := BYTE[]{SELF:_keySize}
+            LOCAL length := 0 AS INT
+            found := FALSE
+            IF !SELF:_ToString(info:Value, SELF:_keySize, bytes, REF length)
+                SELF:ThrowException(Subcodes.ERDD_VAR_TYPE, Gencode.EG_DATATYPE, SELF:FileName)
+                RETURN keys:Count
+            ENDIF
+            IF info:Value IS STRING .AND. SELF:_NullableKey
+                length++
+            ENDIF
+            VAR match := keys:Count
+            FOR VAR index := 0 TO keys:Count - 1
+                VAR comparison := SELF:__Compare(keys[index]:Key, bytes, length, 0, 0)
+                IF comparison == 0
+                    IF !visible(keys[index]:Recno)
+                        LOOP
+                    ENDIF
+                    found := TRUE
+                    match := index
+                    IF !info:Last
+                        EXIT
+                    ENDIF
+                ELSEIF IIF(SELF:Descending, comparison < 0, comparison > 0)
+                    IF !found .AND. info:SoftSeek
+                        IF !visible(keys[index]:Recno)
+                            LOOP
+                        ENDIF
+                        match := index
+                    ENDIF
+                    EXIT
+                ENDIF
+            NEXT
+            RETURN match
+
         INTERNAL METHOD Seek(seekInfo AS DbSeekInfo ) AS LOGIC
             LOCAL uiRealLen AS LONG
             LOCAL byteArray AS BYTE[]
             LOCAL nLen      AS LONG
             IF SELF:EmptyResultSet
+                IF SELF:IsBuffered
+                    SELF:_oRdd:_SetBOF(SELF:_oRdd:RecCount == 0)
+                ENDIF
                 SELF:_oRdd:Found := FALSE
                 RETURN TRUE
             ENDIF
@@ -392,6 +547,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             END TRY
             RETURN result
         PUBLIC METHOD SkipUnique(nDir as LONG) AS DWORD
+            IF SELF:_bag:IsAttachedReader .AND. SELF:Stack:Empty .AND. SELF:_oRdd:_isValid
+                SELF:_GoToRecno(SELF:_RecNo)
+            ENDIF
             local moveDirection as SkipDirection
             if nDir >= 0
                 moveDirection := SkipDirection.Forward
@@ -487,23 +645,27 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         PRIVATE METHOD _findItemPos() AS DWORD
-
-            IF SELF:Stack:Empty
+            VAR entry := SELF:CurrentStack
+            IF entry == NULL .OR. !(entry:Page IS CdxLeafPage) .OR. entry:Pos >= entry:Page:NumKeys
                 RETURN MISSING_PAGE
             ENDIF
-            // this assumes the top of the stack has the leaf page where our key is.
-            // we count the # of keys to the right of that page and add the pos on the top of the stack
-            LOCAL page  := (CdxTreePage) SELF:CurrentStack:Page AS CdxTreePage
-            LOCAL pos AS DWORD
-            pos := SELF:CurrentStack:Pos
+            // Count preceding leaf keys in physical order, even for a descending tag.
+            VAR page := entry:Page
+            VAR start := page:PageNo
+            LOCAL pos := (DWORD)entry:Pos + 1 AS DWORD
             DO WHILE page:HasLeft
-                VAR nextPage := page:LeftPtr
-                page := SELF:GetPage(nextPage)
+                VAR previous := SELF:GetPage(page:LeftPtr)
+                // A cycle must revisit the starting page or violate a back link.
+                IF !(previous IS CdxLeafPage) .OR. previous:PageNo == start .OR. ;
+                   previous:RightPtr != page:PageNo .OR. pos >= MISSING_PAGE - previous:NumKeys
+                    SELF:ThrowException(Subcodes.ERDD_INVALID_ORDER, Gencode.EG_CORRUPTION, ;
+                        "CdxTag._findItemPos", "Invalid CDX leaf chain at page " + page:PageNoX)
+                    RETURN MISSING_PAGE
+                ENDIF
+                page := previous
                 pos += page:NumKeys
             ENDDO
-            RETURN pos+1
-
-
+            RETURN pos
 
         PRIVATE METHOD _getScopePos() AS DWORD
             LOCAL first AS DWORD
@@ -533,6 +695,18 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
 
         INTERNAL METHOD _saveCurrentKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
+            IF SELF:_bag:IsAttachedReader .AND. SELF:_oRdd:HasPendingWriterRecord()
+                // SEEK and SKIP must evaluate the saved key even though field reads are live.
+                SELF:_oRdd:_readingStoredRow := TRUE
+                TRY
+                    RETURN SELF:EvaluateKey(rcno, oData)
+                FINALLY
+                    SELF:_oRdd:_readingStoredRow := FALSE
+                END TRY
+            ENDIF
+            RETURN SELF:EvaluateKey(rcno, oData)
+
+        PRIVATE METHOD EvaluateKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
             LOCAL isOk AS LOGIC
 
             isOk := TRUE
@@ -685,7 +859,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:_oRdd:GoTo(0)
                      SELF:_oRdd:_SetBOF(TRUE)
                      SELF:_oRdd:_SetEOF(TRUE)
-                    SELF:_scopeEmpty := TRUE
+                    SELF:_scopeEmpty := !SELF:_bag:IsAttachedReader
                 ENDIF
             ENDIF
             RETURN result
@@ -748,7 +922,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:_oRdd:__Goto(recno)
             SELF:_saveCurrentKey(recno,SELF:_currentvalue)
             IF SELF:_goRecord(SELF:_currentvalue:Key, SELF:_keySize, recno) != recno
-                IF SELF:_goRecord(NULL, 0, recno) != recno .AND. recno <= SELF:_oRdd:RecCount
+                IF SELF:_goRecord(NULL, 0, recno) != recno .AND. recno <= SELF:_oRdd:RecCount .AND. ;
+                    !(SELF:_bag:IsAttachedReader .AND. SELF:_oRdd:HasPendingWriterRecord() .AND. SELF:_oRdd:_storageContext:Writer:IsNewRecord)
                     IF !SELF:Unique .AND. !SELF:Conditional .AND. !SELF:Custom
                         SELF:ThrowException(Subcodes.ERDD_RECNO_MISSING, Gencode.EG_CORRUPTION,SELF:FileName)
                         result := FALSE
@@ -825,7 +1000,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         PRIVATE METHOD _locateLast(pageOffSet AS DWORD) AS DWORD
             VAR page := SELF:GetPage(pageOffSet)
-            IF page == NULL
+            IF page == NULL .OR. page:NumKeys == 0
                 SELF:ClearStack()
                 RETURN 0
             ENDIF
@@ -923,6 +1098,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                _DebOut32("DBFCDX Detected empty page "+ page:PageNoX)
             ENDIF
             IF (nodeCount == 0 .AND. page IS CdxBranchPage VAR branch)
+               IF SELF:_bag:IsAttachedReader
+                   SELF:_oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "CdxTag._locate", SELF:OrderName)
+                   RETURN 0
+               ENDIF
                IF !repairBranches
                    THROW System.IO.IOException{"Empty CDX branch for tag " + SELF:OrderName}
                ENDIF
@@ -1109,14 +1288,17 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             LOCAL oldDescend AS LOGIC
             LOCAL activeFilter AS LOGIC
             oldDescend   := SELF:Descending
-            activeFilter := XSharp.RuntimeState.Deleted .OR. SELF:_oRdd:FilterInfo:Active
+            activeFilter := (XSharp.RuntimeState.Deleted .OR. SELF:_oRdd:FilterInfo:Active) .AND. ;
+                !(SELF:_oRdd IS DBFVFP VAR fox .AND. fox:MatchingKey)
             fOriginalSoftSeekValue := seekInfo:SoftSeek
             TRY
                 SELF:Descending := FALSE
                 IF oldDescend
                     seekInfo:Last := ! seekInfo:Last
                 ENDIF
-                SELF:_oRdd:GoCold()
+                IF !SELF:_oRdd:GoCold()
+                    RETURN FALSE
+                ENDIF
                 locked := SELF:Slock()
                 IF ! locked
                     RETURN FALSE
@@ -1129,9 +1311,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF seekInfo:Value:GetType() == TYPEOF(STRING)
                     text    := (STRING)seekInfo:Value
                     len     := text:Length
+                    IF SELF:_NullableKey .AND. SELF:_oRdd IS DBFVFP .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                        len++
+                    ENDIF
                     IF SELF:_Collation != NULL
                         len := 0
-                        DO WHILE bSearchKey[len] != 0 .AND. len < bSearchKey:Length
+                        DO WHILE len < bSearchKey:Length .AND. bSearchKey[len] != 0
                             len++
                         ENDDO
                     ENDIF
@@ -1268,5 +1453,3 @@ BEGIN NAMESPACE XSharp.RDD.CDX
     END CLASS
 
 END NAMESPACE
-
-

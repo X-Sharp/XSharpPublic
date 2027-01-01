@@ -1,15 +1,17 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\..\Runtime\TestSupport\FoxCompatibility.props" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\..\Common\XSharp.snk</AssemblyOriginatorKeyFile>
     <RootNamespace>FoxEmbeddedSql.TransactionWorker</RootNamespace>
-    <TargetFramework>net47</TargetFramework>
+    <TargetFrameworks>net47;net8.0</TargetFrameworks>
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
     <Name>FoxEmbeddedSql.TransactionWorker</Name>
     <IncludePaths>$(MSBuildThisFileDirectory)..\..\Common;$(IncludePaths)</IncludePaths>
     <StandardDefs>$(MSBuildThisFileDirectory)..\..\Common\XSharpDefs.xh</StandardDefs>
     <XscEnvironment>INCLUDE=$(MSBuildThisFileDirectory)..\..\Common</XscEnvironment>
-    <Dialect>FoxPro</Dialect>
     <Allowdot>True</Allowdot>
     <NamedArgs>False</NamedArgs>
     <MemVar>True</MemVar>

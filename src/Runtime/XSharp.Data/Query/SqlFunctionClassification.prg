@@ -22,21 +22,7 @@ PUBLIC STATIC CLASS SqlFunctionClassification
     /// identify a known deterministic, side-effect-free VFP scalar function.
     /// </summary>
     PUBLIC STATIC METHOD IsPureFunction(tokenType AS XTokenType, argCount := -1 AS INT) AS LOGIC
-        IF tokenType:IsPureFunctionToken() .OR. ;
-           tokenType == XTokenType.ISNULL .OR. tokenType == XTokenType.INLIST .OR. ;
-           tokenType == XTokenType.BETWEEN .OR. ;
-           tokenType == XTokenType.MIN .OR. tokenType == XTokenType.MAX
-            RETURN TRUE
-        ENDIF
-        // DATE(y, m, d) and DATETIME(y, m, d, ...) are deterministic constructors;
-        // 0-argument DATE() / DATETIME() depend on the system clock and stay volatile.
-        IF tokenType == XTokenType.FN_DATE
-            RETURN argCount == 3
-        ENDIF
-        IF tokenType == XTokenType.FN_DATETIME
-            RETURN argCount >= 3
-        ENDIF
-        RETURN FALSE
+        RETURN SqlFunctionMetadata.IsPureFunction(tokenType, argCount)
 
     /// <summary>
     /// Returns TRUE when the given function name and argument count identify a

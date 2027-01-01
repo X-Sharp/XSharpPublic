@@ -12,11 +12,9 @@ USING XSharp.RDD
 USING System.Collections.Generic
 USING XSharp.RDD.Support
 USING XSharp.Internal
-
-USING XSharp.RDD
-USING System.Collections.Generic
-USING XSharp.RDD.Support
-USING XSharp.Internal
+USING XSharp.Data.Sql
+USING XSharp.Data.Query
+USING XSharp.RDD.Enums
 
 /// </summary>
 /// <include file="VFPDocs.xml" path="Runtimefunctions/dbgetprop/*" />
@@ -425,39 +423,149 @@ FUNCTION DbAppendFromArray(aValues, aFieldList, cbForCondition) AS LOGIC CLIPPER
     IF cbForCondition IS ICodeblock
         oForCondition := (ICodeblock) cbForCondition
     ENDIF
-    // Check to see if the array is multi dimensional and if the # of fields matches.
-    IF ALen(aValues) > 0
-        IF !IsArray(aValues[1])
-            var aNewArray := {aValues}
-            aValues := aNewArray
-        ENDIF
-        FOREACH var u in (ARRAY) aValues
-            IF !IsArray(u)
-                THROW Error.ArgumentError(__FUNCTION__ , nameof(aValues), __VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED,nameof(aValues)), 1, {aValues})
+    LOCAL source := (ARRAY)aValues AS ARRAY
+    VAR buffer := __PrepareAppendFrom()
+    IF buffer != NULL
+        RETURN _DbThrowErrorOnFailure(__FUNCTION__, buffer:AppendProvisionalRows({ edits => __AppendArrayRows(source, aFields, oForCondition, edits) }))
+    ENDIF
+    RETURN __AppendArrayRows(source, aFields, oForCondition, NULL)
+
+STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oForCondition AS ICodeblock, buffer AS IVfpBufferedDml) AS LOGIC
+    VAR matrix := source ASTYPE __FoxArray
+    VAR multi := matrix != NULL .AND. matrix:MultiDimensional
+    VAR nested := !multi .AND. source:Length > 0 .AND. IsArray(source[1])
+    VAR count := IIF(multi, matrix:Rows, IIF(nested .OR. source:Length == 0, (INT)source:Length, 1))
+    VAR target := RuntimeState.Workareas:CurrentWorkarea
+    LOCAL positions := NULL AS List<INT>
+    IF buffer != NULL
+        positions := List<INT>{aFields:Count}
+        FOREACH VAR name IN aFields
+            VAR pos := target:FieldIndex(name)
+            IF pos == 0
+                THROW Error.ArgumentError("DbAppendFromArray", "aFieldList", __VfpStr(VFPErrors.VFP_INVALID_FIELDNAME, name))
             ENDIF
-            local aElement := u as ARRAY
-            IF aElement:Length < aFields:Count
-                THROW Error.ArgumentError(__FUNCTION__ , nameof(aValues), __VfpStr(VFPErrors.VFP_SUBARRAY_TOO_SMALL ) , 1, {u})
-            ENDIF
-            DbAppend()
-            FOR VAR i := 1 to aFields:Count
-                __FieldSet(aFields[i-1], aElement[i])
-            NEXT
-            IF oForCondition != NULL
-                // Evaluate the FOR condition and if it is false,
-                // refresh the buffer to remove the appended record
-                LOCAL uResult as USUAL
-                uResult := oForCondition:EvalBlock()
-                IF ! IsLogic(uResult)
-                    THROW Error.ArgumentError(__FUNCTION__, nameof(cbForCondition), __VfpStr(VFPErrors.VFP_FOR_CONDITION_MUST_BE_LOGIC), 3, {uResult})
-                ENDIF
-                IF ! uResult
-                    DbBuffRefresh()
-                ENDIF
+            IF !target:GetField(pos):IsMemo
+                positions:Add(pos)
             ENDIF
         NEXT
     ENDIF
+    LOCAL accepted := 0 AS INT
+    FOR VAR row := 1 TO count
+        VAR values := source
+        IF nested
+            IF !IsArray(source[row])
+                THROW Error.ArgumentError("DbAppendFromArray", "aValues", __VfpStr(VFPErrors.VFP_MULTI_DIM_EXPECTED, "aValues"), 1, {source})
+            ENDIF
+            values := (ARRAY)source[row]
+        ENDIF
+        VAR columns := IIF(multi, matrix:Columns, (INT)values:Length)
+        IF buffer != NULL
+            // A short array leaves the remaining columns blank, even when they have defaults.
+            columns := Math.Min(columns, positions:Count)
+            SqlWorkarea.AppendChecked(target, TRUE, { pos => TRUE })
+        ELSE
+            IF columns < aFields:Count
+                THROW Error.ArgumentError("DbAppendFromArray", "aValues", __VfpStr(VFPErrors.VFP_SUBARRAY_TOO_SMALL), 1, {values})
+            ENDIF
+            columns := aFields:Count
+            IF !DbAppend()
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        LOCAL keep := FALSE AS LOGIC
+        TRY
+            FOR VAR i := 1 TO columns
+                VAR value := IIF(multi, matrix[row, i], values[i])
+                IF buffer == NULL
+                    __FieldSet(aFields[i-1], value)
+                ELSE
+                    VAR pos := positions[i-1]
+                    VAR field := target:GetField(pos)
+                    // Logical placeholders leave integer fields untouched. Generated keys still check write access.
+                    IF value:IsLogic .AND. field:FieldType == DbFieldType.Integer .AND. !field:IsAutoIncrement
+                        LOOP
+                    ENDIF
+                    SqlWorkarea.PutValueChecked(target, pos, __ConvertImportValue(field, value, NULL))
+                ENDIF
+            NEXT
+            IF oForCondition != NULL
+                LOCAL uResult := oForCondition:EvalBlock() AS USUAL
+                IF !IsLogic(uResult)
+                    THROW Error.ArgumentError("DbAppendFromArray", "cbForCondition", __VfpStr(VFPErrors.VFP_FOR_CONDITION_MUST_BE_LOGIC), 3, {uResult})
+                ENDIF
+                IF !uResult
+                    LOOP
+                ENDIF
+            ENDIF
+            keep := TRUE
+            accepted++
+            IF buffer != NULL .AND. row < count
+                IF buffer:BufferMode == 1
+                    _DbThrowErrorOnFailure("DbAppendFromArray", buffer:PrepareBufferedWrite())
+                ELSE
+                    SqlInsertWriter.FinishBatchRow(target, FALSE)
+                ENDIF
+            ENDIF
+        CATCH
+            IF buffer != NULL
+                _TALLY := accepted
+            ENDIF
+            THROW
+        FINALLY
+            IF !keep
+                IF buffer != NULL
+                    buffer:RevertRows(FALSE)
+                ELSE
+                    DbBuffRefresh()
+                ENDIF
+            ENDIF
+        END TRY
+    NEXT
+    _TALLY := accepted
     RETURN TRUE
+
+STATIC FUNCTION __ImportValue(target AS RddFieldInfo, value AS OBJECT, source AS RddFieldInfo) AS OBJECT
+    IF value == NULL .OR. value == DBNull.Value .OR. target:FieldType == source:FieldType
+        RETURN value
+    ENDIF
+    IF source:FieldType == DbFieldType.Character .OR. source:FieldType == DbFieldType.VarChar .OR. ;
+            source:FieldType == DbFieldType.Memo
+        // A memo mapped to a numeric column assigns zero, even when it contains digits.
+        VAR text := IIF(source:FieldType == DbFieldType.Memo, "", (STRING)value)
+        VAR number := VfpImport.ParseNumber(text, target:FieldType, FALSE)
+        IF number != NULL
+            RETURN number
+        ENDIF
+    ENDIF
+    RETURN __ConvertImportValue(target, SqlValue.FromField(value), source)
+
+STATIC FUNCTION __ConvertImportValue(target AS RddFieldInfo, value AS USUAL, source AS RddFieldInfo) AS OBJECT
+    IF target:FieldType == DbFieldType.Integer
+        IF value:IsNumeric
+            RETURN SqlAssignmentConversion.SingleValue(target, value)
+        ENDIF
+        IF IsString(value)
+            RETURN (INT)Math.Truncate((REAL8)Val((STRING)value))
+        ENDIF
+    ELSEIF target:FieldType == DbFieldType.Character
+        IF value:IsLogic
+            RETURN IIF((LOGIC)value, "T", "F")
+        ENDIF
+        IF source == NULL .AND. value:IsNumeric
+            RETURN VfpNumericText.Format(Math.Truncate((REAL8)value), target:Length, 0)
+        ENDIF
+    ENDIF
+    RETURN SqlAssignmentConversion.BatchValue(target, value, source)
+
+STATIC FUNCTION __PrepareAppendFrom() AS IVfpBufferedDml
+    // Validate the previous edit before opening a file or evaluating FOR.
+    IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml VAR buffer
+        IF buffer:BufferMode > 1
+            _DbThrowErrorOnFailure("APPEND FROM", buffer:PrepareBufferedWrite())
+        ENDIF
+        RETURN buffer
+    ENDIF
+    RETURN NULL
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbapp/*" />
 [NeedsAccessToLocals(FALSE)];
@@ -466,10 +574,24 @@ FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition,
     LOCAL result as LOGIC
     cInPutType := cType
     var cDelim := RuntimeState.DelimRDD
+    RuntimeState.Tally := _TALLY
     TRY
-        SWITCH cInPutType:ToLower()
+        VAR buffer := __PrepareAppendFrom()
+        VAR format := cInPutType:ToLower()
+        IF buffer != NULL .AND. (format == "dbf" .OR. format == "csv") .AND. !IsNil(cbForCondition)
+            // VFP checks FOR against the current destination before opening the input.
+            VAR condition := (OBJECT)cbForCondition ASTYPE ICodeblock
+            IF condition != NULL
+                _DbThrowErrorOnFailure(__FUNCTION__, DbTransInfo.TestImportFilter(RuntimeState.Workareas:CurrentWorkarea, condition, OUT VAR _))
+            ENDIF
+        ENDIF
+        SWITCH format
         CASE "dbf"
-            result := DbApp(cSourceFile, aFields, cbForCondition, cbWhileCondition, nNext, nRecord,lRest)
+            LOCAL convertValue := NULL AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
+            IF buffer != NULL
+                convertValue := { target, value, source => __ImportValue(target, value, source) }
+            ENDIF
+            result := __DbApp(cSourceFile, aFields, cbForCondition, cbWhileCondition, nNext, nRecord, lRest, NIL, NIL, convertValue)
         CASE "csv"
             RuntimeState.DelimRDD := "CSV"
             if String.IsNullOrEmpty(System.IO.Path.GetExtension(cSourceFile))
@@ -490,7 +612,8 @@ FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition,
             Throw NotSupportedException{__VfpStr(VFPErrors.VFP_INVALID_FORMAT, "input", cInPutType)}
         END SWITCH
     FINALLY
-        RuntimeState.DelimRDD   := cDelim
+        RuntimeState.DelimRDD := cDelim
+        _TALLY := RuntimeState.Tally
     END TRY
     return result
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbappdelim/*" />
@@ -508,7 +631,13 @@ FUNCTION DbAppDelimFox (cTargetFile, cDelim, cChar, aFields, cbForCondition, cbW
         cChar := e"\""
     ENDIF
     RuntimeState.StringDelimiter := cChar
-    RETURN DbAppDelim(cTargetFile, cDelim, aFields, cbForCondition, cbWhileCondition, nNext,nRecord, lRest)
+    RuntimeState.Tally := _TALLY
+    TRY
+        __PrepareAppendFrom()
+        RETURN DbAppDelim(cTargetFile, cDelim, aFields, cbForCondition, cbWhileCondition, nNext,nRecord, lRest)
+    FINALLY
+        _TALLY := RuntimeState.Tally
+    END TRY
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbsort/*" />
 FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNext, nRecord, ;
@@ -521,7 +650,6 @@ FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNex
 
 
     // function that handles extra options for the FoxPro variant of the USE command
-    // At this moment the only extra thing this function does is to handle the uArea parameter
     // Several options are relevant for remote views in the Database only:
     // - Online
     // - Admin
@@ -529,16 +657,33 @@ FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNex
     // - NoData
     // - ConnString
 
+/// <exclude />
+FUNCTION __VfpUseArea(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
+        lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection, cbIndexes, cbOrder) AS LOGIC CLIPPER
+    // Older compiled USE commands apply ORDER themselves after DbUseAreaFox returns.
+    VAR previous := RuntimeState.Workareas:CurrentWorkareaNO
+    TRY
+        VAR opened := DbUseAreaFox(_Args())
+        IF opened .AND. !IsNil(cbOrder)
+            Eval(cbOrder)
+        ENDIF
+        RETURN opened
+    FINALLY
+        IF !IsNil(uArea)
+            RuntimeState.Workareas:CurrentWorkareaNO := previous
+        ENDIF
+    END TRY
+
 /// <include file="VFPRuntimeDocs.xml" path="Runtimefunctions/dbuseareafox/*" />
 FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
-        lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection) AS LOGIC CLIPPER
+        lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection, cbIndexes) AS LOGIC CLIPPER
 
-    LOCAL cDriver := "DBFVFP" AS STRING
+    LOCAL source := NULL AS Workarea
+    VAR previous := RuntimeState.Workareas:CurrentWorkareaNO
     IF !IsNil(uArea)
         DbSelectArea(uArea)
     ENDIF
     IF !IsNil(lAgain) .and. lAgain
-        // select other area where cDataFile is open and copy lShared, lReadonly
         var ext := System.IO.Path.GetExtension(cDataFile)
         if String.IsNullOrEmpty(ext)
             cDataFile := System.IO.Path.ChangeExtension(cDataFile, ".dbf")
@@ -546,15 +691,16 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
         if File(cDataFile)
             cDataFile := FPathName()
         endif
-        // locate the area with the same filename
-        for var i := 1u to Workareas.MaxWorkareas
-            var area := RuntimeState.DataSession:GetRDD(i)
-            if area is Workarea var wa .and. String.Compare(wa:FileName, cDataFile, TRUE) == 0
+        IF DbTableFileSwap.FindOpenTable(cDataFile) IS Workarea VAR wa
+            IF wa:Exclusive
+                source := wa
+            ELSE
                 lShared := wa:Shared
-                lReadOnly := wa:ReadOnly
-                EXIT
-            endif
-        next
+                IF wa:ReadOnly
+                    lReadOnly := TRUE
+                ENDIF
+            ENDIF
+        ENDIF
     ENDIF
     if IsNil(cAlias)
         cAlias := System.IO.Path.GetFileNameWithoutExtension( cDataFile ):ToUpper()
@@ -566,28 +712,104 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
         ENDIF
 
     ENDIF
-    RETURN DbUseArea(FALSE, cDriver, cDataFile, cAlias, lShared, lReadOnly)
+    VAR indexes := (OBJECT)cbIndexes ASTYPE CODEBLOCK[]
+    IF source != NULL
+        // Only the original RDD can attach another area to an exclusive table.
+        LOCAL opened := FALSE AS LOGIC
+        TRY
+            IF IsNil(lReadOnly) .OR. !lReadOnly
+                RuntimeState.LastRddError := Error{"Opening an exclusive table AGAIN requires NOUPDATE."}
+            ELSEIF indexes != NULL .AND. source:Info(DBI_CURSORSTORAGE, ;
+                System.Array.ConvertAll<CODEBLOCK, STRING>(indexes, {cb => (STRING)Eval(cb)})) == NULL
+                RuntimeState.LastRddError := Error{"USE AGAIN requires the open independent indexes in the same order."}
+            ELSE
+                opened := CoreDb.UseCursorAgain(FALSE, source, cAlias)
+            ENDIF
+            IF !opened
+                RuntimeState.LastRddError ??= Error{"Could not open exclusive table AGAIN: " + source:Alias}
+                RETURN _DbThrowErrorOnFailure(__FUNCTION__, FALSE)
+            ENDIF
+            RETURN TRUE
+        FINALLY
+            IF !opened
+                RuntimeState.Workareas:CurrentWorkareaNO := previous
+            ENDIF
+        END TRY
+    ENDIF
+    VAR result := DbUseArea(FALSE, NIL, cDataFile, cAlias, lShared, lReadOnly)
+    // Each INDEX expression can depend on the previously opened indexes.
+    IF result .AND. indexes != NULL
+        FOREACH VAR cb IN indexes
+            DbSetIndex(Eval(cb))
+        NEXT
+    ENDIF
+    RETURN result
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/seek/*" />
 FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER
-    LOCAL currentOrder := NIL AS USUAL
-    LOCAL bagName      := "" AS STRING
-    LOCAL changeOrder  := FALSE AS LOGIC
-    IF ! IsNil(uOrder) .OR. ! IsNil(cBagName)
-        currentOrder := OrdName()
-        bagName      := OrdBagName()
-        OrdSetFocus(uOrder, cBagName)
-        changeOrder := TRUE
+    RETURN _SeekInOrder(uExpr, uOrder, cBagName, lDescend, NULL, FALSE, FALSE)
+
+INTERNAL FUNCTION _NoSeekOrderError() AS Error
+    RETURN DbTransactionManager.CreateError(26u, "Table has no index order set.")
+
+STATIC FUNCTION __ProbeOrder(key AS USUAL, probe AS IVfpBufferedDml, keyMatch AS LOGIC, move AS LOGIC) AS LOGIC
+    RETURN _DbThrowErrorOnFailure(IIF(keyMatch, "KEYMATCH", "INDEXSEEK"), ;
+        probe:ProbeIndex({ => DbSeek(key) }, keyMatch, move, OUT VAR hit)) .AND. hit
+
+INTERNAL FUNCTION _SeekInOrder(key AS USUAL, uOrder AS USUAL, cBagName AS USUAL, lDescend AS USUAL, ;
+        probe AS IVfpBufferedDml, keyMatch AS LOGIC, move AS LOGIC) AS LOGIC
+    VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+    VAR fox := IIF(RuntimeState.Dialect == XSharpDialect.FoxPro, rdd ASTYPE IVfpBufferedDml, NULL)
+    IF IsNil(uOrder) .AND. IsNil(cBagName)
+        IF fox != NULL .AND. !fox:HasCurrentOrder
+            THROW _NoSeekOrderError()
+        ENDIF
+        RETURN IIF(probe == NULL, DbSeek(key,,lDescend), __ProbeOrder(key, probe, keyMatch, move))
     ENDIF
-    TRY
-        RETURN DbSeek(uExpr,,lDescend)
-    FINALLY
-        IF changeOrder
-            IF IsString(currentOrder) .AND. String.IsNullOrEmpty((STRING) currentOrder)
-                OrdSetFocus(0)
-            ELSE
-                OrdSetFocus(currentOrder, bagName)
+    IF fox != NULL
+        IF IsNumeric(uOrder)
+            VAR number := (INT)Math.Truncate((REAL8)uOrder)
+            IF keyMatch .AND. number < 1
+                THROW _BufferArgumentError()
             ENDIF
+            uOrder := Math.Max(1, number)
+        ELSEIF keyMatch .OR. (!IsString(uOrder) .AND. !IsNil(uOrder))
+            THROW _BufferArgumentError()
+        ELSEIF IsString(uOrder) .AND. String.IsNullOrEmpty((STRING)uOrder)
+            THROW DbTransactionManager.CreateError(1683u, "Index tag is not found.")
+        ENDIF
+    ENDIF
+    VAR reader := rdd ASTYPE IVfpOrderRead
+    USING VAR orderLease := reader?:BeginOrderRead()
+    IF reader != NULL
+        IF orderLease == NULL
+            THROW RuntimeState.LastRddError
+        ENDIF
+        IF IsString(uOrder) .AND. (IsNil(cBagName) .OR. IsString(cBagName)) .AND. ;
+                reader:IsCurrentTag((STRING)uOrder, IIF(IsNil(cBagName), "", (STRING)cBagName))
+            RETURN IIF(probe == NULL, DbSeek(key,,lDescend), __ProbeOrder(key, probe, keyMatch, move))
+        ENDIF
+    ENDIF
+    VAR currentOrder := OrdName()
+    VAR bagName := OrdBagName()
+    TRY
+        IF fox == NULL
+            OrdSetFocus(uOrder, cBagName)
+        ELSEIF !DbSetOrder(uOrder, cBagName)
+            IF RuntimeState.LastRddError != NULL
+                THROW RuntimeState.LastRddError
+            ENDIF
+            IF keyMatch
+                THROW _NoSeekOrderError()
+            ENDIF
+            THROW DbTransactionManager.CreateError(1683u, "Index tag is not found.")
+        ENDIF
+        RETURN IIF(probe == NULL, DbSeek(key,,lDescend), __ProbeOrder(key, probe, keyMatch, move))
+    FINALLY
+        IF IsString(currentOrder) .AND. String.IsNullOrEmpty((STRING) currentOrder)
+            OrdSetFocus(0)
+        ELSE
+            OrdSetFocus(currentOrder, bagName)
         ENDIF
     END TRY
 
@@ -595,7 +817,10 @@ FUNCTION DbSeekFox(uExpr, uOrder, cBagName, lDescend) AS LOGIC CLIPPER
 [FoxProFunction("SEEK", FoxFunctionCategory.Database, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION Seek(uExpression, uWorkarea, uOrder) AS LOGIC CLIPPER
     LOCAL dwCurrentWorkarea := 0 AS DWORD
-    IF ! IsNil( uWorkarea )
+    IF RuntimeState.Dialect == XSharpDialect.FoxPro
+        dwCurrentWorkarea := RuntimeState.CurrentWorkarea
+        RuntimeState.CurrentWorkarea := _BufferArea(uWorkarea, FALSE, TRUE)
+    ELSEIF !IsNil(uWorkarea)
         dwCurrentWorkarea := VoDbGetSelect()
         IF ! DbSelectArea( uWorkarea )
             RETURN FALSE
@@ -662,9 +887,14 @@ FUNCTION MakeTransactable( uArea := NIL AS USUAL ) AS LOGIC
     IF oRdd == NULL_OBJECT
         RETURN TRUE
     ENDIF
-    VAR buff := _GetCursorProp(nArea, CursorProperty.Buffering)
-    IF buff IS INT VAR nBuff .AND. nBuff > 1
-        THROW DbTransactionManager.CreateError(1579u, "Command cannot be issued on a table with cursors in table buffering mode.")
+    IF oRdd IS IDbTransactableRdd VAR target
+        FOREACH VAR number IN RuntimeState.Workareas:OpenAliases:Values
+            VAR other := RuntimeState.Workareas:GetRDD(number)
+            IF other IS IVfpBuffering VAR buffer .AND. buffer:BufferMode >= 4 .AND. ;
+                    other IS IDbTransactableRdd VAR tx .AND. String.Equals(target:FullPath, tx:FullPath, StringComparison.OrdinalIgnoreCase)
+                THROW DbTransactionManager.CreateError(1579u, "Command cannot be issued on a table with cursors in table buffering mode.")
+            ENDIF
+        NEXT
     ENDIF
     RETURN DbTransactionManager.MakeRddTransactable(oRdd)
 

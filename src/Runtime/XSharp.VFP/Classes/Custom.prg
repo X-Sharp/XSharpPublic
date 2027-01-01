@@ -22,10 +22,11 @@ begin namespace XSharp.VFP
         PROPERTY DataSession as XSharp.RDD.DataSession AUTO
 
         PROTECTED OVERRIDE METHOD _InitProperties AS VOID
+            SUPER:_InitProperties()
             SELF:Top := 0
             SELF:Left := 0
-            SELF:Height := 0
-            SELF:Width := 0
+            SELF:Height := 17
+            SELF:Width := 100
             SELF:_Controls    := VFP.Collection{}
             SELF:DataSession := RuntimeState.DataSession
 
@@ -67,6 +68,9 @@ begin namespace XSharp.VFP
         method AddObject(cName as string , cClassName as string, cOleClass := "" as string, aInitParams PARAMS USUAL[]) as logic
             local oObject as Object
             oObject := CreateInstance(cClassName, aInitParams)
+            if oObject is XSharp.VFP.Abstract var oAbstract
+                oAbstract:Name := cName:ToUpper()   // upper case, like in VFP
+            endif
             if ! SELF:Properties:HasProperty(cName)
                 self:_AddProperty(cName, oObject, PropertyVisibility.Public, "")
             endif
@@ -90,6 +94,31 @@ begin namespace XSharp.VFP
             #endregion
 
 
+
+        #region NODEFAULT
+        /// <summary>
+        /// Set by <see cref="NODEFAULT"/>: the default (base class) behavior of the current event must not run.
+        /// </summary>
+        protected _NoDefault as logic
+
+        /// <summary>
+        /// VFP NODEFAULT: prevents the default (base class) behavior of the event or method that calls it,
+        /// e.g. in the Render, BeforeBand or DoStatus methods of a ReportListener.
+        /// The VFP command NODEFAULT is exported as a call to this method. It sets a flag that the code
+        /// running the default behavior reads with <see cref="__CheckNoDefault"/>.
+        /// </summary>
+        method NODEFAULT() as void
+            self:_NoDefault := true
+            return
+
+        /// <summary>
+        /// TRUE when <see cref="NODEFAULT"/> was called since the last check. Resets the flag.
+        /// </summary>
+        protected method __CheckNoDefault() as logic
+            local lResult := self:_NoDefault as logic
+            self:_NoDefault := false
+            return lResult
+        #endregion
 
         #region Designer Related and Other
 

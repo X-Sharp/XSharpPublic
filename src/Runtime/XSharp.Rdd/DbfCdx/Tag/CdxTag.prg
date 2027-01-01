@@ -231,24 +231,59 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             SELF:_rootPage := SELF:_Header:RootPage
             SELF:ClearStack()
+            IF SELF:_bag:IsAttachedReader
+                SELF:_currentvalue:Recno := 0
+                SELF:_scopeEmpty := FALSE
+                SELF:ResetFilter()
+            ENDIF
             RETURN
 
-        INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD) AS VOID
-            VAR key := BYTE[]{SELF:_keySize}
-            SELF:EncodeCandidate(key)
+        INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD, pending AS Predicate<DWORD>) AS RddKeyData
+            VAR key := SELF:BufferedKey(recordNumber)
+            IF !key:ForCond
+                RETURN NULL
+            ENDIF
             VAR previous := RddKeyData{SELF:_keySize}
             SELF:_currentvalue:CopyTo(previous)
             SELF:ClearStack()
             TRY
-                VAR found := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
-                IF found != 0 .AND. found != recordNumber
-                    SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                VAR found := SELF:_locate(key:Key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, 0)
+                IF found != 0 .AND. found != recordNumber .AND. (pending == NULL .OR. !pending:Invoke(found))
+                    SELF:RejectDuplicate()
                 ENDIF
             FINALLY
                 previous:CopyTo(SELF:_currentvalue)
                 SELF:ClearStack()
             END TRY
-            RETURN
+            RETURN key
+
+        // Use the active tag's encoder and tie breaker. Include the starting
+        // record so REST can begin inside a run of duplicate keys.
+        INTERNAL METHOD OrderCandidates(following AS Func<INT, INT>) AS Func<INT, INT>
+            VAR first := SELF:_oRdd:RecNo
+            VAR keys := List<RddKeyData>{}
+            VAR rec := first
+            REPEAT
+                IF !SELF:_oRdd:GoTo(rec)
+                    RETURN NULL
+                ENDIF
+                VAR key := RddKeyData{SELF:_keySize}{Recno := rec}
+                IF !SELF:getKeyValue(SELF:_SourceIndex, key:Key)
+                    RETURN NULL
+                ENDIF
+                keys:Add(key)
+                rec := (DWORD)following(IIF(rec == first, 0, (INT)rec))
+                IF rec == first
+                    rec := (DWORD)following((INT)rec)
+                ENDIF
+            UNTIL rec == 0
+            keys:Sort({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, a:Recno, b:Recno)})
+            VAR position := keys:FindIndex({key => key:Recno == first})
+            VAR stepSize := IIF(SELF:Descending, -1, 1)
+            RETURN { current =>
+                position += stepSize
+                RETURN IIF(position < 0 .OR. position >= keys:Count, 0, (INT)keys[position]:Recno)
+            }
 
         INTERNAL METHOD ValidateCandidateRecords() AS VOID
             VAR comparer := Comparer<BYTE[]>.Create({left, right => SELF:__Compare(left, right, SELF:_keySize, 0, 0)})
@@ -257,10 +292,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF !SELF:_oRdd:GoTo(recordNumber)
                     THROW Error{"Could not read record for candidate tag " + SELF:OrderName}
                 ENDIF
-                VAR key := BYTE[]{SELF:_keySize}
-                SELF:EncodeCandidate(key)
-                IF !keys:Add(key)
-                    SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                VAR key := SELF:BufferedKey(recordNumber)
+                IF key:ForCond .AND. !keys:Add(key:Key)
+                    SELF:RejectDuplicate()
                 ENDIF
             NEXT
             RETURN
@@ -330,6 +364,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL PROPERTY RiField AS INT GET SELF:_SingleField + 1
         INTERNAL PROPERTY RiWidth AS INT GET (SELF:_keySize - IIF(SELF:_NullableKey, 1, 0)) / IIF(SELF:Candidate .AND. SELF:_Collation != NULL, 2, 1)
 
+        INTERNAL METHOD CheckPendingCandidate(key AS RddKeyData, record AS DWORD, other AS RddKeyData) AS VOID
+            SELF:EvaluateKey(record, other)
+            IF other:ForCond .AND. SELF:SameBufferedKey(key, other)
+                SELF:RejectDuplicate()
+            ENDIF
+            RETURN
+
         PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
             RETURN SELF:EncodeCandidateValue(SELF:RiValue(), buffer)
 
@@ -350,9 +391,15 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN TRUE
 
+        PRIVATE METHOD RejectDuplicate() AS VOID
+            SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+
         INTERNAL METHOD RejectCandidate(code AS DWORD, message AS STRING) AS VOID
             VAR failure := Error{message}
             failure:SubCode := code
+            IF code == 1884u
+                failure:Data["DBFVFP.CandidateTag"] := SELF:OrderName:ToUpperInvariant()
+            ENDIF
             THROW failure
 
         INTERNAL METHOD AllocateBuffers() AS VOID
@@ -430,10 +477,6 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 endif
             ENDIF
             SELF:_KeyExprType := SELF:_oRdd:_getUsualType(oKey)
-            IF SELF:Candidate .AND. SELF:_KeyExprType != __UsualType.String
-                SELF:_Collation := NULL
-            ENDIF
-
             // Is this a real DBF (the SQL subclasses are not)
             var oIsDbf := SELF:_oRdd:Info(DbInfo.DBI_ISDBF, NULL)
             local lRddIsDbf as LOGIC
@@ -446,6 +489,16 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:_SingleField := -1
             ELSE
                 SELF:_SingleField := SELF:_oRdd:FieldIndex(SELF:_KeyExpr) -1
+            ENDIF
+            IF SELF:_SingleField >= 0
+                VAR fieldType := SELF:_oRdd:_Fields[SELF:_SingleField]:FieldType
+                // A nullable character field can evaluate as Logic at EOF.
+                IF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar
+                    SELF:_KeyExprType := __UsualType.String
+                ENDIF
+            ENDIF
+            IF SELF:Candidate .AND. SELF:_KeyExprType != __UsualType.String
+                SELF:_Collation := NULL
             ENDIF
             SELF:_SourceIndex := 0
             SELF:_typedFieldKey := DbFieldType.Unknown
@@ -462,6 +515,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:getKeyValue := _getTypedFieldValue
                     SELF:Binary := TRUE
                 CASE DbFieldType.Number
+                CASE DbFieldType.Float
+                CASE DbFieldType.Double
                     nKeySize := 8
                     SELF:getKeyValue := _getNumFieldValue
                     SELF:Binary      := TRUE
@@ -490,6 +545,13 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
                 IF SELF:_NullableKey
                     nKeySize += 1
+                ENDIF
+                // Older X# versions used the DBF field width for these tags.
+                IF !lCalculateKeySize .AND. SELF:_keySize != nKeySize .AND. ;
+                    (fType == DbFieldType.Float .OR. fType == DbFieldType.Double)
+                    SELF:_oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "CdxTag.Open", ;
+                        "Invalid key width for tag " + SELF:OrderName + ". Recreate " + SELF:FileName, FALSE)
+                    RETURN FALSE
                 ENDIF
                 isOk := TRUE
             ELSE

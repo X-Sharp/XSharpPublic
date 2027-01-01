@@ -35,6 +35,12 @@ METHOD AddObject( cName, cClass , cOLEClass , aInit1, aInit2  ) AS USUAL CLIPPER
                     uArgs[nArg] := parms[nArg+2]
                 NEXT
                 SELF:AddProperty( cName, oObject, PropertyVisibility.Public, "AddObject " + (STRING)cClass )
+                // Like in VFP the name of the new object is in upper case
+                XSharp.VFP.FoxClassInfo.SetName( oObject, Upper( (STRING)cName ) )
+                IF oObject IS XSharp.VFP.UI.Grid VAR oNewGrid
+                    // Like in VFP a new grid shows the current work area
+                    oNewGrid:_UseWorkArea()
+                ENDIF
                 // Make WinForms controls visible by adding to the Controls collection
                 // Guard on both SELF and oObject — non-visual containers (DataEnvironment etc.)
                 // do not inherit from System.Windows.Forms.Control and have no Controls collection.
@@ -61,7 +67,19 @@ METHOD AddObject( cName, cClass , cOLEClass , aInit1, aInit2  ) AS USUAL CLIPPER
 /// <summary>
 /// Number of child controls or objects in this container.
 /// </summary>
-PROPERTY ControlCount AS LONG AUTO
+PROPERTY ControlCount AS LONG
+    GET
+        IF (OBJECT)SELF IS System.Windows.Forms.Control VAR oControl
+            RETURN oControl:Controls:Count
+        ENDIF
+        RETURN _controlCount
+    END GET
+    SET
+        // read-only in VFP. Only stored for objects that are not a control
+        _controlCount := VALUE
+    END SET
+END PROPERTY
+PRIVATE _controlCount AS LONG
 #endif
 
 /// <summary>

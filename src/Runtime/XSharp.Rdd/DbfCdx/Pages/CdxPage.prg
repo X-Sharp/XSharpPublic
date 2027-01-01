@@ -86,9 +86,11 @@ INTERNAL ABSTRACT CLASS CdxPage
         IF ! Self:IsHot
             return TRUE
         ENDIF
-        VAR lOk :=  _bag:Write(SELF)
+        IF !_bag:Write(SELF)
+            RETURN FALSE
+        ENDIF
         SELF:IsHot := FALSE
-        RETURN lOk
+        RETURN TRUE
 
     INTERNAL VIRTUAL METHOD Read() AS LOGIC
         VAR lOk :=  _bag:Read(SELF)

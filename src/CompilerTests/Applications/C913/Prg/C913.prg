@@ -195,7 +195,7 @@ PROCEDURE TestScatterGather()
 // https://github.com/X-Sharp/XSharpPublic/issues/1536
 	LOCAL a4
 	SCATTER TO a4 BLANK MEMO
-	xAssert(a4[1] == "")
+	xAssert(a4[1] == Space(30))
 	xAssert(a4[2] == 0)
 	xAssert(a4[3] == "")
 
@@ -207,7 +207,7 @@ PROCEDURE TestScatterGather()
 	LOCAL a6
 	SCATTER TO a6 FIELDS LIKE F* MEMO BLANK
 	xAssert(ALen(a6) == 2)
-	xAssert(a6[1] == "")
+	xAssert(a6[1] == Space(30))
 	xAssert(a6[2] == 0)
 
 	LOCAL a7

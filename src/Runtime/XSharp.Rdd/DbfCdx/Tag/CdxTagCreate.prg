@@ -44,7 +44,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 hasForCond := FALSE
             ENDIF
             SELF:Candidate := createInfo:Candidate
-            IF SELF:Candidate .AND. !String.IsNullOrEmpty(createInfo:Collation) .AND. ;
+            // SQL foreign keys can request a collation without requesting uniqueness.
+            IF (SELF:Candidate .OR. SELF:_oRdd:SupportsOrderCollation()) .AND. !String.IsNullOrEmpty(createInfo:Collation) .AND. ;
                !String.Equals(createInfo:Collation, "MACHINE", StringComparison.OrdinalIgnoreCase)
                 SELF:_Collation := VfpCollation{createInfo:Collation, SELF:_oRdd:Header:CodePage:ToCodePage()}
             ENDIF
@@ -94,7 +95,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
             ENDIF
             isOk := SELF:_Build()
-            SELF:_bag:FlushPages()
+            SELF:_bag:SavePages()
             GC.Collect()
             SELF:IsOpen := isOk
             SELF:_mustCheckEof := TRUE
@@ -498,7 +499,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             // place item on current leaf node.
             // the code inside Doaction takes care of adding extra leaf pages etc.
             IF duplicate .AND. SELF:_tag:Candidate
-                SELF:_tag:RejectCandidate(1884u, "Uniqueness of index " + SELF:_tag:OrderName + " is violated.")
+                VAR message := "Uniqueness of index " + SELF:_tag:OrderName + " is violated."
+                IF SELF:_oRdd IS DBFVFP .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+                    // The sort writer preserves RDD errors but wraps other exceptions as sort failures.
+                    SELF:_oRdd:_dbfError(1884u, Gencode.EG_WRITE, "OrdCreate", message)
+                ENDIF
+                SELF:_tag:RejectCandidate(1884u, message)
             ENDIF
             IF SELF:Unique .AND. duplicate
                 // Do not write

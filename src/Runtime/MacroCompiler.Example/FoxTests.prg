@@ -11,7 +11,7 @@ USING System.Text
 USING System.Linq
 USING XSharp.MacroCompiler
 
-BEGIN NAMESPACE MacroCompilerTest
+BEGIN NAMESPACE MacroCompilerExample
 
 CLASS FoxTestClass
         PRIVATE _p as INT
@@ -34,6 +34,8 @@ CLASS FoxTestClass
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSet)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa)
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa2)
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa2)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___pushWorkarea)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___popWorkarea)
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___MemVarGet)
@@ -53,6 +55,8 @@ CLASS FoxTestClass
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSet, "MyFieldSet")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa, "MyFieldGetWa")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa, "MyFoxFieldSetWa")
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldGetWa2, "MyFieldGetWa2")
+        Compilation.Override(WellKnownMembers.XSharp_RT_Functions___FieldSetWa2, "MyFieldSetWa2")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___pushWorkarea, "MyPushWa")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___popWorkarea, "MyPopWa")
         Compilation.Override(WellKnownMembers.XSharp_RT_Functions___MemVarGet, "MyMemVarGet")
@@ -95,12 +99,17 @@ CLASS FoxTestClass
         */
         TestMacro(mc, e"{|| TestGlobals.tsi.v1 }", Args(), 1, typeof(INT))
         TestMacro(mc, e"{|| TestGlobals.tci.v1 := 10, TestGlobals.tci.v1++, TestGlobals.tci.v1 }", Args(), 11, typeof(INT))
+        TestMacro(mc, e"{|| DEVS.NIKOS}", Args(), "FieldGetWa2(DEVS,NIKOS,True)", typeof(STRING))
+        TestMacro(mc, e"{|| DEVS.NIKOS := \"123\"}", Args(), "FieldSetWa2(DEVS,NIKOS,True):123", typeof(STRING))
+        TestMacro(mc, e"{|| @@M.NAME}", Args(), "FieldGetWa2(M,NAME,True)", typeof(STRING))
+        //TestMacro(mc, e"{|| @@M.NAME := \"Nikos\"}", Args(), "FoxFieldSet(M,NAME):Nikos", typeof(STRING))
+        mc:Options:FoxCursorSupport := FALSE
         TestMacro(mc, e"{|| DEVS.NIKOS}", Args(), "FieldGet(DEVS,NIKOS)", typeof(STRING))
         TestMacro(mc, e"{|| DEVS.NIKOS := \"123\"}", Args(), "FoxFieldSet(DEVS,NIKOS):123", typeof(STRING))
+        TestMacro(mc, e"{|| @@M.NAME}", Args(), "FieldGet(M,NAME)", typeof(STRING))
+        mc:Options:FoxCursorSupport := TRUE
         TestMacro(mc, e"{|| M.NAME}", Args(), "MemVarGet(NAME)", typeof(STRING))
         TestMacro(mc, e"{|| M.NAME := \"Nikos\"}", Args(), "FoxMemVarPut(NAME):Nikos", typeof(STRING))
-        TestMacro(mc, e"{|| @@M.NAME}", Args(), "FieldGet(M,NAME)", typeof(STRING))
-        //TestMacro(mc, e"{|| @@M.NAME := \"Nikos\"}", Args(), "FoxFieldSet(M,NAME):Nikos", typeof(STRING))
         TestMacro(mc, e"{|| Alltrim('abc')}", Args(), "MyAlltrim()", typeof(STRING))
 
         // FoxPro literal dates and datetimes. For simplicity we return them all as DateTime
@@ -109,6 +118,14 @@ CLASS FoxTestClass
         TestMacro(mc, e"{|| {^ 2019-12-31 11:12:13AM}", Args(), DateTime{2019,12,31,11,12,13}, typeof(DateTime))
         TestMacro(mc, e"{|| {^ 2019-12-31 11:12:13PM}", Args(), DateTime{2019,12,31,23,12,13}, typeof(DateTime))
         TestMacro(mc, e"{|| {^ 2019-12-31 11:12:13 PM}", Args(), DateTime{2019,12,31,23,12,13}, typeof(DateTime))
+        // The other separators VFP accepts: / and . in the date; a comma or T before the time; padded numbers (STR())
+        TestMacro(mc, e"{|| {^2019/12/31}", Args(), DateTime{2019,12,31}, typeof(DateTime))
+        TestMacro(mc, e"{|| {^2019.12.31}", Args(), DateTime{2019,12,31}, typeof(DateTime))
+        TestMacro(mc, e"{|| {^2019/12/31 11:12:13}", Args(), DateTime{2019,12,31,11,12,13}, typeof(DateTime))
+        TestMacro(mc, e"{|| {^2019/12/31,11:12:13}", Args(), DateTime{2019,12,31,11,12,13}, typeof(DateTime))
+        TestMacro(mc, e"{|| {^2019-12-31T11:12:13}", Args(), DateTime{2019,12,31,11,12,13}, typeof(DateTime))
+        TestMacro(mc, e"{|| {^2019/12/31 9:05 pm}", Args(), DateTime{2019,12,31,21,5,0}, typeof(DateTime))
+        TestMacro(mc, e"{|| {^      2019/        12/        31         9:         5:        42}", Args(), DateTime{2019,12,31,9,5,42}, typeof(DateTime))
         // ForPro Logical operators, only works when main app is in FoxPro mode.
         TestMacro(mc, e"{|a,b| a AND b }", Args(TRUE, TRUE), TRUE, typeof(LOGIC))
         TestMacro(mc, e"{|a,b| a AND b }", Args(FALSE, TRUE), FALSE,typeof(LOGIC))

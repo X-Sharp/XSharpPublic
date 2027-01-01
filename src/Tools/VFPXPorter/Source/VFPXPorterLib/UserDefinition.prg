@@ -97,6 +97,23 @@ BEGIN NAMESPACE VFPXPorterLib
 		/// </summary>
 		PUBLIC CONST ValueType := "USUAL" AS STRING
 
+		/// <summary>
+		/// X# expression creating the FoxArray of an array property, from its VFP size: "[1,0]" or "[3]" (one
+		/// dimension), "[2,6]" (two dimensions). Parentheses are accepted too; an empty size gives one element.
+		/// </summary>
+		PUBLIC STATIC METHOD FoxArrayCreation( arraySize AS STRING ) AS STRING
+			VAR size := IIF( arraySize == NULL, "", arraySize:Trim():TrimStart( '[', '(' ):TrimEnd( ']', ')' ):Trim() )
+			VAR dims := size:Split( ',' )
+			VAR rows := dims[1]:Trim()
+			VAR cols := IIF( dims:Length > 1, dims[2]:Trim(), "0" )
+			IF String.IsNullOrEmpty( rows )
+				rows := "1"
+			ENDIF
+			IF String.IsNullOrEmpty( cols )
+				cols := "0"
+			ENDIF
+			RETURN "__FoxArray{" + rows + ", " + cols + "}"
+
 		PROPERTY Declaration AS STRING
 			GET
 				LOCAL declaration AS StringBuilder
@@ -114,12 +131,11 @@ BEGIN NAMESPACE VFPXPorterLib
 				IF SELF:Kind == UserDefinition.ItemKind.Method
 					declaration:Append("METHOD ")
 				ENDIF
-				IF SELF:Kind == UserDefinition.ItemKind.FieldArray
-					declaration:Append("DIM ")
-				ENDIF
 				declaration:Append(SELF:Name)
 				IF SELF:Kind == UserDefinition.ItemKind.FieldArray
-					declaration:Append(SELF:ArraySize)
+					// A VFP array property: a USUAL holding a FoxArray, so that DIMENSION this.Prop[n], ALEN(this.Prop),
+					// this.Prop = value and this.Prop[r,c] work as in VFP (a DIM field is a fixed .NET array)
+					declaration:Append(" := " + UserDefinition.FoxArrayCreation( SELF:ArraySize ))
 				ENDIF
 				IF SELF:Kind == UserDefinition.ItemKind.Method
 					declaration:Append("()")

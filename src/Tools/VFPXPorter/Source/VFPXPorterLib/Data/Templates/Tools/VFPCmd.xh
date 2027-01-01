@@ -85,6 +85,10 @@
 <(param1)>  := <VarValue>    ;
 [; <(paramn)> := <VarValue> ]
 
+// STORE <value> TO (<cName>): a name expression, evaluated at run time like in VFP ("THIS."+cProp, a variable name).
+// Must come after the rule above, so that it is tried first (#xcommand: a #command with ( ) does not match).
+#xcommand STORE <VarValue> TO ( <name> ) => __FoxStoreTo( <name>, <VarValue> )
+
 #command ENDTRY => END TRY
 #command ENDPROC => END PROC
 #command ENDWITH => END WITH
@@ -95,6 +99,21 @@
 
 #command HIDE WINDOW <FormName> ;
 => VFPHideForm( <FormName> );
+
+// SHOW WINDOW <name> [IN [WINDOW] <parent> | IN SCREEN | IN DESKTOP] [REFRESH] [TOP | BOTTOM | SAME] [SAVE]:
+// like ACTIVATE WINDOW; the other clauses are ignored.
+#command SHOW WINDOW <FormName> [IN [WINDOW] <parent>] [<refresh:REFRESH>] [<top:TOP>] [<bottom:BOTTOM>] [<same:SAME>] [<save:SAVE>] ;
+=> VFPActivateForm( <(FormName)> )
+
+// ON ESCAPE, PUSH KEY, POP KEY: not supported, the command does nothing (compiler warning).
+#command ON ESCAPE [<*cmd*>] ;
+=> __XPORTERWARNIN__ <(udc)>
+
+#command PUSH KEY [<clear:CLEAR>] ;
+=> __XPORTERWARNIN__ <(udc)>
+
+#command POP KEY [<all:ALL>] ;
+=> __XPORTERWARNIN__ <(udc)>
 
 #command EXTERNAL LIBRARY <LibName> ;
 => ;
@@ -111,8 +130,9 @@
 [; __SCREEN:FillFile := <FillFile> ]
 
 
+// no variable name: nested CATCH WHEN blocks would otherwise declare the same variable twice
 #command CATCH WHEN <expr> ;
-=> CATCH dummy AS Exception WHEN <expr> ;
+=> CATCH AS Exception WHEN <expr> ;
 
 #command SET LIBRARY TO [<FileName> [ADDITIVE]] ;
 => ;

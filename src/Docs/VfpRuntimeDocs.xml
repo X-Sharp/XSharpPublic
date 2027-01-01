@@ -399,34 +399,46 @@
         </listheader>
         <item>
           <term>1</term>
-          <description>Name of the form, IDE window, or toolbar.
-          For user-defined toolbars, the first element contains the <b>Caption</b> property value for that toolbar.</description>
+          <description>
+            Name of the form, IDE window, or toolbar.
+            For user-defined toolbars, the first element contains the <b>Caption</b> property value for that toolbar.
+          </description>
         </item>
         <item>
           <term>2</term>
-          <description>Dock state:
-          1 - Docked
-          0 - Undocked</description>
+          <description>
+            Dock state:
+            1 - Docked
+            0 - Undocked
+          </description>
         </item>
         <item>
           <term>3</term>
-          <description>Dock position.
-          For form and toolbar values, see DockPosition Property. For windows, see DOCK Command.</description>
+          <description>
+            Dock position.
+            For form and toolbar values, see DockPosition Property. For windows, see DOCK Command.
+          </description>
         </item>
         <item>
           <term>4</term>
-          <description>Target object that specified object is docked with.
-          This element does not apply to toolbars unless they are docked to the main X# window. For toolbars or windows docked to the main X# window, the fourth element contains the main X# window name, which you can retrieve using the _<b>VFP</b> <b>Caption</b> property. If a window or toolbar is not docked, the fourth element contains an empty string.
-          If a toolbar appears between the X# desktop and a window docked to the X# desktop, the fourth element contains the name of the toolbar.</description>
+          <description>
+            Target object that specified object is docked with.
+            This element does not apply to toolbars unless they are docked to the main X# window. For toolbars or windows docked to the main X# window, the fourth element contains the main X# window name, which you can retrieve using the _<b>VFP</b> <b>Caption</b> property. If a window or toolbar is not docked, the fourth element contains an empty string.
+            If a toolbar appears between the X# desktop and a window docked to the X# desktop, the fourth element contains the name of the toolbar.
+          </description>
         </item>
         <item>
           <term>5</term>
-          <description>Object reference to docking form or toolbar.
-          Applies only when docking user-defined forms or toolbars; otherwise, this element contains an empty string (IDE window).</description>
+          <description>
+            Object reference to docking form or toolbar.
+            Applies only when docking user-defined forms or toolbars; otherwise, this element contains an empty string (IDE window).
+          </description>
         </item>
         <item>
           <term>6</term>
-          <description>Object reference to the target object if it is a user-defined form. If the target object is the main X# window, this element contains an object reference to the <b>_SCREEN</b> system variable. Otherwise, this element contains an empty string (IDE window).</description>
+          <description>
+            Object reference to the target object if it is a user-defined form. If the target object is the main X# window, this element contains an object reference to the <b>_SCREEN</b> system variable. Otherwise, this element contains an empty string (IDE window).
+          </description>
         </item>
       </list>
 
@@ -12527,37 +12539,55 @@
       Searches a character expression or memo field for a second character expression or memo field and replaces each occurrence with a third character expression or memo field. You can specify where the replacement begins and how many replacements are made.
     </summary>
     <param name="cSearched">
-
       Specifies the character expression to search. cSearched can be a memo field, a blob field, or a varbinary expression.
-
     </param>
     <param name="cExpressionSought">
-
       Specifies the character expression to search for in cSearched. The search is case-sensitive. cExpressionSought can be a memo field, a blob field, or a varbinary expression.
-      cReplacement
-      Specifies the character expression to replace every occurrence of cExpressionSought in cSearched. Omitting cReplacement replaces every occurrence of cExpressionSought with an empty string. cReplacement can also be a memo field, a blob field, or a varbinary expression.
-      nStartOccurrence
+    </param>
+    <param name="cReplacement">
+      Specifies the character expression to replace every occurrence of cExpressionSought in cSearched. Omitting cReplacement replaces every occurrence of cExpressionSought with an empty string. cReplacement can also be a memo field, a blob field, or a varbinary expression."
+    </param>
+    <param name="nStartOccurrence">
       Specifies which occurrence of cExpressionSought to replace first.
       For example, if nStartOccurrence is 4, replacement begins with the fourth occurrence of cExpressionSought in cSearched and the first three occurrences of cExpressionSought remain unchanged. Omitting nStartOccurrence defaults the occurrence where replacement begins to the first occurrence of cExpressionSought.
-      nNumberOfOccurrences
+    </param>
+    <param name="nNumberOfOccurrences">
       Specifies the number of occurrences of cExpressionSought to replace. Omitting nNumberOfOccurrences replaces all occurrences of cExpressionSought, starting with the occurrence specified with nStartOccurrence.
       If you need to specify only the nFlags setting along with the required parameters, specify empty string for the cReplacement and –1 for the optional numeric parameters you want disregarded.
-      nFlags
-      Specifies the case-sensitivity of a search according to the following values.
-      The following table lists the values for nFlags:
     </param>
     <param name="nFlags">
-      0
-      Search is case-sensitive and replacement is performed with exact cReplacement text. (Default)
-      This setting specifies the original behavior for <b>STRTRAN( )</b> in versions prior to X# 7.0.br
-      You can also specify default behavior by passing –1 as the nFlags value.
-      &amp;nbsp;
-      Search is case-insensitive and replacement is performed with exact cReplacement text.
-      2
-      Search is case-sensitive and replacement is performed with the case of cReplacement changed to match the case of the string found.
-      3
-      Search is case-insensitive and replacement is performed with the case of cReplacement changed to match the case of the string found.
-      The case of cReplacement changes only if the string found is all uppercase, lowercase, or proper case.
+      Specifies the case-sensitivity of a search according to the following values.
+      The following table lists the values for nFlags:"
+      <list type="table">
+        <item>
+          <term>0</term>
+          <description>
+            Search is case-sensitive and replacement is performed with exact cReplacement text. (Default)
+            This setting specifies the original behavior for <b>STRTRAN( )</b> in versions prior to X# 7.0.br
+            You can also specify default behavior by passing –1 as the nFlags value.
+            &amp;nbsp;
+          </description>
+        </item>
+        <item>
+          <term>1</term>
+          <description>
+            Search is case-insensitive and replacement is performed with exact cReplacement text.
+          </description>
+        </item>
+        <item>
+          <term>2</term>
+          <description>
+            Search is case-sensitive and replacement is performed with the case of cReplacement changed to match the case of the string found.
+          </description>
+        </item>
+        <item>
+          <term>3</term>
+          <description>
+            Search is case-insensitive and replacement is performed with the case of cReplacement changed to match the case of the string found.
+          The case of cReplacement changes only if the string found is all uppercase, lowercase, or proper case.
+        </description>
+        </item>
+      </list>
     </param>
     <returns>
       Character or Varbinary.br

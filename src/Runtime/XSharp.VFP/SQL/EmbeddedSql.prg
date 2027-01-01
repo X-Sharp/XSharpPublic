@@ -4,6 +4,7 @@
 // See License.txt in the project root for license information.
 //
 
+USING XSharp.Data.Sql
 USING XSharp.Data
 USING XSharp.Parsers
 USING XSharp.Internal
@@ -18,45 +19,18 @@ USING System.Linq
 USING System.Text
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
-    VAR parser := SQLParser.FromCommand(nameSource)
-    IF !parser:ParseCommandName(OUT VAR name)
-        THROW Error{"Invalid SQL name: " + nameSource + ". " + parser:Error}
-    ENDIF
-    RETURN name
+    RETURN SqlEngine.ResolveName(nameSource)
 
 FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
-    VAR database := DbcManager.FindDatabaseByName(databaseName)
-    IF database == NULL_OBJECT
-        VAR databasePath := SqlTableFiles.ResolveDatabasePath(databaseName)
-        IF !File.Exists(databasePath) .OR. !DbcManager.Open(databasePath, TRUE, FALSE, FALSE)
-            THROW Error{"INSERT target database is not open: " + databaseName}
-        ENDIF
-        database := DbcManager.FindDatabase(databasePath)
+    USING VAR areaScope := SqlWorkAreaScope.Capture()
+    USING VAR previousTally := SqlDmlTally.Capture()
+    IF !SqlDatabaseAdapter.OpenTable(databaseName + "!" + tableName, FALSE, OUT VAR resolved, OUT VAR _, FALSE, SqlRddCapabilities.Insert)
+        THROW Error{"Could not open INSERT target table: " + tableName}
     ENDIF
-    IF database == NULL_OBJECT
-        THROW Error{"Could not resolve INSERT target database: " + databaseName}
-    ENDIF
-    VAR dbcTable := database:FindTable(tableName)
-    IF dbcTable == NULL_OBJECT
-        THROW Error{"INSERT target table was not found in database " + databaseName + ": " + tableName}
-    ENDIF
-    VAR tablePath := DbcManager.ResolveTablePath(database, dbcTable, tableName)
-    IF Used(tableName)
-        VAR openRdd := SqlWorkarea.TryGetRdd(tableName)
-        IF openRdd == NULL .OR. !String.Equals(Path.GetFullPath((STRING)openRdd:Info(DBI_FULLPATH, NULL)), ;
-            Path.GetFullPath(tablePath), StringComparison.OrdinalIgnoreCase)
-            THROW Error{"INSERT target alias is already in use: " + tableName}
-        ENDIF
-    ELSE
-        DbUseArea(TRUE, SqlDatabaseAdapter.VfpDriver, tablePath, tableName, TRUE, FALSE)
-        IF !Used(tableName)
-            THROW Error{"Could not open INSERT target table: " + tableName}
-        ENDIF
-    ENDIF
-    RETURN tableName
+    RETURN resolved
 
 FUNCTION __SqlDropTable(sTable AS STRING, lRecycle := FALSE AS LOGIC) AS LOGIC
-    RETURN FoxEmbeddedSQL.DropTable(sTable, lRecycle)
+    RETURN SqlEngine.DropTable(sTable, lRecycle)
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
@@ -69,8 +43,8 @@ FUNCTION __SqlCreateView(sCommand AS STRING) AS LOGIC
         THROW Error{"CREATE VIEW currently supports local views without REMOTE, CONNECTION, or SHARE options"}
     ENDIF
     VAR context := viewContext:SelectContext
-    FoxEmbeddedSQL.ExpandDatabaseViews(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
-    VAR fields := FoxEmbeddedSQL.ResolveCreateViewFieldNames(context)
+    SqlEngine.ExpandDatabaseViews(context, HashSet<STRING>{StringComparer.OrdinalIgnoreCase})
+    VAR fields := SqlEngine.ResolveCreateViewFieldNames(context)
     IF !XSharp.RDD.DbcManager.AddView(viewContext:Name, viewContext:SelectSql, fields)
         THROW Error{"Could not create view: " + viewContext:Name}
     ENDIF
@@ -81,8 +55,11 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
     VAR areaScope := SqlWorkAreaScope.Capture()
     LOCAL viewAlias := AllTrim(sView) AS STRING
     TRY
-        IF Used(viewAlias)
-            DbCloseArea(viewAlias)
+        VAR database := DbcManager.ActiveDatabase
+        IF database == NULL .OR. database:FindView(viewAlias) == NULL
+            VAR failure := Error{"Could not drop view: " + viewAlias}
+            failure:SubCode := IIF(database == NULL, 1520u, 1562u)
+            THROW failure
         ENDIF
         IF !XSharp.RDD.DbcManager.RemoveView(viewAlias)
             THROW Error{"Could not drop view: " + viewAlias}
@@ -94,19 +71,29 @@ FUNCTION __SqlDropView(sView AS STRING) AS LOGIC
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlUpdate(sCommand AS STRING) AS LOGIC
-    VAR parser := SQLParser.FromCommand(sCommand)
-    IF !parser:ParseUpdateStatement(OUT VAR updateContext)
-        THROW Error{"Could not parse UPDATE command: " + parser:Error}
-    ENDIF
-    RETURN FoxEmbeddedSQL.ExecuteUpdate(updateContext)
+    VAR previous := _TALLY
+    TRY
+        USING VAR policy := SqlCommandPolicy.EnterFoxDml(__FoxAutoLock, __FoxAutoUnLock)
+        VAR result := SqlEngine.ExecuteUpdate(sCommand)
+        _TALLY := RuntimeState.Tally
+        RETURN result
+    CATCH
+        _TALLY := previous
+        THROW
+    END TRY
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlDelete(sCommand AS STRING) AS LOGIC
-    VAR parser := SQLParser.FromCommand(sCommand)
-    IF !parser:ParseDeleteStatement(OUT VAR deleteContext)
-        THROW Error{"Could not parse DELETE command: " + parser:Error}
-    ENDIF
-    RETURN FoxEmbeddedSQL.ExecuteDelete(deleteContext)
+    VAR previous := _TALLY
+    TRY
+        USING VAR policy := SqlCommandPolicy.EnterFoxDml(__FoxAutoLock, __FoxAutoUnLock)
+        VAR result := SqlEngine.ExecuteDelete(sCommand)
+        _TALLY := RuntimeState.Tally
+        RETURN result
+    CATCH
+        _TALLY := previous
+        THROW
+    END TRY
 
 [NeedsAccessToLocals(FALSE)];
 FUNCTION __SqlAlterTable(sCommand as STRING) AS LOGIC
@@ -136,37 +123,12 @@ FUNCTION __SqlCreateTable(sCommand as STRING) AS LOGIC
 [NeedsAccessToLocals(TRUE)];
 FUNCTION __SqlSelect(sCommand as STRING) AS VOID
     VAR areaScope := SqlWorkAreaScope.Capture()
+    VAR previousTally := SqlDmlTally.Capture()
     TRY
-        VAR oContext := FoxEmbeddedSQL.ParseSqlSelect(sCommand)
-        IF oContext != NULL
-            IF !String.IsNullOrEmpty(oContext:TargetArray)
-                FoxEmbeddedSQL.ExecuteSelectIntoTemporaryCursor(oContext, "SQLARRAY", ;
-                    "SELECT INTO ARRAY did not produce a result cursor", TRUE, areaScope, ;
-                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToArray(cursorAlias, oContext:TargetArray) })
-            ELSEIF !String.IsNullOrEmpty(oContext:TargetTable)
-                LOCAL longFieldNames := IIF(!String.IsNullOrEmpty(oContext:TargetDatabase), List<STRING>{}, NULL) AS List<STRING>
-                FoxEmbeddedSQL.ExecuteSelectIntoTemporaryCursor(oContext, "SQLTABLE", ;
-                    "SELECT INTO TABLE did not produce a result cursor", FALSE, areaScope, ;
-                    { cursorAlias => FoxEmbeddedSQL.CopySelectCursorToTable(cursorAlias, oContext, longFieldNames) }, ;
-                    longFieldNames)
-            ELSE
-                FoxEmbeddedSQL.ExecuteSelect(oContext)
-                LOCAL finalAlias := IIF(String.IsNullOrEmpty(oContext:TargetCursor), ;
-                    "QUERYRESULT", AllTrim(oContext:TargetCursor)) AS STRING
-                IF !String.IsNullOrEmpty(oContext:TargetCursor) .AND. !oContext:TargetCursorReadWrite
-                    VAR cursorRdd := SqlWorkarea.GetRddRequired(finalAlias, "SELECT read-only cursor")
-                    VAR cursorSchema := FoxEmbeddedSQL.ReadSqlSchema(cursorRdd)
-                    SqlDatabaseAdapter.ReopenCursorReadOnly(finalAlias, cursorSchema)
-                ENDIF
-                VAR finalRdd := SqlWorkarea.TryGetRdd(finalAlias)
-                IF finalRdd != NULL
-                    SqlWorkarea.SelectAreaFast(finalRdd:Area)
-                    finalRdd:Info(DBI_ISTEMPORARY, TRUE)
-                    finalRdd:GoTop()
-                ENDIF
-            ENDIF
-        ENDIF
+        SqlEngine.SelectDestination(sCommand, areaScope, FoxEmbeddedSQL.CopySelectCursorToArray)
+        _TALLY := RuntimeState.Tally
     CATCH
+        previousTally:Restore()
         areaScope:Restore()
         THROW
     END TRY
@@ -175,68 +137,6 @@ FUNCTION __SqlSelect(sCommand as STRING) AS VOID
 BEGIN NAMESPACE XSharp.VFP
 
 PARTIAL STATIC CLASS FoxEmbeddedSQL
-
-    INTERNAL STATIC METHOD CompileCheckPredicate(source AS STRING) AS Func<OBJECT>
-        VAR expression := SQLParser.ParseStoredRule(source)
-        IF expression == NULL
-            THROW Error{"Invalid CHECK expression: " + source}
-        ENDIF
-        VAR rdd := RuntimeState.Workareas:CurrentWorkarea
-        VAR aliases := Dictionary<STRING,STRING>{StringComparer.OrdinalIgnoreCase}
-        aliases:Add(rdd:Alias, rdd:Alias)
-        VAR context := SqlExpressionEvaluationContext{aliases}
-        context:CheckTarget := rdd
-        context:UseSqlComparison := FALSE
-        VAR predicate := SqlExpressionExecutor.CompilePredicate(expression, context)
-        RETURN { => CheckPredicateValue(predicate) }
-
-    PRIVATE STATIC METHOD CheckPredicateValue(predicate AS SqlExpressionPlan) AS OBJECT
-        VAR result := predicate:Value()
-        IF result:IsNull
-            RETURN DBNull.Value
-        ENDIF
-        RETURN (OBJECT)result
-
-    INTERNAL STATIC METHOD ExecuteSelectIntoTemporaryCursor(selectCtx AS FoxSelectContext, ;
-        aliasPrefix AS STRING, missingCursorError AS STRING, restoreWorkArea AS LOGIC, ;
-        areaScope AS SqlWorkAreaScope, consumer AS Action<STRING>, ;
-        resolvedLongFieldNames := NULL AS List<STRING>) AS VOID
-        LOCAL originalTargetCursor := selectCtx:TargetCursor AS STRING
-        LOCAL tempCursor := SqlTemporaryNames.NewAlias(aliasPrefix) AS STRING
-        LOCAL cursorPath := "" AS STRING
-        TRY
-            selectCtx:TargetCursor := tempCursor
-            FoxEmbeddedSQL.ExecuteSelect(selectCtx, NULL, FALSE, NULL, resolvedLongFieldNames)
-            VAR cursorRdd := SqlWorkarea.TryGetRdd(tempCursor)
-            IF cursorRdd == NULL
-                THROW Error{missingCursorError}
-            ENDIF
-            cursorPath := (STRING)cursorRdd:Info(DBI_FULLPATH, NULL)
-            consumer(tempCursor)
-        FINALLY
-            SqlTableFiles.CloseAndDeleteCursor(tempCursor, cursorPath)
-            selectCtx:TargetCursor := originalTargetCursor
-            IF restoreWorkArea
-                areaScope:Restore()
-            ENDIF
-        END TRY
-        RETURN
-
-    PRIVATE STATIC METHOD PositionVisibleSqlRecord(oRdd AS IRdd, recordNumber AS LONG, respectDeleted AS LOGIC) AS LOGIC
-        oRdd:GoTo((DWORD)recordNumber)
-        RETURN !oRdd:EoF .AND. (!respectDeleted .OR. !oRdd:Deleted)
-
-    PRIVATE STATIC METHOD CollectPhysicalSqlRecords(tableName AS STRING, excludedRecord := 0 AS LONG) AS List<LONG>
-        VAR records := List<LONG>{}
-        VAR oRdd := SqlWorkarea.GetRddRequired(tableName, "physical record scan")
-        LOCAL respectDeleted := SetDeleted() AS LOGIC
-        LOCAL recordCount := (LONG)oRdd:RecCount AS LONG
-        FOR LOCAL recordNumber := 1 AS LONG TO recordCount
-            IF recordNumber != excludedRecord .AND. PositionVisibleSqlRecord(oRdd, recordNumber, respectDeleted)
-                records:Add(recordNumber)
-            ENDIF
-        NEXT
-        RETURN records
 
     STATIC METHOD OpenArea(sTable AS STRING) AS LOGIC
         RETURN SqlDatabaseAdapter.OpenTable(sTable, FALSE)

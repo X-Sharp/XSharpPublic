@@ -8,14 +8,6 @@
 #pragma options("vo15", on)
 
 /// <summary>-- todo --</summary>
-/// <include file="VFPDocs.xml" path="Runtimefunctions/raiseevent/*" />
-[FoxProFunction("RAISEEVENT", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.Stub, FoxCriticality.High)];
-FUNCTION RaiseEvent( oEventSource, cEvent , _args) AS LOGIC
-    THROW NotImplementedException{}
-    // RETURN FALSE
-
-
-/// <summary>-- todo --</summary>
 /// <include file="VFPDocs.xml" path="Runtimefunctions/refresh/*" />
 [FoxProFunction("REFRESH", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Stub, FoxCriticality.Medium)];
 FUNCTION Refresh( nRecords , nRecordOffset , uArea ) AS LONG

@@ -45,6 +45,17 @@ BEGIN NAMESPACE VFPXPorterTest
                 PropertyAccessors.OverrideDeclaration( "Public", "q", "USUAL", TRUE, FALSE ) )
 
         [TestMethod];
+        METHOD ArrayPropertyIsFoxArray() AS VOID
+            // VFP array property: a USUAL holding a FoxArray (DIMENSION this.Prop[n] and ALEN() need it)
+            Assert.AreEqual( "__FoxArray{1, 0}", UserDefinition.FoxArrayCreation( "[1,0]" ) )
+            Assert.AreEqual( "__FoxArray{3, 0}", UserDefinition.FoxArrayCreation( "[3]" ) )
+            Assert.AreEqual( "__FoxArray{2, 6}", UserDefinition.FoxArrayCreation( "(2, 6)" ) )
+            Assert.AreEqual( "__FoxArray{1, 0}", UserDefinition.FoxArrayCreation( "" ) )
+            VAR userDef := UserDefinition{ "^aimagecopies[1,6] Collection of values" }
+            Assert.AreEqual( UserDefinition.ItemKind.FieldArray, userDef:Kind )
+            Assert.AreEqual( "Public aimagecopies := __FoxArray{1, 6} AS USUAL // Collection of values", userDef:Declaration )
+
+        [TestMethod];
         METHOD RedirectToStorage() AS VOID
             // Inside AppName_assign, This.AppName is the storage (no recursion)
             Assert.AreEqual( "	SELF:__AppName = m.vNewVal", PropertyAccessors.RedirectToStorage( "	thisObject.AppName = m.vNewVal", "AppName" ) )

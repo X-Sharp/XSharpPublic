@@ -14,7 +14,7 @@ USING XSharp.MacroCompiler
 
 GLOBAL MyGlobal := 42
 
-BEGIN NAMESPACE MacroCompilerTest
+BEGIN NAMESPACE MacroCompilerExample
 
     FUNCTION ResetOverrides() AS VOID
         // Reset overrides

@@ -81,11 +81,12 @@ BEGIN NAMESPACE XSharp.Core.Tests
         RETURN
         [Fact, Trait("Category", "File IO")];
         METHOD FileTest2() AS VOID
-            Assert.Equal(FALSE, File("D:\t?est\FileDoesnotExist.txt"))
+            VAR missing := System.IO.Path.Combine(System.IO.Path.GetTempPath(), TempFile("txt"))
+            Assert.False(File(missing + System.Char.MinValue:ToString() + "\*.txt"))
             Assert.Equal(87, (INT) FError())   // Illegal characters in path
-            Assert.Equal(FALSE, FErase("D:\FileThatDoesNotExist"))
+            Assert.Equal(FALSE, FErase(missing))
             Assert.Equal(2, (INT) FError())   // Ferase should set this to FileNotFound
-            Assert.Equal(FALSE, FRename("D:\FileThatDoesNotExist","D:\AnotherFileName.txt"))
+            Assert.Equal(FALSE, FRename(missing,missing + ".renamed"))
             Assert.Equal(2, (INT) FError())   // FRename should set this to FileNotFound
         [Fact, Trait("Category", "File IO")];
         METHOD FReadEoFTest() AS VOID

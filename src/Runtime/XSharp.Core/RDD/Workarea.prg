@@ -33,6 +33,8 @@ BEGIN NAMESPACE XSharp.RDD
         PROTECTED _BoF			    AS LOGIC
         PROTECTED _Bottom		    AS LOGIC
         PROTECTED _Closed           AS LOGIC
+        // A driver can decline to close while an edit is still recoverable.
+        PROTECTED INTERNAL PROPERTY ClosePending AS LOGIC AUTO
         PROTECTED _EoF			    AS LOGIC
         PROTECTED _Found			AS LOGIC
         PROTECTED _Top			    AS LOGIC
@@ -60,6 +62,7 @@ BEGIN NAMESPACE XSharp.RDD
         /// <summary>String delimiter (for DELIM RDD)</summary>
         PROTECTED _Separator	:= e"\""  AS STRING
         PROTECTED _ReadOnly		AS LOGIC
+        PRIVATE _cursorReader AS LOGIC
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea._Shared/*" />
         PROTECTED _Shared			AS LOGIC
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea._hFile/*" />
@@ -130,6 +133,7 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_Alias     := info:Alias
             SELF:_Shared    := info:Shared
             SELF:_ReadOnly  := info:ReadOnly
+            SELF:_cursorReader := info:CursorSource != NULL
             IF ! lCreate .and. SELF:_IsFileBased .and. File(SELF:_FileName)
                 SELF:_FileName := FPathName()
                 SELF:_OpenInfo:FullName := SELF:_FileName
@@ -147,7 +151,20 @@ BEGIN NAMESPACE XSharp.RDD
             GC.SuppressFinalize(SELF)
             RETURN
 
-            /// <inheritdoc />
+        INTERNAL PROPERTY FieldAliasVersion AS INT AUTO GET PRIVATE SET
+        INTERNAL PROPERTY IsSqlReader AS LOGIC AUTO
+
+        INTERNAL ActiveEval AS DbEvalPlan
+        INTERNAL EvalProbe AS LOGIC
+        INTERNAL PROPERTY EvalFilterBlock AS ICodeblock GET IIF(SELF:HasActiveFilter, SELF:_FilterInfo:FilterBlock, NULL)
+        INTERNAL VIRTUAL PROPERTY EvalPending AS LOGIC GET FALSE
+        INTERNAL VIRTUAL METHOD DbEvalOrder(following AS Func<INT, INT>) AS Func<INT, INT>
+            RETURN NULL
+
+        INTERNAL VIRTUAL METHOD DbEvalGuard(plan AS DbEvalPlan) AS Func<LOGIC>
+            RETURN NULL
+
+        /// <inheritdoc />
         VIRTUAL METHOD DbEval(info AS DbEvalInfo) AS LOGIC
             // fetch locals from info
             LOCAL nRecno   := 0 AS DWORD
@@ -158,6 +175,7 @@ BEGIN NAMESPACE XSharp.RDD
             LOCAL cbFor     AS ICodeblock
             LOCAL cbEval    AS ICodeblock
             LOCAL nTally    := 0 AS LONG
+            VAR outer := SELF:ActiveEval
             TRY
                 info:ScopeInfo:Compile(SELF)
                 cbWhile  := info:ScopeInfo:WhileBlock
@@ -180,17 +198,36 @@ BEGIN NAMESPACE XSharp.RDD
                       isOk := SELF:GoTop()
                     ENDIF
                 ENDIF
+                LOCAL plan := NULL AS DbEvalPlan
+                IF isOk .AND. !SELF:EoF .AND. (cbFor != NULL .OR. SELF:HasActiveFilter) .AND. !info:NoOptimize .AND. ;
+                    info:ScopeInfo:RecId == NULL .AND. RuntimeState.Optimize .AND. SELF IS IDbIndexCapabilities
+                    plan := DbEvalPlan.Create(SELF, cbFor, !lLimit .AND. cbWhile == NULL)
+                    IF plan != NULL
+                        plan:Parent := outer
+                        SELF:ActiveEval := plan
+                    ENDIF
+                ENDIF
+                // Evaluate the first visited row normally to preserve the block's result type.
+                LOCAL first := TRUE AS LOGIC
                 DO WHILE isOk .AND. ! SELF:EoF
+                    VAR current := IIF(plan != NULL, SELF:RecNo, 0u)
                     IF cbWhile != NULL
                         IF ! (LOGIC) SELF:EvalBlock(cbWhile)
                             EXIT
                         ENDIF
+                        IF plan != NULL .AND. !plan:Valid(current)
+                            plan := NULL
+                        ENDIF
                     ENDIF
-                    IF cbFor != NULL
-                       lRecordOk := (LOGIC) SELF:EvalBlock(cbFor)
+                    VAR excluded := plan != NULL .AND. !first .AND. !SELF:EvalPending .AND. !plan:Contains((INT)current)
+                    IF excluded
+                        lRecordOk := FALSE
+                    ELSEIF cbFor != NULL
+                        lRecordOk := (LOGIC) SELF:EvalBlock(cbFor)
                     ELSE
                        lRecordOk := TRUE
                     ENDIF
+                    first := FALSE
                     IF lRecordOk
                         IF cbEval != NULL
                             VAR oResult := SELF:EvalBlock(cbEval)
@@ -207,12 +244,31 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                     ENDIF
                     IF isOk
-                        isOk := SELF:Skip(1)
+                        IF plan != NULL .AND. !excluded .AND. !plan:Valid(current)
+                            plan := NULL
+                        ENDIF
+                        // Normal navigation owns pending writes, including validation and RI callbacks.
+                        VAR pending := plan != NULL .AND. SELF:EvalPending
+                        IF !pending .AND. plan != NULL .AND. plan:Advance != NULL
+                            REPEAT
+                                isOk := SELF:GoTo((DWORD)plan:Advance((INT)SELF:RecNo))
+                            UNTIL !isOk .OR. SELF:EoF .OR. ((!RuntimeState.Deleted .OR. !SELF:Deleted) .AND. ;
+                                (!SELF:HasActiveFilter .OR. SELF:EvalFilter(SELF:EvalFilterBlock)))
+                        ELSE
+                            isOk := SELF:Skip(1)
+                            IF plan != NULL .AND. (pending .OR. SELF:HasRelations) .AND. isOk .AND. !plan:Valid(SELF:RecNo)
+                                plan := NULL
+                            ENDIF
+                        ENDIF
+                        IF current != 0 .AND. plan == NULL
+                            SELF:ActiveEval := outer
+                        ENDIF
                     ENDIF
                 ENDDO
             CATCH ex as Exception
                 XSharp.RuntimeState.LastRddError := ex
             FINALLY
+                SELF:ActiveEval := outer
                 RuntimeState.Tally := nTally
             END TRY
             RETURN isOk
@@ -552,7 +608,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Updates the read-only state of the workarea.</summary>
         PUBLIC METHOD SetReadOnly(readOnly AS LOGIC) AS VOID
-            SELF:_ReadOnly := readOnly
+            SELF:_ReadOnly := readOnly .OR. SELF:_cursorReader
             RETURN
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea.SetFieldExtent/*" />
         VIRTUAL METHOD SetFieldExtent( fieldCount AS LONG ) AS LOGIC
@@ -697,6 +753,7 @@ BEGIN NAMESPACE XSharp.RDD
                         IF !String.IsNullOrEmpty(cOldAliasKey) .AND. !String.Equals(cOldAliasKey, cFieldName, StringComparison.OrdinalIgnoreCase)
                             SELF:_fieldNames:Remove(cOldAliasKey)
                         ENDIF
+                        SELF:FieldAliasVersion++
                         IF String.IsNullOrEmpty(cAliasKey)
                             oFld:Alias := NULL
                         ELSE
@@ -915,8 +972,8 @@ BEGIN NAMESPACE XSharp.RDD
             VIRTUAL METHOD RelArea(nRelNum AS DWORD) AS DWORD
                 LOCAL areaNum := 0 AS DWORD
                 IF SELF:HasRelations
-                    IF ( nRelNum < SELF:_Relations:Count )
-                        areaNum := SELF:_Relations[ (INT)nRelNum ]:Child:Area
+                    IF ( nRelNum > 0 .and. nRelNum <= SELF:_Relations:Count )
+                        areaNum := SELF:_Relations[ (INT)nRelNum - 1 ]:Child:Area
                     ENDIF
                 ENDIF
                 RETURN areaNum
@@ -938,8 +995,8 @@ BEGIN NAMESPACE XSharp.RDD
             VIRTUAL METHOD RelText(nRelNum AS DWORD) AS STRING
                 LOCAL textRelation := "" AS STRING
                 IF SELF:HasRelations
-                    IF nRelNum < SELF:_Relations:Count
-                        textRelation := SELF:_Relations[ (INT)nRelNum ]:Key
+                    IF nRelNum > 0 .and. nRelNum <= SELF:_Relations:Count
+                        textRelation := SELF:_Relations[ (INT)nRelNum  - 1 ]:Key
                     ENDIF
                 ENDIF
                 RETURN textRelation
@@ -974,15 +1031,19 @@ BEGIN NAMESPACE XSharp.RDD
 
             /// <inheritdoc />
             VIRTUAL METHOD Trans(info AS DbTransInfo) AS LOGIC
-                LOCAL cbFor     := info:Scope:ForBlock AS ICodeblock
+                LOCAL cbFor     := IIF(info:CsvFilter == NULL, info:Scope:ForBlock, NULL) AS ICodeblock
                 LOCAL cbWhile   := info:Scope:WhileBlock AS ICodeblock
                 LOCAL result    := TRUE AS LOGIC
                 LOCAL lQualified:= TRUE AS LOGIC
                 LOCAL lLimit    := TRUE AS LOGIC
                 LOCAL nRecno    := 0    AS DWORD
+                LOCAL transferred := 0 AS INT
                 IF SELF:HasRelations
                     SELF:ForceRel()
                 ENDIF
+                // FoxPro DBF imports can append to their own shared source. Bound the
+                // physical positions, since SET DELETED and FOR can hide source rows.
+                VAR lastSource := IIF(info:ConvertValue == NULL, 0u, SELF:RecCount)
                 IF info:Scope:RecId != NULL
                     nRecno := Convert.ToUInt32(info:Scope:RecId)
                     result := SELF:GoTo(nRecno)
@@ -1000,18 +1061,29 @@ BEGIN NAMESPACE XSharp.RDD
                     ENDIF
                 ENDIF
                 DO WHILE result .AND. ! SELF:EoF
+                    IF info:ConvertValue != NULL .AND. SELF:RecNo > lastSource
+                        EXIT
+                    ENDIF
                     IF cbWhile != NULL
                         IF ! (LOGIC) SELF:EvalBlock(cbWhile)
                             EXIT
                         ENDIF
                     ENDIF
-                    IF cbFor != NULL
+                    IF cbFor != NULL .AND. info:ConvertValue != NULL
+                        result := DbTransInfo.TestImportFilter(SELF, cbFor, OUT lQualified)
+                        IF !result
+                            EXIT
+                        ENDIF
+                    ELSEIF cbFor != NULL
                         lQualified := (LOGIC) SELF:EvalBlock(cbFor)
-                    ELSE
-                        lQualified := TRUE
                     ENDIF
-                    IF result .AND. lQualified
+                    IF lQualified
                         result := SELF:TransRec(info)
+                        IF result .AND. !info:Skipped
+                            transferred++
+                        ENDIF
+                    ELSEIF info:ConvertValue != NULL .AND. info:Destination IS IVfpBufferedDml VAR edits
+                        result := edits:SkipImportRow()
                     ENDIF
                     IF lLimit
                         nRecno -= 1
@@ -1020,9 +1092,18 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                     ENDIF
                     IF result
-                        SELF:Skip(1)
+                        // Text drivers return FALSE when they reach the end of the input.
+                        result := SELF:Skip(1) .OR. SELF:EoF
                     ENDIF
                 ENDDO
+                // An empty import or a rejected final CSV row leaves the destination on its last record.
+                IF result .AND. (info:Skipped .OR. (transferred == 0 .AND. (info:Csv .OR. info:ConvertValue != NULL)))
+                    VAR last := info:Destination:RecCount
+                    result := last == 0 .OR. info:Destination:GoTo(last)
+                ENDIF
+                IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (result .OR. transferred > 0 .OR. info:SourceFields != NULL)
+                    RuntimeState.Tally := transferred
+                ENDIF
                 RETURN result
 
                 /// <inheritdoc />
@@ -1031,7 +1112,13 @@ BEGIN NAMESPACE XSharp.RDD
                 LOCAL result AS LOGIC
                 LOCAL oValue AS OBJECT
                 oDest := info:Destination
-                result := oDest:Append(TRUE)
+                IF oDest IS IVfpBufferedDml VAR edits .AND. (edits:BufferMode > 1 .OR. info:SourceFields != NULL)
+                    RETURN edits:AppendTransfer(SELF, info)
+                ENDIF
+                IF !oDest:Append(TRUE)
+                    RETURN FALSE
+                ENDIF
+                result := TRUE
                 IF info:Flags:HasFlag(DbTransInfoFlags.CanPutRec)
                     VAR buffer  := SELF:GetRec()
                     result      := oDest:PutRec(buffer)
@@ -1051,7 +1138,8 @@ BEGIN NAMESPACE XSharp.RDD
                     result := oDest:Delete()
                 ENDIF
                 RETURN result
-                #endregion
+
+            #endregion
 
             /// <inheritdoc />
         VIRTUAL METHOD BlobInfo(uiPos AS DWORD, uiOrdinal AS DWORD) AS OBJECT
@@ -1212,6 +1300,8 @@ BEGIN NAMESPACE XSharp.RDD
                 oResult := FALSE
             CASE DbInfo.DBI_RDD_OBJECT
                 oResult := SELF
+            CASE DbInfo.DBI_CURSORSTORAGE
+                oResult := NULL
             CASE DbInfo.DBI_MEMOPATH
                 if SELF:_Memo != NULL
                     oResult := SELF:_Memo:FullPath

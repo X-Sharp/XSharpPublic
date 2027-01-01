@@ -172,6 +172,46 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             END TRY
         END METHOD
 
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        METHOD TemporaryCursorIndexes() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE CURSOR price_rows (id I, amount I, notes M)
+                INSERT INTO price_rows VALUES (1, 30, "first")
+                INSERT INTO price_rows VALUES (2, 0, "second")
+                INSERT INTO price_rows VALUES (3, 10, "third")
+                VAR source := DBF()
+                VAR structural := Path.ChangeExtension(source, ".cdx")
+                VAR independent := Path.Combine(SetDefault(), "amounts.cdx")
+                INDEX ON id TAG byid
+                Assert.True(DbCreateOrder("allamount", independent, "amount"))
+                INDEX ON amount TAG positive FOR amount > 0
+                Assert.True(File.Exists(source))
+                Assert.True(File.Exists(Path.ChangeExtension(source, ".fpt")))
+                Assert.True(File.Exists(independent))
+                Assert.False(File.Exists(structural))
+                Assert.True(OrdListRebuild())
+                Assert.Equal("POSITIVE", (STRING)OrdName())
+                Assert.False(DbSeek(0))
+                DbGoTop()
+                Assert.Equal("third", (STRING)FieldGet(3))
+                DbSkip()
+                Assert.Equal("first", (STRING)FieldGet(3))
+                Assert.True(Seek(0, "price_rows", "allamount"))
+                Assert.True(Seek(2, "price_rows", "byid"))
+                Assert.False(File.Exists(structural))
+                Assert.True(DbZap())
+                Assert.Equal(3, (INT)OrdCount())
+                Assert.False(DbSeek(30))
+                INSERT INTO price_rows VALUES (4, 20, "fourth")
+                Assert.True(Seek(20, "price_rows", "positive"))
+                Assert.True(Seek(20, "price_rows", "allamount"))
+                Assert.False(File.Exists(structural))
+                DbCloseArea()
+                Assert.False(File.Exists(source))
+                Assert.True(File.Exists(independent))
+            }, FALSE)
+        END METHOD
+
         [Fact];
         METHOD TestIndexSeek() AS VOID
             VAR cOldDir := System.IO.Directory.GetCurrentDirectory()
@@ -216,8 +256,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.True(IndexSeek("Alpha", .F., Select()))
                 Assert.Equal((INT)nRec, (INT) RecNo())
 
-                // Non-existent area -> must return false
-                Assert.False(IndexSeek("Alpha", .F., "NonExistent"))
+                Assert.Equal(13u, Assert.ThrowsAny<Error>((Action){ => IndexSeek("Alpha", .F., "NonExistent") }):SubCode)
             FINALLY
                 XSharp.CoreDb.CloseAll()
                 SET DEFAULT TO (cOldDir)
@@ -228,6 +267,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         [Fact];
         METHOD TestGetFldStateAndSetFldState() AS VOID
+            VAR previousMultiLocks := RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
             VAR cOldDir := System.IO.Directory.GetCurrentDirectory()
             VAR oDir := System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), ;
                 "FldStateTest_" + Guid.NewGuid():ToString("N")))
@@ -241,7 +281,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 INSERT INTO FldTest VALUES (1, "Alice", .T.)
                 GO TOP
 
-                // Default state: 1 for everything (no buffering active yet)
+                SET MULTILOCKS ON
+                Assert.True(CursorSetProp("Buffering", 5))
                 Assert.Equal(1, (INT) GetFldState(0))           // deletion flag
                 Assert.Equal(1, (INT) GetFldState(1))           // field 1 by number
                 Assert.Equal(1, (INT) GetFldState("NAME"))      // field by name
@@ -271,9 +312,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(2, (INT) GetFldState(2, "FldTest"))
                 Assert.Equal(2, (INT) GetFldState(2, Select()))
 
-                // Invalid state value -> FALSE
-                Assert.False(SetFldState(1, 5))
-                Assert.False(SetFldState(1, 0))
+                Assert.Equal(11u, Assert.ThrowsAny<Error>((Action){ => SetFldState(1, 5) }):SubCode)
+                Assert.Equal(11u, Assert.ThrowsAny<Error>((Action){ => SetFldState(1, 0) }):SubCode)
 
                 // EOF -> .NULL.  (verify as non-NIL, non-numeric — exact NULL type per runtime)
                 GO BOTTOM
@@ -282,11 +322,11 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 VAR vNull := GetFldState(1)
                 Assert.True((OBJECT) vNull IS System.DBNull)
 
-                // Non-existent alias -> NIL
-                Assert.True(GetFldState(1, "NoSuchAlias") == NIL)
+                Assert.Equal(13u, Assert.ThrowsAny<Error>((Action){ => GetFldState(1, "NoSuchAlias") }):SubCode)
 
             FINALLY
                 XSharp.CoreDb.CloseAll()
+                RuntimeState.SetValue(Set.MultiLocks, previousMultiLocks)
                 SET DEFAULT TO (cOldDir)
                 System.IO.Directory.SetCurrentDirectory(cOldDir)
                 TRY ; System.IO.Directory.Delete(cTempPath, TRUE) ; CATCH ; NOP; END TRY
@@ -295,6 +335,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         [Fact];
         METHOD TestCursorSetPropAndCursorGetProp() AS VOID
+            VAR previousMultiLocks := RuntimeState.GetValue<LOGIC>(Set.MultiLocks)
             VAR cOldDir := System.IO.Directory.GetCurrentDirectory()
             VAR oDir := System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), ;
                 "CursorPropTest_" + Guid.NewGuid():ToString("N")))
@@ -310,6 +351,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(1, (INT) CursorGetProp("Buffering"))
                 Assert.Equal(3, (INT) CursorGetProp("SourceType"))
 
+                SET MULTILOCKS ON
                 // Set buffering to optimistic table (5)
                 Assert.True(CursorSetProp("Buffering", 5))
                 Assert.Equal(5, (INT) CursorGetProp("Buffering"))
@@ -322,22 +364,20 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.True(CursorSetProp("Buffering", 3, Select()))
                 Assert.Equal(3, (INT) CursorGetProp("Buffering"))
 
-                // Invalid buffering value -> FALSE
-                Assert.False(CursorSetProp("Buffering", 0))
-                Assert.False(CursorSetProp("Buffering", 6))
-                Assert.False(CursorSetProp("Buffering", "abc"))
+                Assert.Equal(1469u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 0) }):SubCode)
+                Assert.Equal(1469u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 6) }):SubCode)
+                Assert.Equal(1469u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", "abc") }):SubCode)
 
-                // Invalid alias -> FALSE for SET, NIL for GET
-                Assert.False(CursorSetProp("Buffering", 2, "NoSuchAlias"))
-                Assert.False(CursorGetProp("Buffering", "NoSuchAlias"))
+                Assert.Equal(52u, Assert.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 2, "NoSuchAlias") }):SubCode)
+                Assert.Equal(52u, Assert.ThrowsAny<Error>((Action){ => CursorGetProp("Buffering", "NoSuchAlias") }):SubCode)
 
                 // Read-only properties
                 VAR cSrc := CursorGetProp("SourceName")
                 Assert.True(IsString(cSrc))
                 Assert.True(((STRING) cSrc):Contains(".DBF"))
                 Assert.Equal("", (STRING) CursorGetProp("Database"))
-                Assert.Equal("", (STRING) CursorGetProp("SQL"))
-                Assert.Equal(0, (INT) CursorGetProp("ConnectHandle"))
+                Assert.Equal(1468u, Assert.ThrowsAny<Error>((Action){ => CursorGetProp("SQL") }):SubCode)
+                Assert.Equal(1467u, Assert.ThrowsAny<Error>((Action){ => CursorGetProp("ConnectHandle") }):SubCode)
 
                 // Cargo cleared on close
                 Assert.True(CursorSetProp("Buffering", 5))
@@ -347,6 +387,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
             FINALLY
                 XSharp.CoreDb.CloseAll()
+                RuntimeState.SetValue(Set.MultiLocks, previousMultiLocks)
                 SET DEFAULT TO (cOldDir)
                 System.IO.Directory.SetCurrentDirectory(cOldDir)
                 TRY ; System.IO.Directory.Delete(cTempPath, TRUE) ; CATCH ; NOP; END TRY
@@ -412,8 +453,41 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         END METHOD
 
         [Fact, Trait("Category", "NewObject")];
-        METHOD NewObjectWithModuleThrows AS VOID
-            Assert.Throws<NotImplementedException>({ => NEWOBJECT("Custom", "algo.vcx") })
+        METHOD NewObjectWithModuleTest AS VOID
+            // the class is found by its name. The library does not have to exist
+            Assert.True(NEWOBJECT("Custom", "algo.vcx") IS Custom)
+            Assert.True(NEWOBJECT("Custom", "algo.vcx", "algo.app") IS Custom)
+            Assert.True(NEWOBJECT("Custom", NULL) IS Custom)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectPrefersNamespaceOfModuleTest AS VOID
+            // 2 libraries with a class of the same name
+            Assert.True(NEWOBJECT("NewObjectSame", "NewObjLib1.vcx") IS NewObjLib1.NewObjectSame)
+            Assert.True(NEWOBJECT("NewObjectSame", "NewObjLib2.vcx") IS NewObjLib2.NewObjectSame)
+            Assert.True(NEWOBJECT("NEWOBJECTSAME", "c:\some dir\NEWOBJLIB2.VCX", "") IS NewObjLib2.NewObjectSame)
+            Assert.True(NEWOBJECT("NewObjectSame", "newobjlib2") IS NewObjLib2.NewObjectSame)
+            // the VFPXPorter replaces spaces in the file name with underscores
+            Assert.True(NEWOBJECT("NewObjectSame", "NewObj Lib 3.vcx") IS NewObj_Lib_3.NewObjectSame)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectInOtherModuleTest AS VOID
+            // not in that library, but available: VFP finds it too
+            Assert.True(NEWOBJECT("NewObjectOnly1", "NewObjLib2.vcx") IS NewObjLib1.NewObjectOnly1)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectWithModuleAndInitParametersTest AS VOID
+            VAR o := (NewObjLib2.NewObjectSame) NEWOBJECT("NewObjectSame", "NewObjLib2.vcx", "", 42, "abc")
+            Assert.Equal(42, (INT) o:Arg1)
+            Assert.Equal("abc", (STRING) o:Arg2)
+        END METHOD
+
+        [Fact, Trait("Category", "NewObject")];
+        METHOD NewObjectUnknownClassWithModuleTest AS VOID
+            VAR e := Assert.Throws<XSharp.Error>({ => NEWOBJECT("NewObjectNope", "NewObjLib1.vcx") })
+            Assert.Equal((DWORD) EG_NOCLASS, e:Gencode)
         END METHOD
 
         [Fact, Trait("Category", "NewObject")];
@@ -454,3 +528,36 @@ CLASS NewObjectTestClass
         SELF:Arg2 := cArg2
 
 END CLASS
+
+// The classes of 3 class libraries, for the NEWOBJECT() tests
+BEGIN NAMESPACE NewObjLib1
+    CLASS NewObjectSame
+        PUBLIC Arg1 AS USUAL
+        PUBLIC Arg2 AS USUAL
+        CONSTRUCTOR(a, b) CLIPPER
+            SELF:Arg1 := a
+            SELF:Arg2 := b
+    END CLASS
+    CLASS NewObjectOnly1
+    END CLASS
+END NAMESPACE
+
+BEGIN NAMESPACE NewObjLib2
+    CLASS NewObjectSame
+        PUBLIC Arg1 AS USUAL
+        PUBLIC Arg2 AS USUAL
+        CONSTRUCTOR(a, b) CLIPPER
+            SELF:Arg1 := a
+            SELF:Arg2 := b
+    END CLASS
+END NAMESPACE
+
+BEGIN NAMESPACE NewObj_Lib_3
+    CLASS NewObjectSame
+        PUBLIC Arg1 AS USUAL
+        PUBLIC Arg2 AS USUAL
+        CONSTRUCTOR(a, b) CLIPPER
+            SELF:Arg1 := a
+            SELF:Arg2 := b
+    END CLASS
+END NAMESPACE

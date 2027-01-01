@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -438,13 +438,134 @@ FUNCTION Transform( uValue AS USUAL ) AS STRING
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/str/*" />
 [FoxProFunction("STR", FoxFunctionCategory.StringAndCharacter, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
-FUNCTION Str(nNumber ,nLength ,nDecimals ) AS STRING CLIPPER
-    IF PCount() < 1 .or. pCount() > 3
+FUNCTION Str(nNumber, nLength, nDecimals) AS STRING CLIPPER
+    IF PCount() < 1 .OR. PCount() > 3
         RETURN ""
     ENDIF
     Default(REF nLength, 10)
     Default(REF nDecimals, 0)
-    RETURN XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
+    // Legacy calls check numeric dimensions even when another argument needs RT conversion.
+    VAR width := IIF(nLength:IsNumeric, VfpStrFormat.Width(nLength), -1)
+    VAR places := IIF(nDecimals:IsNumeric, VfpStrFormat.Places(nDecimals), -1)
+    IF width == 0 .AND. nNumber:IsNumeric
+        RETURN ""
+    ENDIF
+    IF !nNumber:IsNumeric .OR. width < 0 .OR. places < 0
+        RETURN XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
+    ENDIF
+    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, width, places)
+
+/// <summary>Formats a number like STR and propagates FoxPro NULL arguments.</summary>
+FUNCTION StrNullable(nNumber, nLength, nDecimals) AS USUAL CLIPPER
+    IF PCount() < 1 .OR. PCount() > 3
+        RETURN ""
+    ENDIF
+    IF PCount() == 3 .AND. nLength:IsNil
+        THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2)
+    ENDIF
+    IF nNumber:IsNull .OR. nLength:IsNull
+        RETURN DBNull.Value
+    ENDIF
+    // VFP checks the width before a NULL decimals argument.
+    Default(REF nLength, 10)
+    VAR width := VfpStrFormat.Width(nLength)
+    IF nDecimals:IsNull
+        RETURN DBNull.Value
+    ENDIF
+    Default(REF nDecimals, 0)
+    VAR places := VfpStrFormat.Places(nDecimals)
+    IF !nNumber:IsNumeric
+        THROW VfpStringArguments.Failure("Str", NAMEOF(nNumber), 1)
+    ENDIF
+    IF width == 0
+        RETURN ""
+    ENDIF
+    RETURN VfpStrFormat.Format(nNumber, nLength, nDecimals, width, places)
+
+INTERNAL STATIC CLASS VfpStrFormat
+    INTERNAL STATIC METHOD Width(nLength IN USUAL) AS INT
+        IF !nLength:IsNumeric
+            THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2)
+        ENDIF
+        VAR width := (INT)nLength
+        IF width < 0 .OR. width > 237
+            THROW VfpStringArguments.Failure("Str", NAMEOF(nLength), 2, VfpStringError.InvalidFormat)
+        ENDIF
+        RETURN width
+
+    INTERNAL STATIC METHOD Places(nDecimals IN USUAL) AS INT
+        IF !nDecimals:IsNumeric
+            THROW VfpStringArguments.Failure("Str", NAMEOF(nDecimals), 3)
+        ENDIF
+        VAR places := (INT)nDecimals
+        IF places < 0 .OR. places > 18
+            THROW VfpStringArguments.Failure("Str", NAMEOF(nDecimals), 3, VfpStringError.InvalidFormat)
+        ENDIF
+        RETURN places
+
+    INTERNAL STATIC METHOD Format(nNumber IN USUAL, nLength IN USUAL, nDecimals IN USUAL, width AS INT, places AS INT) AS STRING
+        VAR result := XSharp.RT.Functions.Str(nNumber, nLength, nDecimals)
+        IF places == 0
+            IF result:Length == 0 .OR. result[0] != c'*'
+                RETURN result:PadLeft(width)
+            ENDIF
+            IF nNumber:IsLong .AND. (INT)nNumber != Int32.MinValue
+                // VFP 9 restarts the integer overflow marker at one asterisk after width six.
+                RETURN IIF(result:Length > 6, result:Substring(6), result)
+            ENDIF
+            RETURN VfpStrFormat.Scientific((REAL8)nNumber, width, 0)
+        ENDIF
+        VAR point := result:Length - places - 1
+        IF point < 1 .OR. result[point] != (CHAR)SetDecimalSep()
+            RETURN VfpStrFormat.Narrow((REAL8)nNumber, width, places)
+        ENDIF
+        RETURN result
+
+    // A clipped RT string has already lost the digits needed for rounding.
+    // Retry from the original number, accounting for a carry into the whole part.
+    INTERNAL STATIC METHOD Narrow(number AS REAL8, width AS INT, decimals AS INT) AS STRING
+        VAR places := decimals
+        VAR magnitude := Math.Abs(number)
+        DO WHILE TRUE
+            VAR format := IIF(places == 0, "0", "0." + String{c'0', places})
+            VAR digits := magnitude:ToString(format, CultureInfo.InvariantCulture)
+            VAR negative := number < 0 .AND. digits:Trim(c'0', c'.'):Length > 0
+            VAR size := digits:Length + IIF(negative, 1, 0)
+            IF size > width .AND. places > 0 .AND. digits[0] == c'0'
+                digits := digits:Substring(1)
+                size--
+            ENDIF
+            IF size <= width
+                IF negative
+                    digits := "-" + digits
+                ENDIF
+                RETURN digits:Replace(c'.', (CHAR)SetDecimalSep()):PadLeft(width)
+            ENDIF
+            IF places == 0
+                EXIT
+            ENDIF
+            places := Math.Max(0, places - (size - width))
+        ENDDO
+        RETURN Scientific(number, width, decimals)
+
+    INTERNAL STATIC METHOD Scientific(number AS REAL8, width AS INT, decimals AS INT) AS STRING
+        // Round at the requested precision plus three guard digits before truncating the mantissa.
+        VAR magnitude := Math.Abs(number)
+        IF magnitude < 1E15
+            magnitude := (REAL8)Math.Round((System.Decimal)magnitude, decimals + 3, MidpointRounding.AwayFromZero)
+        ENDIF
+        // VFP reserves one position for the sign.
+        VAR scientific := magnitude:ToString("E15", CultureInfo.InvariantCulture)
+        VAR exponent := scientific:IndexOf(c'E')
+        IF exponent > 0
+            VAR suffix := "E+" + scientific:Substring(exponent+2):TrimStart(c'0')
+            VAR length := width - suffix:Length - 1
+            IF length >= 2 .AND. length <= exponent
+                RETURN IIF(number < 0, "-", " ") + scientific:Substring(0, length):Replace(c'.', (CHAR)SetDecimalSep()) + suffix
+            ENDIF
+        ENDIF
+        RETURN String{c'*', width}
+END CLASS
 
 /// <include file="VfpDocs.xml" path="Runtimefunctions/strextract/*" />
 [FoxProFunction("STREXTRACT", FoxFunctionCategory.StringAndCharacter, FoxEngine.RuntimeCore, FoxFunctionStatus.Full, FoxCriticality.High)];
@@ -870,14 +991,14 @@ FUNCTION BinToC(nExpression AS USUAL, eFlags := "" AS USUAL) AS STRING
             LOCAL nVal1 AS SByte
             nVal1 := (SByte) (INT) nExpression
             IF !lNoSignToggle
-                nVal1 := (SByte) (nVal1 ^ 0x80)
+                nVal1 := (SByte) _XOR((BYTE) nVal1, 0x80)
             ENDIF
             aBytes := <BYTE>{ (BYTE) nVal1 }
         ELSEIF nSize == 2
             LOCAL nVal2 AS SHORT
             nVal2 := (SHORT) (INT) nExpression
             IF !lNoSignToggle
-                nVal2 := (SHORT) ( (WORD)nVal2 ^ 0x8000)
+                nVal2 := (SHORT) _XOR((WORD) nVal2, 0x8000)
             ENDIF
             aBytes := BitConverter.GetBytes(nVal2)
             IF BitConverter.IsLittleEndian
@@ -887,7 +1008,7 @@ FUNCTION BinToC(nExpression AS USUAL, eFlags := "" AS USUAL) AS STRING
             LOCAL nVal4 AS INT
             nVal4 := (INT) nExpression
             IF !lNoSignToggle
-                nVal4 := (INT) ( (DWORD)nVal4 ^ 0x80000000)
+                nVal4 := (INT) _XOR((DWORD) nVal4, 0x80000000)
             ENDIF
             aBytes := BitConverter.GetBytes(nVal4)
             IF BitConverter.IsLittleEndian
@@ -955,11 +1076,70 @@ FUNCTION BinToC(nExpression AS USUAL, eFlags := "" AS USUAL) AS STRING
     LOCAL nLen := aBytes:Length AS INT
     LOCAL aChars := CHAR[]{nLen} AS CHAR[]
     FOR VAR i := 1 TO nLen
-        aChars[i] := (CHAR) aBytes[i]
+        aChars[i] := VfpByteChars.ToChar(aBytes[i])
     NEXT
 
     RETURN STRING{aChars}
 END FUNCTION
+
+/// <summary>
+/// The characters of a VFP byte string (one character per byte), as CHR(), ASC(), FILETOSTR(), STRCONV(x,5), SYS(2600)
+/// and the DLL calls use them: a byte is the character it is in the Windows code page (0x80 is the euro sign in 1252).
+/// BINTOC(), CTOBIN() and SYS(2600) use it, so that CTOBIN(SYS(2600, nAddress, 4)) and CTOBIN(CHR(128) + ...) give
+/// the bytes back. With a code page that is not single-byte, a byte is the character of the same number.
+/// </summary>
+INTERNAL STATIC CLASS VfpByteChars
+    PRIVATE STATIC _codePage := -1 AS INT
+    PRIVATE STATIC _toChar AS CHAR[]
+    PRIVATE STATIC _toByte AS Dictionary<CHAR, BYTE>
+
+    PRIVATE STATIC METHOD Init() AS VOID
+        LOCAL cp := (INT) XSharp.RuntimeState.WinCodePage AS INT
+        IF cp == 0
+            cp := 1252
+        ENDIF
+        IF cp == _codePage
+            RETURN
+        ENDIF
+        LOCAL enc := NULL AS Encoding
+        TRY
+            enc := Encoding.GetEncoding(cp)
+        CATCH
+            enc := NULL
+        END TRY
+        LOCAL toChar := CHAR[]{256} AS CHAR[]
+        LOCAL toByte := Dictionary<CHAR, BYTE>{} AS Dictionary<CHAR, BYTE>
+        FOR VAR i := 0 TO 255
+            LOCAL c := (CHAR) i AS CHAR
+            IF enc != NULL .AND. enc:IsSingleByte
+                VAR s := enc:GetString(<BYTE>{ (BYTE) i })
+                IF s:Length == 1
+                    c := s[0]
+                ENDIF
+            ENDIF
+            toChar[i + 1] := c
+            IF ! toByte:ContainsKey(c)
+                toByte:Add(c, (BYTE) i)
+            ENDIF
+        NEXT
+        _toChar := toChar
+        _toByte := toByte
+        _codePage := cp
+
+    /// <summary>The character of a byte.</summary>
+    STATIC METHOD ToChar(b AS BYTE) AS CHAR
+        Init()
+        RETURN _toChar[(INT) b + 1]
+
+    /// <summary>The byte of a character; a character that is not in the code page keeps its low byte.</summary>
+    STATIC METHOD ToByte(c AS CHAR) AS BYTE
+        Init()
+        LOCAL b AS BYTE
+        IF _toByte:TryGetValue(c, OUT b)
+            RETURN b
+        ENDIF
+        RETURN (BYTE) _AND((DWORD) c, 0xFF)
+END CLASS
 
 /// <include file="VFPDocs.xml" path="Runtimefunctions/ctobin/*" />
 [FoxProFunction("CTOBIN", FoxFunctionCategory.General, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.Medium)];
@@ -1004,7 +1184,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
     LOCAL aBytes := BYTE[]{nSize} AS BYTE[]
 
     FOR VAR i := 1 TO nMax
-        aBytes[i] := (BYTE) cExpression[i-1]
+        aBytes[i] := VfpByteChars.ToByte(cExpression[i-1])
     NEXT
 
     IF lReverse
@@ -1017,7 +1197,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
             LOCAL nVal1 AS SByte
             nVal1 := (SByte) aBytes[1]
             IF !lNoSignToggle
-                nVal1 := (SByte) (nVal1 ^ 0x80)
+                nVal1 := (SByte) _XOR((BYTE) nVal1, 0x80)
             ENDIF
             RETURN (INT) nVal1
         ELSEIF nSize == 2
@@ -1027,7 +1207,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
             LOCAL nVal2 AS SHORT
             nVal2 := BitConverter.ToInt16(aBytes, 0)
             IF !lNoSignToggle
-                nVal2 := (SHORT) ( (WORD)nVal2 ^ 0x8000)
+                nVal2 := (SHORT) _XOR((WORD) nVal2, 0x8000)
             ENDIF
             RETURN (INT) nVal2
         ELSEIF nSize == 4
@@ -1037,7 +1217,7 @@ FUNCTION CToBin (cExpression AS STRING, cFlags := "" AS USUAL) AS USUAL
             LOCAL nVal4 AS INT
             nVal4 := BitConverter.ToInt32(aBytes, 0)
             IF !lNoSignToggle
-                nVal4 := (INT) ( (DWORD)nVal4 ^ 0x80000000)
+                nVal4 := (INT) _XOR((DWORD) nVal4, 0x80000000)
             ENDIF
             RETURN nVal4
         ELSE // 8 bytes

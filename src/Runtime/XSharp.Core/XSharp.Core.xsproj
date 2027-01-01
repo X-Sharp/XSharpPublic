@@ -119,4 +119,7 @@
     </EmbeddedResource>
   </ItemGroup>
   <Import Project="..\XmlDoc.Props" />
+  <ItemGroup Condition="'$(TargetFramework)' == 'net47'">
+    <Reference Include="System.Transactions" />
+  </ItemGroup>
 </Project>

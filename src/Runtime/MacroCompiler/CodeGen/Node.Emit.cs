@@ -531,6 +531,8 @@ namespace XSharp.MacroCompiler.Syntax
             if (Alias != null)
                 Alias.Emit(ilg);
             Field.Emit(ilg);
+            if (AllowUndeclared != null)
+                AllowUndeclared.Emit(ilg);
             MethodSymbol m = Symbol as MethodSymbol;
             ilg.Emit(OpCodes.Call, m.Method);
             if (!preserve)
@@ -544,8 +546,12 @@ namespace XSharp.MacroCompiler.Syntax
                 Alias.Emit(ilg);
             Field.Emit(ilg);
             ilg.Emit(OpCodes.Ldloc, v.LocalIndex);
+            if (AllowUndeclared != null)
+                AllowUndeclared.Emit(ilg);
             MethodSymbol m;
-            if (Alias != null)
+            if (AllowUndeclared != null)
+                m = Compilation.Get(WellKnownMembers.XSharp_RT_Functions___FieldSetWa2) as MethodSymbol;
+            else if (Alias != null)
                 m = Compilation.Get(WellKnownMembers.XSharp_RT_Functions___FieldSetWa) as MethodSymbol;
             else
                 m = Compilation.Get(WellKnownMembers.XSharp_RT_Functions___FieldSet) as MethodSymbol;

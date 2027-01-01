@@ -17,44 +17,62 @@ PARTIAL CLASS DBFVFP
     PRIVATE _cascade AS VfpCascade
 
     PRIVATE METHOD RunCascade(change AS Func<LOGIC>) AS LOGIC
+        RETURN SELF:RunCascade(change, OUT NULL)
+
+    PRIVATE METHOD RunCascade(change AS Func<LOGIC>, accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
+        IF !SELF:TryEnterOperation(OUT VAR operationGuard)
+            RETURN FALSE
+        ENDIF
+        USING VAR transactionAccess := operationGuard
         VAR session := RuntimeState.DataSession
         VAR previous := session:CurrentWorkareaNO
         VAR implicitTransaction := DbTransactionManager.CurrentLevel == 0
+        LOCAL ending := FALSE AS LOGIC
         TRY
             USING VAR scope := VfpRiScope{}
             VAR cascade := VfpCascade{scope}
             IF implicitTransaction
                 DbTransactionManager.BeginTransaction()
             ENDIF
-            LOCAL accepted := FALSE AS LOGIC
+            LOCAL staged := FALSE AS LOGIC
             TRY
                 cascade:Enlist(SELF)
                 IF !change() .OR. !SELF:GoCold() .OR. !cascade:Apply()
                     RETURN FALSE
                 ENDIF
-                accepted := TRUE
+                staged := TRUE
             FINALLY
                 TRY
-                    cascade:Finish(accepted)
+                    accepted := staged .AND. !implicitTransaction
+                    cascade:Finish(staged)
                 FINALLY
-                    IF implicitTransaction .AND. !accepted
+                    IF implicitTransaction .AND. !staged
                         DbTransactionManager.Rollback()
                     ENDIF
                 END TRY
             END TRY
             IF implicitTransaction
+                ending := TRUE
                 DbTransactionManager.EndTransaction()
             ENDIF
+            accepted := TRUE
             RETURN TRUE
         CATCH ex AS Exception
-            IF implicitTransaction .AND. DbTransactionManager.CurrentLevel > 0
+            IF implicitTransaction .AND. DbTransactionManager.CurrentLevel > 0 .AND. !DbTransactionManager.DecisionPending
                 DbTransactionManager.Rollback()
+            ENDIF
+            IF ending .AND. DbTransactionManager.LastOutcome == DbTransactionOutcome.Committed
+                accepted := TRUE
+                SELF:_bufferTransactionCleanup := DbTransactionManager.CleanupPending
             ENDIF
             SELF:_ReportVfpWriteError(ex, "DBFVFP.Cascade")
             RETURN FALSE
         FINALLY
             session:CurrentWorkareaNO := previous
         END TRY
+
+    PRIVATE _cascadeEdits AS VfpEdits
 
     INTERNAL METHOD BeginCascade(cascade AS VfpCascade) AS VOID
         IF SELF:_cascade != NULL .OR. SELF:ReadOnly .OR. !SELF:GoCold() .OR. !SELF:IsParticipatingInTransaction
@@ -64,21 +82,34 @@ PARTIAL CLASS DBFVFP
             THROW Error{"Nested cascade on " + SELF:FullPath}
         ENDIF
         SELF:_cascade := cascade
+        SELF:_cascadeEdits := SELF:_edits
+        SELF:_edits := NULL
+        SELF:_BufferValid := FALSE
         RETURN
 
     INTERNAL METHOD FinishCascade(accepted AS LOGIC, position AS DWORD) AS VOID
         SELF:_cascade := NULL
+        SELF:_edits := SELF:_cascadeEdits
+        SELF:_cascadeEdits := NULL
+        SELF:_BufferValid := FALSE
         SELF:GetActiveTxnTable(TRUE):FinishOperation(accepted)
-        IF !accepted
+        IF accepted .AND. SELF:HasOtherAreas
+            SELF:PublishRecordChange()
+        ELSEIF !accepted
             SELF:_Hot := FALSE
             SELF:RefreshAfterTransactionChange()
         ENDIF
-        IF SELF:RecNo != position .AND. !SELF:GoTo(position)
+        IF SELF:RecNo != position .AND. !SUPER:GoTo(position)
             THROW Error{"Could not restore cascade position on " + SELF:FullPath}
         ENDIF
         RETURN
 
     INTERNAL METHOD CascadeRecord(record AS DWORD, check AS VfpRiCheck, additional AS List<VfpRiCheck>) AS LOGIC
+        IF SELF:_cascadeEdits != NULL .AND. SELF:_cascadeEdits:Rows:ContainsKey(record)
+            VAR error := Error{"Cascade conflicts with a pending edit in " + SELF:Alias}
+            error:SubCode := 1585u
+            THROW error
+        ENDIF
         IF SELF:Shared .AND. !SELF:_fLocked .AND. !SELF:_Locks:Contains(record) .AND. !SELF:_HasRetainedRecordLock(record, TRUE)
             VAR info := DbLockInfo{}
             info:Method := DbLockInfo.LockMethod.Multiple
@@ -87,7 +118,7 @@ PARTIAL CLASS DBFVFP
                 THROW RddError{TimeoutException{"Cascade record is busy"}, Gencode.EG_LOCK_ERROR, Subcodes.ERDD_WRITE_LOCK}
             ENDIF
             SELF:GetActiveTxnTable(TRUE):AdoptRecordLock(SELF, record)
-            SELF:UnLock(record)
+            SELF:ReleaseLocks(record)
         ENDIF
         IF !SELF:GoTo(record) .OR. !SELF:_readRecord() .OR. !SELF:_isValid .OR. SELF:_Deleted
             THROW Error{"Cascade target changed in " + SELF:FullPath}

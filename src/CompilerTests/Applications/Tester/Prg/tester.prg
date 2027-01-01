@@ -1,33 +1,15 @@
-procedure main()
-    Child():setter(1)
-    ? Child():getter()
-
-    Child():exportedField := 2
-    ? Child():exportedField
-    wait
-return
-
-
-class Child from Parent
-endclass
-
-
-class Parent
-exported:
-    inline class method initClass()
-        ::classField := 0
-        ::exportedField := 0
-    return
-
-    inline class method getter()
-    return ::classField
-
-    inline class method setter(n)
-        ::classField := n
-    return
-
-    class var exportedField
-
-hidden:
-    class var classField
-endclass
+#define FOO 2
+#define BAR 1
+function start as Void
+local x as long
+#if FOO == 2
+    x := 42
+#elif FOO == BAR
+    x := 43
+#elif BAR == 1
+    x := 44
+#else
+    x := 46
+#endif
+? x
+RETURN

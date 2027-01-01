@@ -268,13 +268,25 @@ BEGIN NAMESPACE XSharp.IO
                 BadFileParam(__FUNCTION__, nameof(cFile), 1)
                 RETURN hFile // F_ERROR
             ENDIF
-            IF System.IO.File.Exists(cFile) .AND. oMode:FileMode == FileMode.Create
+            VAR stageRole := IIF(oMode:FileMode == FileMode.Create, XSharp.RDD.JournalPreparation.StageRole(cFile), 0)
+            IF stageRole != 0
+                oMode:FileMode := FileMode.CreateNew
+            ELSEIF System.IO.File.Exists(cFile) .AND. oMode:FileMode == FileMode.Create
                 VAR fi := FileInfo{cFile}
                 IF ! fi:IsReadOnly
                     fi:Attributes := FileAttributes.Normal
                 ENDIF
             ENDIF
             oStream := createManagedFileStream(cFile, oMode)
+            IF stageRole != 0 .AND. oStream != NULL
+                TRY
+                    XSharp.RDD.JournalPreparation.RegisterStage(stageRole, oStream)
+                CATCH failure AS Exception
+                    oStream:Dispose()
+                    SetErrorState(failure)
+                    RETURN F_ERROR
+                END TRY
+            ENDIF
             IF oStream != NULL
                     BEGIN LOCK streams
                         DO WHILE TRUE

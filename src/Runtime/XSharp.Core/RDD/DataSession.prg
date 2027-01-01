@@ -55,20 +55,11 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
      STATIC METHOD Close(session as DataSession) AS VOID
          var old := RuntimeState.SetDataSession(session)
          TRY
-             IF session:TransactionSession != NULL .AND. session:TransactionSession:NeedsShutdown
-                 TRY
-                     IF session:TransactionSession:CleanupPending .AND. !session:TransactionSession:RecoveryPending
-                         session:TransactionSession:RetryCleanup()
-                     ENDIF
-                     session:TransactionSession:RollbackAll()
-                 CATCH ex AS Exception
-                     System.Diagnostics.Debug.WriteLine("Error in RollbackAll during CloseOneSession: "+ex:ToString())
-                     IF session:TransactionSession:NeedsShutdown
-                         RETURN
-                     ENDIF
-                 END TRY
+             IF session:TransactionSession != NULL
+                 session:TransactionSession:Shutdown()
+             ELSE
+                 session:CloseAll()
              ENDIF
-             session:CloseAll()
          CATCH ex as Exception
              System.Diagnostics.Debug.WriteLine("Error in CloseOneSession: "+ex:ToString())
          FINALLY
@@ -155,6 +146,7 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
     #region Properties
     PRIVATE PROPERTY Thread as Thread AUTO
     PRIVATE _cursorPropDefaults AS Dictionary<CursorProperty, OBJECT>
+    PRIVATE _bufferSettings AS Dictionary<XSharp.Set, OBJECT>
     PRIVATE INITONLY _cursorPropLock := OBJECT{} AS OBJECT
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Id/*" />
     PUBLIC PROPERTY Id   AS INT AUTO GET PRIVATE SET
@@ -168,6 +160,24 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
 
     /// <summary>Per-DataSession transaction state.</summary>
     PUBLIC PROPERTY TransactionSession AS DbTransactionSession AUTO
+
+    // Successful reads clear LastRddError. AERROR still needs the last buffered failure.
+    INTERNAL PROPERTY LastBufferError AS Error AUTO
+
+    INTERNAL PROPERTY BufferSettings AS Dictionary<XSharp.Set, OBJECT>
+        GET
+            BEGIN LOCK SELF:_cursorPropLock
+                IF SELF:_bufferSettings == NULL
+                    VAR settings := Dictionary<XSharp.Set, OBJECT>{3}
+                    FOREACH VAR setting IN <XSharp.Set>{Set.MultiLocks, Set.SqlBuffering, Set.AutoIncError}
+                        settings:Add(setting, RuntimeStateDefaultValue(setting))
+                    NEXT
+                    SELF:_bufferSettings := settings
+                ENDIF
+                RETURN SELF:_bufferSettings
+            END LOCK
+        END GET
+    END PROPERTY
 
     PUBLIC METHOD TryGetCursorPropertyDefault(prop AS CursorProperty, val OUT OBJECT) AS LOGIC
         BEGIN LOCK SELF:_cursorPropLock

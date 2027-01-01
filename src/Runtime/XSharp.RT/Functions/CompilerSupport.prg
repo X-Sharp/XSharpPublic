@@ -493,6 +493,19 @@ FUNCTION __MemVarDecl(name AS STRING, _priv AS LOGIC) AS VOID  STRICT
 
 
 /// <exclude />
+FUNCTION __InitLocalsLayout(cache REF LocalLayout, names AS STRING[]) AS LocalLayout STRICT
+    VAR layout := LocalLayout{names}
+    RETURN System.Threading.Interlocked.CompareExchange<LocalLayout>(REF cache, layout, NULL) ?? layout
+
+/// <exclude />
+FUNCTION __LocalsEnterLayout(layout AS LocalLayout, accessor AS Func<INT, LOGIC, USUAL, USUAL>, writable AS LOGIC) AS VOID STRICT
+    XSharp.MemVar.CheckCurrent():EnterLocals(layout, accessor, writable)
+
+/// <exclude />
+FUNCTION __LocalsExit() AS VOID STRICT
+    XSharp.MemVar.CheckCurrent():ExitLocals()
+
+/// <exclude />
 FUNCTION __LocalPut(name AS STRING, uValue IN USUAL) AS VOID STRICT
     XSharp.MemVar.LocalPut(name, uValue)
 

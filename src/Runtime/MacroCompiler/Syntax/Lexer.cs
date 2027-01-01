@@ -257,7 +257,7 @@ namespace XSharp.MacroCompiler
         private static bool IsLetterChar(UnicodeCategory cat)
         {
             // letter-character:
-            //   A Unicode character of classes Lu, Ll, Lt, Lm, Lo, or Nl 
+            //   A Unicode character of classes Lu, Ll, Lt, Lm, Lo, or Nl
             //   A Unicode-escape-sequence representing a character of classes Lu, Ll, Lt, Lm, Lo, or Nl
 
             switch (cat)
@@ -815,6 +815,7 @@ namespace XSharp.MacroCompiler
                                                         HasPPUDCs = true;
                                                         break;
                                                     case TokenType.PP_IFDEF:
+                                                    case TokenType.PP_ELIF:
                                                     case TokenType.PP_IFNDEF:
                                                     case TokenType.PP_ELSE:
                                                     case TokenType.PP_ENDIF:
@@ -1098,7 +1099,7 @@ namespace XSharp.MacroCompiler
                 foreach (var token in tokens)
                 {
                     // Some keywords may have been seen as identifier because they were
-                    // originally in the Preprocessor Channel and for example not on a start 
+                    // originally in the Preprocessor Channel and for example not on a start
                     // of a line or command
                     if (token.Channel == Channel.Default)
                     {

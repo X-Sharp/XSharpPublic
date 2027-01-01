@@ -47,19 +47,8 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
             LOCAL oResult AS OBJECT
             SWITCH nOrdinal
-            CASE DbInfo.DBI_MEMOHANDLE
-                IF ( SELF:_oDbtMemo != NULL .AND. SELF:_oDbtMemo:IsOpen)
-                    oResult := SELF:_oDbtMemo:_hFile
-                ELSE
-                    oResult := IntPtr.Zero
-                ENDIF
-
-            CASE DbInfo.DBI_MEMOSTREAM
-                IF ( SELF:_oDbtMemo != NULL .AND. SELF:_oDbtMemo:IsOpen)
-                    oResult := SELF:_oDbtMemo:_oStream
-                ELSE
-                    oResult := IntPtr.Zero
-                ENDIF
+            CASE DbInfo.DBI_MEMOSTREAM WHEN SELF:_Memo == SELF:_oDbtMemo .AND. !SELF:_oDbtMemo:IsOpen
+                oResult := IntPtr.Zero
             CASE DbInfo.DBI_MEMOEXT
                 IF ( SELF:_oDbtMemo != NULL .AND. SELF:_oDbtMemo:IsOpen)
                     oResult := System.IO.Path.GetExtension(SELF:_oDbtMemo:FileName)

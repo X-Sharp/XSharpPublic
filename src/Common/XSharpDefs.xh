@@ -13,6 +13,13 @@
 #ifndef XSHARPDEFS_XH
 #define XSHARPDEFS_XH
 
+// Give procedural commands (including SELECT, UPDATE and DELETE) and custom overrides priority.
+#ifndef __DIALECT_CORE__
+#ifndef __DIALECT_FOXPRO__
+#include "EmbeddedSql.xh"
+#endif
+#endif
+
 #xcommand ENDTEXT => #endtext
 
 // Common TEXT define for all dialects

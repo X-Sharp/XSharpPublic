@@ -33,30 +33,23 @@ BEGIN NAMESPACE XSharp
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeRead/*" />
         STATIC METHOD SafeRead(SELF oStream AS FileStream, buffer AS BYTE[], length AS LONG) AS LOGIC
-            LOCAL result AS LONG
-            TRY
-                result := oStream:Read(buffer, 0, length)
-            CATCH
-                result := -1
-            END TRY
-            RETURN result == length
+            RETURN TryRead(oStream, buffer, length, OUT VAR count) .AND. count == length
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeRead_2/*" />
         STATIC METHOD SafeRead(SELF oStream AS FileStream, buffer AS BYTE[], length AS LONG, lread OUT LONG) AS LOGIC
-            LOCAL result AS LOGIC
+            RETURN TryRead(oStream, buffer, length, OUT lread)
+
+        INTERNAL STATIC METHOD TryRead(oStream AS Stream, buffer AS BYTE[], length AS LONG, lread OUT LONG) AS LOGIC
             lread := -1
-            Debug.Assert(length >= 0)
             IF length < 0
                 RETURN FALSE
             ENDIF
             TRY
-
                 lread := oStream:Read(buffer, 0, length)
-                result := TRUE
-            CATCH
-                result := FALSE
+                RETURN lread >= 0
+            CATCH failure AS Exception
+                RETURN Failed(oStream, failure)
             END TRY
-            RETURN result
 
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeWriteAt/*" />
@@ -76,40 +69,42 @@ BEGIN NAMESPACE XSharp
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeWrite/*" />
         STATIC METHOD SafeWrite(SELF oStream AS FileStream, buffer AS BYTE[], length AS LONG) AS LOGIC
-            LOCAL result AS LOGIC
+            RETURN TryWrite(oStream, buffer, length)
+
+        INTERNAL STATIC METHOD TryWrite(oStream AS Stream, buffer AS BYTE[], length AS LONG) AS LOGIC
             TRY
                 oStream:Write(buffer, 0, length)
-                result := TRUE
-            CATCH
-                result := FALSE
+                RETURN TRUE
+            CATCH failure AS Exception
+                RETURN Failed(oStream, failure)
             END TRY
-            RETURN result
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeWriteByte/*" />
         STATIC METHOD SafeWriteByte(SELF oStream AS FileStream, b AS BYTE) AS LOGIC
-            LOCAL result AS LOGIC
+            RETURN TryWriteByte(oStream, b)
+
+        INTERNAL STATIC METHOD TryWriteByte(oStream AS Stream, b AS BYTE) AS LOGIC
             TRY
                 oStream:WriteByte(b)
-                result := TRUE
-            CATCH
-                result := FALSE
+                RETURN TRUE
+            CATCH failure AS Exception
+                RETURN Failed(oStream, failure)
             END TRY
-            RETURN result
 
          /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeSetPos/*" />
-         STATIC METHOD SafeSetPos(SELF oStream AS FileStream, offset AS INT64) AS LOGIC
-            LOCAL result AS LOGIC
+        STATIC METHOD SafeSetPos(SELF oStream AS FileStream, offset AS INT64) AS LOGIC
+            RETURN TrySetPos(oStream, offset)
+
+        INTERNAL STATIC METHOD TrySetPos(oStream AS Stream, offset AS INT64) AS LOGIC
+            IF offset < 0
+                RETURN FALSE
+            ENDIF
             TRY
-                Debug.Assert(offset >= 0)
-                IF offset < 0
-                    RETURN FALSE
-                ENDIF
                 oStream:Position := offset
-                result := TRUE
-            CATCH
-                result := FALSE
+                RETURN TRUE
+            CATCH failure AS Exception
+                RETURN Failed(oStream, failure)
             END TRY
-            RETURN result
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeLock/*" />
         STATIC METHOD SafeLock(SELF oStream AS FileStream, offset AS INT64, length AS INT64) AS LOGIC
@@ -151,17 +146,24 @@ BEGIN NAMESPACE XSharp
 
         /// <include file="XSharp.Core.Docs.xml" path="doc/FileStreamExensions.SafeSetLength/*" />
         STATIC METHOD SafeSetLength(SELF oStream AS FileStream, length AS INT64) AS LOGIC
-           LOCAL result AS LOGIC
+            RETURN TrySetLength(oStream, length)
+
+        INTERNAL STATIC METHOD TrySetLength(oStream AS Stream, length AS INT64) AS LOGIC
+            IF length < 0
+                RETURN FALSE
+            ENDIF
             TRY
-                Debug.Assert(length >= 0)
-                IF length < 0
-                    RETURN FALSE
-                ENDIF
                 oStream:SetLength(length)
-                result := TRUE
-            CATCH
-                result := FALSE
+                RETURN TRUE
+            CATCH failure AS Exception
+                RETURN Failed(oStream, failure)
             END TRY
-            RETURN result
+
+        PRIVATE STATIC METHOD Failed(stream AS Stream, failure AS Exception) AS LOGIC
+            // Persist already recorded the underlying file error before wrapping it.
+            IF stream IS XSharp.IO.DbStream .AND. (failure:InnerException == NULL .OR. failure:InnerException != FException())
+                XSharp.IO.File.SetErrorState(failure)
+            ENDIF
+            RETURN FALSE
     END CLASS
 END NAMESPACE

@@ -1,0 +1,108 @@
+[P1][OPTIMIZER] Extend trusted filter candidates beyond DbEval to ordinary work-area navigation, with invalidation across writes, aliases, transactions and settings.
+[P2][OPTIMIZER] Evaluate DELETED() index probes in standalone predicates.
+[P2][SQL] Share CEILING() and SIGN() across dialects. Verify typed NULLs outside FoxPro.
+[P2][SQL] Share CTOT(), GOMONTH(), WEEK(), HOUR(), MINUTE() and SEC() across dialects. Verify nullable arguments.
+[P2][COMPILER] Decide whether strongly typed FoxPro INT arithmetic should widen at signed limits like USUAL and macros. Compiled INT32 locals currently wrap on +1, -1 and multiplication by -1.
+[P2][VFP] Correct runtime CHRTRAN replacement order, BINTOC B/F bytes and flag validation, and one-argument TRANSFORM NULL rendering. Verify through SQL.
+[P2][VFP] Support the sixth STRTRAN() argument for case handling. Verify direct calls, macros and projected widths.
+[P2][SQL] Support temporary, session-scoped, read-only SQL views across dialects without requiring a DBC.
+[P2][VFP] Build a VFP 9 reference matrix for accepted syntax and observable semantics, and mark which behaviors still need runtime verification.
+[P2][RDD] Infer DBFVFP memo index-expression widths from the string operation. LEFT(payload, 10) evaluated at EOF falls back to the four-byte memo pointer width, so SEEK of a longer value can miss. VFP finds the row. Explicit PADR(..., n) supplies the required width.
+[P2][RDD] Investigate DBFVFP Numeric and Float decoding against SQL literals, including cent boundaries, indexed qualification and writes. See README.
+[P3][SELECT] Check scientific-notation literal scales in arithmetic projections. VFP varies the scale with the exponent, while X# infers B(8).
+[P3][SELECT] Verify remaining GROUP BY/HAVING non-MACHINE collation semantics.
+[P2][TESTS] Extend the VFP 9 fixtures to cover gaps in syntax, values, ordering, NULLs, errors, _TALLY and work-area side effects.
+[P2][DOCS] Document embedded SQL support boundaries, optimizer strategies, runtime switches, and the VFP verification process.
+[P3][SELECT] Verify native collation weights and OEM byte ordering across SQL and CDX before changing index formats.
+[P3][SELECT] Investigate a typed representation for VFP numeric overflow markers in cursor cells.
+[P3][CI] Build SQL tests and benchmarks warning-free with the repository compiler and run the embedded SQL suite on relevant pull requests.
+[P3][CI] Schedule extended transaction stress (XSHARP_TXN_STRESS=1), seeded SQL differential tests and resource leak checks.
+[P3][TESTS] Verify mixed X#/VFP access and cross-version database round trips with representative application schemas before releases.
+[P2][OPTIMIZER] Support SQL-owned intermediate row sources without requiring temporary RDD cursors where eligible.
+[P2][OPTIMIZER] Generalize field binding across RDD-backed and SQL-owned row sources.
+[P2][OPTIMIZER] Allow parameterized macro evaluation against SQL-owned row values where eligible.
+[P2][OPTIMIZER] Materialize temporary RDD cursors on demand for expressions requiring work-area evaluation.
+[P2][OPTIMIZER] Evaluate adaptive switching between scans, physical indexes, temporary sorted indexes and hashes.
+[P2][OPTIMIZER] Evaluate sharing compatible index access plans across consumers within a statement.
+[P2][OPTIMIZER] Evaluate covering temporary indexes that can supply projected values without source repositioning.
+[P2][OPTIMIZER] Evaluate exact counting and existence shortcuts using temporary sorted index boundaries.
+[P2][OPTIMIZER] Evaluate combining candidate sets from different index implementations.
+[P2][OPTIMIZER] Add opt-in diagnostics for optimization levels, chosen indexes, candidate and scanned rows, residual checks, joins, subqueries, materialization, runtime costs and reasons for rejecting plans.
+[P2][OPTIMIZER] Evaluate writing SELECT INTO TABLE directly to the staging table while preserving atomic replacement.
+[P2][OPTIMIZER] Reuse identical correlated aggregate result dictionaries across projections.
+[P2][OPTIMIZER] Share correlated aggregate scans on indexed sources when individual index probes cannot help.
+[P2][OPTIMIZER] Optimize exact indexed inequality predicates (<>, != and #) through bitmap and count inversion.
+[P2][OPTIMIZER] Optimize exact indexed NOT BETWEEN predicates through range complements.
+[P2][OPTIMIZER] Reuse projection arrays for ORDER BY keys matching a leading projection subset, preserving TOP ties.
+[P2][OPTIMIZER] Exploit leading-column indexes for eligible multi-column ORDER BY TOP queries.
+[P2][OPTIMIZER] Extend sparse CDX probes to correlated UNION branches in EXISTS predicates.
+[P2][OPTIMIZER] Extend sparse CDX probes to correlated UNION branches in IN predicates.
+[P2][OPTIMIZER] Extend sparse CDX probes to correlated UNION branches in NOT IN predicates, preserving NULL semantics.
+[P2][OPTIMIZER] Reduce intermediate allocations through earlier duplicate elimination in UNION chains.
+[P2][OPTIMIZER] Extend exact index optimizations under SET DELETED ON where record visibility can be established safely.
+[P3][OPTIMIZER] Consider caching plans across statements only if repeated planning costs justify safe invalidation.
+[P3][OPTIMIZER] Evaluate broader cost-based join planning when workloads justify the additional complexity.
+[P3][OPTIMIZER] Evaluate expression-index ordering for compatible ORDER BY queries.
+[P3][OPTIMIZER] Evaluate compound-index ordering for compatible multi-column ORDER BY queries.
+[P2][BENCHMARKS] Measure large, wide and skewed workloads under concurrency, tracking tail latency, allocations, peak memory, temporary I/O and lock contention.
+[P3][CI] Track benchmark trends on stable runners and flag reproducible time or memory regressions.
+[P2][SELECT] Support VFP-style filtered, read-only result cursors over the original table for eligible single-table queries, preserving NOFILTER and READWRITE materialization.
+[P2][SELECT] Spill large standalone ORDER BY results using shared external sorting.
+[P2][SELECT] Spill large TOP candidate and tie buffers while preserving ordering and tie semantics.
+[P2][OPTIMIZER] Spill large source record-number lists and materialized candidate collections.
+[P2][OPTIMIZER] Spill large duplicate-match collections produced by physical index probes.
+[P2][OPTIMIZER] Evaluate spillable candidate bitmaps outside temporary sorted index lookups.
+[P2][OPTIMIZER] Evaluate increasing the size limits for profitable reordered joins.
+[P2][OPTIMIZER] Reuse external sorting across temporary indexes and spillable result buffers.
+[P2][OPTIMIZER] Reclaim or reuse disk space from relocated, truncated and discarded temporary rows.
+[P2][OPTIMIZER] Evaluate streaming final merge output where random index access is unnecessary.
+[P2][OPTIMIZER] Evaluate adaptive hash partitioning and skew handling for large disk-backed hashes.
+[P2][OPTIMIZER] Evaluate page caching beyond the hash root directory and sorted index blocks.
+[P2][OPTIMIZER] Improve temporary index and spill cost estimates using row widths, cardinality and expected reuse.
+[P2][OPTIMIZER] Extend spill diagnostics with resident memory, scratch space, I/O, fallback and resource lifetime statistics.
+[P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
+[P2][BUFFERING] Extend signed RECNO() to native FoxPro calls and macros while preserving the unsigned runtime ABI.
+[P2][BUFFERING] Support updatable local views with key fields, field mappings and update criteria.
+[P2][BUFFERING] Support buffered remote views with provider conflict detection and refresh.
+[P2][BUFFERING] Support CursorAdapter update commands, callbacks and batch submission.
+[P2][BUFFERING] Extend AERROR() to multirow diagnostics and provider-specific error details.
+[P2][BUFFERING] Verify DBC trigger execution order and GETNEXTMODIFIED() trigger suppression beyond built-in rules.
+[P2][BUFFERING] Snapshot Refresh and remaining cursor defaults at open. Setting Refresh to 7 then 19 should leave the first alias at 7.
+[P2][BUFFERING] Match CURSORSETPROP session validation and resets. Refresh 3601 should raise 1469 and preserve the previous setting.
+[P2][BUFFERING] Raise 52 on CURSORGETPROP and CURSORSETPROP for a missing alias. Both currently return .F.
+[P2][BUFFERING] Match nonlogical AutoIncError defaults. CURSORSETPROP("AutoIncError", 2, 0) reports .T. for the session and .F. on a new cursor in VFP, allowing generated keys.
+[P2][SQL] Support explicit-target DELETE alias FROM ... JOIN while retaining the legacy DELETE target JOIN syntax check.
+[P2][BUFFERING] Verify raw record writes against VFP while maintaining the DBFVFP buffer safeguards.
+[P2][BUFFERING] Support APPEND MEMO FROM on buffered tables. VFP appends text and marks the field changed. X# BLOBImport rejects buffered writes with 1593.
+[P2][VFP] Reject USE of the same shared table in another area without AGAIN (3). Keep explicit AGAIN and native DbUseArea behavior.
+[P2][VFP] Match error 111 on REPLACE through a NOUPDATE alias. X# rejects the write with RDD error 1125.
+[P2][VFP] Report error 12 when APPEND FROM checks a FOR expression referencing a source-only field on the destination. X# reports 1022.
+[P2][VFP] Leave the target at EOF when a DBF APPEND FROM predicate becomes nonlogical during the scan (1127).
+[P2][VFP] Map missing APPEND FROM files to VFP error 1 in the FoxPro command. Preserve the native DBF open error 1101 for other callers.
+[P2][RDD] Limit the X# APPEND FROM ... RECORD n extension to one row. Workarea.Trans also uses n as the row count. VFP rejects the clause (36).
+[P2][BUFFERING] Measure shared append overhead with MULTILOCKS ON and many open aliases before adding a pending-append lookup.
+[P2][BUFFERING] Measure large SELECT snapshots and evaluate shared submitted readers with per-source edits.
+[P2][BUFFERING] Merge sparse buffered key changes with CDX traversal for large ordered tables.
+[P2][BUFFERING] Measure candidate-key validation for large edit sets and evaluate a private key lookup.
+[P2][BUFFERING] Reduce memory use for large memo and binary edits while preserving conflict detection.
+[P2][BUFFERING] Measure repeated GETNEXTMODIFIED() enumeration and partial submission of large append batches.
+[P2][TXN][X#] Phase 3 - Support opt-in automatic enlistment of DBFVFP data sessions in Transaction.Current.
+[P2][TXN][X#] Phase 4 - Support distributed transactions through MSDTC with durable two-phase commit and recovery.
+[P2][TXN][X#] Support sequential async/await transaction flow with safe data session transfer.
+[P2][TXN][X#] Support explicit enlistment in detached CommittableTransaction instances.
+[P2][TXN][X#] Support RepeatableRead isolation across DBFVFP transaction statements.
+[P2][TXN][X#] Support Serializable isolation with phantom protection and default TransactionScope compatibility.
+[P2][TXN][X#] Support Snapshot isolation for DBFVFP transactions.
+[P2][TXN][X#] Support independent RequiresNew transactions and suppressed execution within an enlisted data session.
+[P2][TXN][X#] Support multiple DBFVFP data sessions participating in the same .NET transaction.
+[P3][TXN][X#] Investigate safe local transaction nesting within System.Transactions enlistments.
+[P3][TXN][X#] Investigate parallel transactional work across independently owned data sessions.
+[P3][TXN][X#] Extend explicit MAKETRANSACTABLE() support to DBF, DBFFPT and DBFCDX while preserving existing behavior by default.
+[P3][TXN][X#] Investigate transactional DBFDBT memo storage and DBFNTX index overlays.
+[P3][TXN] Replay archived journals from every supported release on both .NET targets when released builds exist.
+[P3][TXN] Validate durable transactions under machine power interruption and storage write-cache failures.
+[P2][SQL][RDD] Support ALTER and DROP on classic free tables once the RDD can verify ownership, locks, file formats and safe recovery.
+[P2][RDD] Support durable schema changes for classic DBF drivers, including DBT companions and schema streams.
+[P2][SQL][RDD] Preserve and rebuild structural and external indexes during classic table schema changes.
+[P2][DBC] Support simultaneous databases with the same filename in different directories.
+[P2][DBC] Make database containers, persistent local views and associated database functionality available to other dialects.

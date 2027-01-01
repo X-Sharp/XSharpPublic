@@ -21,7 +21,7 @@ USING System.Linq
 //define LOGGING := FALSE
 BEGIN NAMESPACE XSharp.RDD.CDX
 
-    INTERNAL PARTIAL SEALED CLASS CdxTag
+    INTERNAL PARTIAL SEALED CLASS CdxTag IMPLEMENTS IRecordKeyChange
         // Methods for updating (adding, inserting, deleting) keys into indices
         PRIVATE METHOD _UpdateError(ex AS Exception, strFunction AS STRING, strMessage AS STRING) AS VOID
             SELF:RDD:_dbfError(ERDD.CREATE_ORDER, Gencode.EG_CORRUPTION, strFunction, strMessage+" for "+SELF:FileName+" "+SELF:OrderName )
@@ -45,6 +45,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 #endif
                 SELF:OrderBag:SetPage(oLeaf)
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.NewLeafPage","Could not allocate Leaf page")
             END TRY
@@ -69,6 +71,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                 #endif
                 SELF:OrderBag:SetPage(oBranch)
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.NewBranchPage","Could not alPagelocate Branch page")
             END TRY
@@ -142,6 +146,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDDO
 
 
+            CATCH AS RddError
+                THROW
             CATCH ex AS Exception
                 SELF:_UpdateError(ex,"CdxTag.DoAction","Error performing action "+action:ToString())
 
@@ -163,7 +169,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF oParent == NULL .AND. oPage == Stack:Root:Page
                // Then this was the top level leaf page. So the tag has no keys anymore is empty now
                 oPage:SetEmptyRoot()
-                SELF:OrderBag:FlushPages()
+                SELF:OrderBag:SavePages()
                 SELF:ClearStack()
                 RETURN CdxAction.Ok
             ENDIF
@@ -797,6 +803,46 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             RETURN FALSE
 
+        PRIVATE _originalKey AS RddKeyData
+        PRIVATE _removedKey AS LOGIC
+        PRIVATE _insertedKey AS LOGIC
+
+        PUBLIC METHOD CompleteKeyChange(saved AS LOGIC) AS VOID
+            IF saved
+                SELF:_newvalue:CopyTo(SELF:_currentvalue)
+            ELSEIF SELF:_removedKey .OR. SELF:_insertedKey
+                IF SELF:Shared
+                    SELF:Xlock()
+                ENDIF
+                TRY
+                    VAR inverse := CdxTransactionKeyChange{}{RecordNumber := SELF:_newvalue:Recno, ;
+                        OldKey := SELF:_newvalue:Key, NewKey := SELF:_originalKey:Key}
+                    SELF:ApplyRecordedKeyChange(inverse, SELF:_insertedKey, SELF:_removedKey)
+                    IF !SELF:OrderBag:SavePages()
+                        SELF:_oRdd:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, SELF:FileName)
+                    ENDIF
+                FINALLY
+                    IF SELF:Shared
+                        SELF:UnLock()
+                    ENDIF
+                END TRY
+            ENDIF
+            IF !saved
+                SELF:_originalKey:CopyTo(SELF:_currentvalue)
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD LocateUniqueInsert(key AS BYTE[], record AS DWORD) AS DWORD
+            // VFP UNIQUE retains the first owner, regardless of record number.
+            VAR fox := !SELF:Candidate .AND. SELF:_oRdd IS DBFVFP .AND. RuntimeState.Dialect == XSharpDialect.FoxPro
+            VAR owner := SELF:_locate(key, SELF:_keySize, SearchMode.Left, SELF:_rootPage, IIF(fox, 0u, record))
+            IF fox .AND. owner == 0
+                // A left search past the end stops on the last key. Resolve
+                // the insertion slot the same way as for a regular tag.
+                SELF:_locateKey(key, SELF:_keySize, SearchMode.Right, record)
+            ENDIF
+            RETURN owner
+
         INTERNAL METHOD _keyUpdate(recordNo AS DWORD , lNewRecord AS LOGIC ) AS LOGIC
             TRY
                 IF SELF:Shared
@@ -823,6 +869,15 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         changed := SELF:__Compare(SELF:_newvalue:Key, SELF:_currentvalue:Key, SELF:_keySize,recordNo, recordNo) != 0
                     ENDIF
                 ENDIF
+                VAR track := (lNewRecord .OR. changed) .AND. (!(SELF:_oRdd IS DBFVFP) .OR. !transactional)
+                IF track
+                    SELF:_removedKey := FALSE
+                    SELF:_insertedKey := FALSE
+                    // Locating a duplicate or the end of the tree can replace the current key.
+                    SELF:_originalKey ??= RddKeyData{SELF:_keySize}
+                    SELF:_currentvalue:CopyTo(SELF:_originalKey)
+                    SELF:_oRdd:TrackKeyChange(SELF)
+                ENDIF
                 LOCAL oldTxnKey := NULL AS BYTE[]
                 LOCAL newTxnKey := NULL AS BYTE[]
                 IF transactional .AND. (lNewRecord .OR. changed)
@@ -845,6 +900,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                                 VAR pos  := SELF:Stack:Top:Pos
                                 Debug.Assert(page IS CdxLeafPage)
                                 SELF:DoAction(CdxAction.DeleteKey(page, pos))
+                                SELF:_removedKey := TRUE
                             ENDIF
                         ELSE
                             IF !SELF:Unique .AND. !SELF:_Conditional .AND. !SELF:Custom
@@ -859,11 +915,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     // new record or changed record, so insert the new key in the tree
                     SELF:ClearStack()
                     IF SELF:Unique
-                        IF SELF:_locate(SELF:_newvalue:Key, SELF:_keySize, SearchMode.Left, SELF:_rootPage,recordNo)  == 0
+                        IF SELF:LocateUniqueInsert(SELF:_newvalue:Key, recordNo) == 0
                             VAR page := SELF:Stack:Top:Page
                             VAR pos  := SELF:Stack:Top:Pos
                             Debug.Assert(page IS CdxLeafPage)
                             SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
+                            SELF:_insertedKey := TRUE
                         ELSE
                             SELF:ClearStack()
                         ENDIF
@@ -874,6 +931,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                             VAR pos  := SELF:Stack:Top:Pos
                             Debug.Assert(page IS CdxLeafPage)
                             SELF:DoAction(CdxAction.InsertKey(page, pos, SELF:_newvalue:Recno, SELF:_newvalue:Key))
+                            SELF:_insertedKey := TRUE
                         ELSE
                            _DebOut32("DBFCDX Could not find the location to insert new key for record "+recordNo:ToString())
                             RETURN FALSE
@@ -888,7 +946,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF oldTxnKey != NULL .OR. newTxnKey != NULL
                     SELF:RecordKeyChange(recordNo, oldTxnKey, newTxnKey)
                 ENDIF
-                SELF:_newvalue:CopyTo(SELF:_currentvalue)
+                IF !track
+                    SELF:_newvalue:CopyTo(SELF:_currentvalue)
+                ENDIF
                 RETURN TRUE
             FINALLY
                 IF SELF:Shared

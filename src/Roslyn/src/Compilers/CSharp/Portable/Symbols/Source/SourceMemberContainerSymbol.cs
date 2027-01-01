@@ -4969,6 +4969,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
                     // membersAndInitializers is already computed. no point to continue.
                     return;
                 }
+#if XSHARP
+                if (XsSkipMember(m))
+                {
+                    continue;
+                }
+#endif
 
                 bool reportMisplacedGlobalCode = !m.HasErrors;
 

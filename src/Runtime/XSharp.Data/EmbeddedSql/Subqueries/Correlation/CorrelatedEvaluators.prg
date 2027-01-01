@@ -1,0 +1,306 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.Linq
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL CLASS SqlCorrelatedKeyProbe
+    PRIVATE INITONLY _plans AS IList<SqlExpressionPlan>
+    PRIVATE INITONLY _key AS USUAL[]
+
+    INTERNAL CONSTRUCTOR(plans AS IList<SqlExpressionPlan>)
+        SELF:_plans := plans
+        SELF:_key := USUAL[]{plans:Count}
+        RETURN
+
+    INTERNAL METHOD EvaluateProbeKey(hasNullKey OUT LOGIC, stopOnNull := TRUE AS LOGIC) AS USUAL[]
+        hasNullKey := FALSE
+        VAR probeKey := SELF:_key
+        FOR LOCAL keyIndex := 1 AS INT TO SELF:_plans:Count
+            VAR value := SELF:_plans[keyIndex - 1]:Value()
+            probeKey[keyIndex] := value
+            IF value:IsNull
+                hasNullKey := TRUE
+                IF stopOnNull
+                    EXIT
+                ENDIF
+            ENDIF
+        NEXT
+        RETURN probeKey
+
+END CLASS
+
+INTERNAL CLASS SqlCorrelatedScalarMemo
+    INTERNAL ValidatedScope AS SqlCorrelationScope
+    INTERNAL CanShortcutNull AS LOGIC
+    INTERNAL NullKeyValue AS USUAL
+    PRIVATE _values AS SqlHashMap<USUAL>
+    PRIVATE INITONLY _allowNullKeyComponents AS LOGIC
+    PRIVATE _probe AS SqlCorrelatedKeyProbe
+
+    INTERNAL CONSTRUCTOR(outerValuePlans AS IList<SqlExpressionPlan>, allowNullKeyComponents := FALSE AS LOGIC)
+        SELF:_values := SqlHashMap<USUAL>{SqlScalarRows{}}
+        SELF:_allowNullKeyComponents := allowNullKeyComponents
+        SELF:_probe := SqlCorrelatedKeyProbe{outerValuePlans}
+        RETURN
+
+    INTERNAL METHOD TryGetValue(probeKey OUT USUAL[], value OUT USUAL) AS LOGIC
+        probeKey := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull, !SELF:_allowNullKeyComponents)
+        IF hasNull .AND. !SELF:_allowNullKeyComponents
+            // A partial key must never be stored, even when the query runs.
+            probeKey := NULL
+            value := SELF:NullKeyValue
+            IF !SELF:CanShortcutNull
+                RETURN FALSE
+            ENDIF
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarNullKeys)
+            RETURN TRUE
+        ENDIF
+        IF !SELF:_values:TryGetValue(probeKey, OUT value)
+            // Only misses outlive this lookup and can become dictionary keys.
+            probeKey := (USUAL[])probeKey:Clone()
+            RETURN FALSE
+        ENDIF
+        System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.CorrelatedScalarCacheHits)
+        RETURN TRUE
+
+    INTERNAL METHOD StoreValue(probeKey AS USUAL[], value AS USUAL) AS VOID
+        IF probeKey != NULL
+            SELF:_values[probeKey] := value
+        ENDIF
+        RETURN
+END CLASS
+
+INTERNAL INTERFACE ISqlQuantifiedLookup
+    METHOD TryGetBucket(bucket OUT SqlMembershipBucket) AS LOGIC
+END INTERFACE
+
+INTERNAL CLASS SqlCorrelatedInEvaluator IMPLEMENTS ISqlMembership, ISqlQuantifiedLookup
+    PRIVATE _probe AS SqlCorrelatedKeyProbe
+    PRIVATE _buckets AS SqlHashMap<SqlMembershipBucket>
+    PRIVATE _branches AS ISqlMembership[]
+
+    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, buckets AS SqlHashMap<SqlMembershipBucket>)
+        SELF:_probe := probe
+        SELF:_buckets := buckets
+        RETURN
+
+    INTERNAL CONSTRUCTOR(branches AS ISqlMembership[])
+        SELF:_branches := branches
+        RETURN
+
+    PUBLIC METHOD TryGetBucket(bucket OUT SqlMembershipBucket) AS LOGIC
+        VAR probeKey := SELF:_probe:EvaluateProbeKey(OUT VAR hasNullKey)
+        IF hasNullKey
+            bucket := NULL
+            RETURN FALSE
+        ENDIF
+        RETURN SELF:_buckets:TryGetValue(probeKey, OUT bucket)
+
+    PUBLIC METHOD Evaluate(candidate AS USUAL, negated AS LOGIC) AS SqlTriState
+        IF SELF:_branches != NULL
+            LOCAL unknown := FALSE AS LOGIC
+            FOREACH VAR branch IN SELF:_branches
+                VAR result := branch:Evaluate(candidate, FALSE)
+                IF result == SqlTriState.True
+                    RETURN SqlExpressionPlan.MembershipResult(TRUE, FALSE, negated)
+                ENDIF
+                unknown := unknown .OR. result == SqlTriState.Unknown
+            NEXT
+            RETURN SqlExpressionPlan.MembershipResult(FALSE, unknown, negated)
+        ENDIF
+
+        IF !SELF:TryGetBucket(OUT VAR bucket)
+            // A NULL correlation component or missing key means the inner query returned 0 rows.
+            RETURN IIF(negated, SqlTriState.True, SqlTriState.False)
+        ENDIF
+        RETURN bucket:Evaluate(candidate, negated)
+END CLASS
+
+INTERNAL CLASS SqlCorrelatedExistsEvaluator
+    PRIVATE _keys AS SqlKeySet
+    PRIVATE _probe AS SqlCorrelatedKeyProbe
+    PRIVATE _alwaysTrue AS LOGIC
+    PRIVATE _branches AS SqlCorrelatedExistsEvaluator[]
+
+    INTERNAL CONSTRUCTOR(keys AS SqlKeySet, probe AS SqlCorrelatedKeyProbe)
+        SELF:_keys := keys
+        SELF:_probe := probe
+        RETURN
+
+    INTERNAL CONSTRUCTOR(alwaysTrue AS LOGIC)
+        SELF:_alwaysTrue := alwaysTrue
+        RETURN
+
+    INTERNAL CONSTRUCTOR(branches AS SqlCorrelatedExistsEvaluator[])
+        SELF:_branches := branches
+        RETURN
+
+    INTERNAL METHOD HasRows() AS LOGIC
+        IF SELF:_alwaysTrue
+            RETURN TRUE
+        ENDIF
+        IF SELF:_branches != NULL
+            FOR LOCAL i := 1 AS INT TO SELF:_branches:Length
+                IF SELF:_branches[i]:HasRows()
+                    RETURN TRUE
+                ENDIF
+            NEXT
+            RETURN FALSE
+        ENDIF
+        IF SELF:_probe == NULL
+            RETURN FALSE
+        ENDIF
+        VAR key := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull)
+        RETURN !hasNull .AND. SELF:_keys:Contains(key)
+END CLASS
+
+INTERNAL CLASS SqlCorrelatedScalarEvaluator
+    PRIVATE _probe AS SqlCorrelatedKeyProbe
+    PRIVATE _values AS SqlHashMap<USUAL>
+    PRIVATE _multiRowKeys AS SqlKeySet
+    PRIVATE _defaultValue AS USUAL
+    PRIVATE _alwaysProducesRow AS LOGIC
+    PRIVATE _isStatic AS LOGIC
+    PRIVATE _staticHasRow AS LOGIC
+    PRIVATE _staticValue AS USUAL
+    PRIVATE _staticMultiRow AS LOGIC
+    PRIVATE _branches AS SqlCorrelatedScalarEvaluator[]
+    PRIVATE _deduplicateValues AS LOGIC
+    PRIVATE _mergedField AS SqlFieldDefinition
+    INTERNAL PROPERTY IsCardinalitySafe AS LOGIC AUTO
+
+    INTERNAL CONSTRUCTOR(probe AS SqlCorrelatedKeyProbe, values AS SqlHashMap<USUAL>, ;
+        multiRowKeys AS SqlKeySet, defaultValue AS USUAL, isCardinalitySafe AS LOGIC, ;
+        alwaysProducesRow := FALSE AS LOGIC)
+        SELF:_probe := probe
+        SELF:_values := values
+        SELF:_multiRowKeys := multiRowKeys
+        SELF:_defaultValue := defaultValue
+        SELF:_alwaysProducesRow := alwaysProducesRow
+        SELF:IsCardinalitySafe := isCardinalitySafe
+        RETURN
+
+    INTERNAL CONSTRUCTOR(staticHasRow AS LOGIC, staticValue AS USUAL, staticMultiRow AS LOGIC)
+        SELF:_isStatic := TRUE
+        SELF:_staticHasRow := staticHasRow
+        SELF:_staticValue := staticValue
+        SELF:_staticMultiRow := staticMultiRow
+        SELF:IsCardinalitySafe := !staticMultiRow
+        RETURN
+
+    INTERNAL CONSTRUCTOR(branches AS SqlCorrelatedScalarEvaluator[], deduplicateValues AS LOGIC, mergedField AS SqlFieldDefinition)
+        SELF:_branches := branches
+        SELF:_deduplicateValues := deduplicateValues
+        SELF:_mergedField := mergedField
+        SELF:IsCardinalitySafe := FALSE
+        RETURN
+
+    INTERNAL METHOD TryEvaluateBranch(hasRow OUT LOGIC, value OUT USUAL, isMultiRow OUT LOGIC) AS VOID
+        IF SELF:_isStatic
+            hasRow := SELF:_staticHasRow
+            value := SELF:_staticValue
+            isMultiRow := SELF:_staticMultiRow
+            RETURN
+        ENDIF
+        VAR key := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull)
+        IF hasNull
+            isMultiRow := FALSE
+            hasRow := SELF:_alwaysProducesRow
+            value := SELF:_defaultValue
+            RETURN
+        ENDIF
+        IF SELF:_multiRowKeys != NULL .AND. SELF:_multiRowKeys:Contains(key)
+            isMultiRow := TRUE
+            hasRow := TRUE
+            value := SELF:_defaultValue
+            RETURN
+        ENDIF
+        isMultiRow := FALSE
+        IF SELF:_values:TryGetValue(key, OUT value)
+            hasRow := TRUE
+            RETURN
+        ENDIF
+        hasRow := SELF:_alwaysProducesRow
+        value := SELF:_defaultValue
+        RETURN
+
+    INTERNAL METHOD CheckCardinality() AS VOID
+        IF SELF:_branches != NULL
+            SELF:Evaluate()
+            RETURN
+        ENDIF
+        IF SELF:_isStatic
+            IF SELF:_staticMultiRow
+                THROW SqlErrors.MultipleScalarRows()
+            ENDIF
+            RETURN
+        ENDIF
+        IF SELF:_multiRowKeys == NULL
+            RETURN
+        ENDIF
+        VAR key := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull)
+        IF !hasNull .AND. SELF:_multiRowKeys:Contains(key)
+            THROW SqlErrors.MultipleScalarRows()
+        ENDIF
+        RETURN
+
+    INTERNAL METHOD Evaluate() AS USUAL
+        IF SELF:_branches != NULL
+            LOCAL hasMatch := FALSE AS LOGIC
+            LOCAL matchedValue := SqlValue.NullValue AS USUAL
+            FOR LOCAL i := 1 AS INT TO SELF:_branches:Length
+                SELF:_branches[i]:TryEvaluateBranch(OUT VAR branchHasRow, OUT VAR branchValue, OUT VAR branchMultiRow)
+                IF branchMultiRow
+                    THROW SqlErrors.MultipleScalarRows()
+                ENDIF
+                IF branchHasRow
+                    branchValue := SqlSelectProjection.UnionValue(branchValue, SELF:_mergedField)
+                    IF !hasMatch
+                        hasMatch := TRUE
+                        matchedValue := branchValue
+                    ELSEIF !SELF:_deduplicateValues .OR. !SqlEqualityValueComparer.Instance:Equals(matchedValue, branchValue)
+                        THROW SqlErrors.MultipleScalarRows()
+                    ENDIF
+                ENDIF
+            NEXT
+            IF !hasMatch
+                RETURN SqlValue.NullValue
+            ENDIF
+            RETURN matchedValue
+        ENDIF
+
+        IF SELF:_isStatic
+            IF SELF:_staticMultiRow
+                THROW SqlErrors.MultipleScalarRows()
+            ENDIF
+            RETURN IIF(SELF:_staticHasRow, SELF:_staticValue, SqlValue.NullValue)
+        ENDIF
+
+        VAR key := SELF:_probe:EvaluateProbeKey(OUT VAR hasNull)
+        IF hasNull
+            RETURN SELF:_defaultValue
+        ENDIF
+        IF SELF:_multiRowKeys != NULL .AND. SELF:_multiRowKeys:Contains(key)
+            THROW SqlErrors.MultipleScalarRows()
+        ENDIF
+        IF SELF:_values:TryGetValue(key, OUT VAR val)
+            RETURN val
+        ENDIF
+        RETURN SELF:_defaultValue
+END CLASS
+
+END NAMESPACE

@@ -173,25 +173,36 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         internal IList<PragmaOption> PragmaOptions { get; set; } = null;
         internal IList<NullableDirectiveTriviaSyntax> PragmaNullables { get; set; } = null;
 
-        private ConcurrentDictionary<MCA.CSharpSyntaxNode, (bool, List<Symbol>)> specialFoxProFunctions;
-
-        internal bool RegisterSpecialFoxProFunction(MCA.CSharpSyntaxNode node, bool writeAccess, List<Symbol> locals)
+        internal sealed class CallerLocals
         {
-            if (specialFoxProFunctions == null)
-                specialFoxProFunctions = new ConcurrentDictionary<MCA.CSharpSyntaxNode, (bool, List<Symbol>)>();
-            return specialFoxProFunctions.TryAdd(node, new(writeAccess, locals));
+            internal readonly bool WriteAccess;
+            internal readonly List<Symbol> Symbols;
+            internal MCA.Symbols.LocalSymbol Accessor;
+            internal MCA.Symbols.LocalSymbol Layout;
+
+            internal CallerLocals(bool writeAccess, List<Symbol> symbols)
+            {
+                WriteAccess = writeAccess;
+                Symbols = symbols;
+            }
         }
-        internal bool GetLocalsForFunction(MCA.CSharpSyntaxNode node, out bool writeAccess, out List<Symbol> locals)
+
+        private ConcurrentDictionary<MCA.CSharpSyntaxNode, CallerLocals> localsForFunctions;
+
+        internal bool RegisterLocalsForFunction(MCA.CSharpSyntaxNode node, bool writeAccess, List<Symbol> locals)
+        {
+            var calls = System.Threading.LazyInitializer.EnsureInitialized(ref localsForFunctions);
+            return calls.TryAdd(node, new(writeAccess, locals));
+        }
+
+        internal bool HasCallerLocals => localsForFunctions != null;
+
+        internal bool GetLocalsForFunction(MCA.CSharpSyntaxNode node, out CallerLocals locals, bool remove)
         {
             locals = null;
-            writeAccess = false;
-            var found = false;
-            if (specialFoxProFunctions != null)
-            {
-                found = specialFoxProFunctions.TryRemove(node, out var element);
-                (writeAccess, locals) = element;
-            }
-            return found;
+            return localsForFunctions != null && (remove
+                ? localsForFunctions.TryRemove(node, out locals)
+                : localsForFunctions.TryGetValue(node, out locals));
         }
         public bool HasPCall
         {
@@ -370,13 +381,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax
         internal IList<PragmaOption> PragmaOptions => internalUnit.PragmaOptions;
         internal IList<InternalSyntax.NullableDirectiveTriviaSyntax> PragmaNullables => internalUnit.PragmaNullables;
 
-        internal bool RegisterSpecialFoxProFunction(MCA.CSharpSyntaxNode node, bool writeAccess, List<Symbol> locals)
+        internal bool RegisterLocalsForFunction(MCA.CSharpSyntaxNode node, bool writeAccess, List<Symbol> locals)
         {
-            return internalUnit.RegisterSpecialFoxProFunction(node, writeAccess, locals);
+            return internalUnit.RegisterLocalsForFunction(node, writeAccess, locals);
         }
-        internal bool GetLocalsForFunction(MCA.CSharpSyntaxNode node, out bool writeAccess, out List<Symbol> locals)
+        internal bool HasCallerLocals => internalUnit.HasCallerLocals;
+        internal bool GetLocalsForFunction(MCA.CSharpSyntaxNode node, out InternalSyntax.CompilationUnitSyntax.CallerLocals locals, bool remove = true)
         {
-            return internalUnit.GetLocalsForFunction(node, out writeAccess, out locals);
+            return internalUnit.GetLocalsForFunction(node, out locals, remove);
         }
     }
 }

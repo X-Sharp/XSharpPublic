@@ -197,6 +197,13 @@ IntelliSense hints in VFP: nothing is checked and an omitted parameter is `.F.`.
 parameter is `0`, an object parameter must have that class) or not know them (VFP type names, VFP class names, COM
 interfaces), so the exporter writes `AS USUAL` instead.
 
+#### `m.` on declared parameters
+
+VFP accepts the `m.` prefix on declared parameters: `PROCEDURE Foo( m.tnX, m.tcY )`, `LPARAMETERS m.tnX`,
+`PARAMETERS m.tnX`. X# does not: in a parameter list it is a syntax error, and `PARAMETERS m.tnX` compiles but leaves
+`tnX` empty. The exporter removes the prefix in these declarations (continued lines included); `m.name` in the code
+itself is kept.
+
 #### DLL functions (DECLARE ... IN)
 
 VFP declares DLL functions with a `DECLARE ... IN` statement that runs inside the code. X# only accepts `DECLARE` at

@@ -27,7 +27,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
 #endregion
     PROTECT _Extension      := ".DBF" AS STRING
-    PROTECT _oStream        AS FileStream
+    PROTECT _oStream        AS XSharp.IO.DbStream
+    INTERNAL FileLockVersion AS INT64
     PROTECT _RelInfoPending AS DbRelInfo
 
     PROTECT _Header			AS DbfHeader
@@ -79,7 +80,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECT PROPERTY IsOpen AS LOGIC GET SELF:_hFile != F_ERROR
     PROTECT PROPERTY HasMemo AS LOGIC GET SELF:_HasMemo
     NEW PROTECT PROPERTY Memo AS BaseMemo GET (BaseMemo) SELF:_Memo
-    INTERNAL PROPERTY Stream AS FileStream GET SELF:_oStream
+    INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET SELF:_oStream
+    INTERNAL PROPERTY MemoStream AS XSharp.IO.DbStream GET (SELF:_Memo ASTYPE AbstractMemo)?:_oStream
 
 #ifdef INPUTBUFFER
     INTERNAL _inBuffer AS InputBuffer
@@ -87,8 +89,11 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     INTERNAL _recordList AS RecordList
 
+    // Private appends participate in navigation only. Storage uses _RecCount.
+    INTERNAL VIRTUAL PROPERTY NavigationCount AS DWORD GET SELF:_RecCount
+
     INTERNAL METHOD _CheckEofBof() AS VOID
-        VAR nRecs := SELF:_RecCount
+        VAR nRecs := SELF:NavigationCount
         IF nRecs == 0
             SELF:_SetEOF(TRUE)
             SELF:_SetBOF(TRUE)
@@ -115,7 +120,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             SELF:EoF := lNewValue
             IF lNewValue
                 Array.Copy(SELF:_BlankBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
-                SELF:_RecNo := SELF:_RecCount+1
+                SELF:_RecNo := SELF:NavigationCount+1
             ENDIF
         ENDIF
 
@@ -160,7 +165,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD GoTop() AS LOGIC
         IF SELF:IsOpen
             BEGIN LOCK SELF
-                SELF:GoTo( 1 )
+                IF !SELF:GoTo( 1 )
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top := TRUE
                 SELF:_Bottom := FALSE
                 SELF:_BufferValid := FALSE
@@ -176,7 +183,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     OVERRIDE METHOD GoBottom() AS LOGIC
         IF SELF:IsOpen
             BEGIN LOCK SELF
-                SELF:GoTo( SELF:RecCount )
+                IF !SELF:GoTo( SELF:RecCount )
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top := FALSE
                 SELF:_Bottom := TRUE
                 SELF:_BufferValid := FALSE
@@ -193,14 +202,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF SELF:IsOpen
             BEGIN LOCK SELF
                 // Validate any pending change
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 SELF:_Top    := FALSE
                 SELF:_Bottom := FALSE
                 // On Shared env, it can be correct to guess that some changes have been made
                 IF SELF:Shared .AND. nRec > SELF:_RecCount
                     SELF:_RecCount := SELF:_calculateRecCount()
                 ENDIF
-                VAR nCount := SELF:_RecCount
+                VAR nCount := SELF:NavigationCount
                 IF nRec == UInt32.MaxValue  // -1
                     nRec := 0
                 ENDIF
@@ -227,7 +238,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     SELF:_SetBOF(nCount == 0)
                     SELF:_isValid := FALSE
                 ENDIF
-                IF SELF:_Relations:Count != 0
+                IF SELF:_Relations:Count != 0 .AND. !SELF:EvalProbe
                     SELF:SyncChildren()
                 ENDIF
                 SELF:_CheckEofBof()
@@ -271,7 +282,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD Skip(nToSkip AS INT) AS LOGIC
         LOCAL result := FALSE AS LOGIC
-        SELF:ForceRel()
+        IF !SELF:ForceRel() .OR. (SELF:IsHot .AND. !SELF:GoCold())
+            RETURN FALSE
+        ENDIF
         IF SELF:IsOpen
             IF nToSkip != 0 .OR. !( SELF:_fLocked .OR. SELF:_Locks:Contains( SELF:RecNo ) ) .OR. !SELF:_BufferValid
                 SELF:_Top := FALSE
@@ -287,11 +300,13 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 // We reached the top ?
                 IF result
                     IF ( nToSkip < 0 ) .AND. SELF:_BoF
-                        SELF:GoTop()
+                        IF !SELF:GoTop()
+                            RETURN FALSE
+                        ENDIF
                         SELF:BoF := TRUE
                     ENDIF
                     // when we land at EOF then do not reset the EOF flag
-                    IF nToSkip < 0 .AND. SELF:RecNo < SELF:_RecCount
+                    IF nToSkip < 0 .AND. SELF:RecNo < SELF:NavigationCount
                         SELF:_SetEOF(FALSE)
                     ELSEIF nToSkip > 0
                         SELF:BoF := FALSE
@@ -312,7 +327,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // Refresh current Recno
             LOCAL currentBof := SELF:BoF AS LOGIC
             LOCAL currentEof := SELF:EoF AS LOGIC
-            SELF:GoTo( SELF:_RecNo )
+            isOK := SELF:GoTo( SELF:_RecNo )
             SELF:_SetBOF(currentBof)
             SELF:_SetEOF(currentEof)
         ELSE
@@ -321,7 +336,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 isOK := SELF:GoTo( SELF:_RecNo + nToSkip )
             ELSE
                 isOK := SELF:GoTo( 1 )
-                SELF:_SetBOF(TRUE)
+                IF isOK
+                    SELF:_SetBOF(TRUE)
+                ENDIF
             ENDIF
         ENDIF
         SELF:_CheckEofBof()
@@ -334,6 +351,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN SELF:_AppendRecord(lReleaseLock, NULL)
 
     PROTECTED METHOD _AppendRecord(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>) AS LOGIC
+        RETURN SELF:_AppendRecord(lReleaseLock, supplied, NULL)
+
+    INTERNAL METHOD _AppendRecord(lReleaseLock AS LOGIC, supplied AS System.Predicate<INT>, reserved AS BYTE[]) AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
         IF SELF:IsOpen
             IF !SELF:_CheckReadOnlyWrite()
@@ -354,6 +374,11 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     ENDIF
                     IF isOK
                         VAR nCount := SELF:_calculateRecCount()+1
+                        // Prepare the record and EOF before reserving keys or advancing counters.
+                        IF !SELF:Shared .AND. !SELF:_oStream:SafeEnsureCapacity(SELF:_getRecordPos((INT64)nCount + 1) + 1)
+                            SELF:_dbfError(FException(), ERDD.CREATE_FILE, Gencode.EG_CREATE)
+                            RETURN FALSE
+                        ENDIF
                         LOCAL indexWrite := NULL AS IDisposable
                         TRY
                             LOCAL stagedBuffer := NULL AS BYTE[]
@@ -361,7 +386,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                             LOCAL prepared := FALSE AS LOGIC
                             TRY
                                 indexWrite := SELF:_BeginAppendIndexWrite()
-                                stagedBuffer := SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
+                                stagedBuffer := reserved ?? SELF:_PrepareAutoIncrementRecord(OUT exhaustedField)
                                 IF exhaustedField == NULL
                                     stagedBuffer := SELF:_ApplyAppendDefaults(stagedBuffer, supplied)
                                     prepared := TRUE
@@ -412,7 +437,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                                 // Now, update state
                                 SELF:_SetEOF(FALSE)
                                 SELF:BoF            := FALSE
-                                SELF:_Deleted       := FALSE
+                                SELF:_Deleted       := SELF:_RecordBuffer[0] == (BYTE)c'*'
                                 SELF:_BufferValid   := TRUE
                                 SELF:_isValid       := TRUE
                                 SELF:_NewRecord     := TRUE
@@ -421,7 +446,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                                 SELF:_Hot           := TRUE
                             ENDIF
                             // Release the header lock even if a write failed.
-                            IF isOK .AND. (SELF:_HeaderLocked .OR. indexWrite != NULL)
+                            IF isOK .AND. (reserved != NULL .OR. SELF:_HeaderLocked .OR. indexWrite != NULL)
                                 isOK := SELF:GoCold()
                             ENDIF
                             IF isOK
@@ -459,6 +484,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     PROTECTED VIRTUAL METHOD _HasRetainedHeaderLock() AS LOGIC
         RETURN FALSE
 
+    INTERNAL METHOD _SuppliedAutoIncrement(supplied AS Predicate<INT>) AS DbfAutoIncrementColumn
+        IF SELF:_autoIncrementColumns != NULL
+            FOREACH VAR column IN SELF:_autoIncrementColumns
+                IF supplied(column:Ordinal)
+                    RETURN column
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN NULL
+
     PRIVATE METHOD _PrepareAutoIncrementRecord(exhaustedField OUT DbfAutoIncrementColumn) AS BYTE[]
         exhaustedField := NULL
         IF SELF:_autoIncrementColumns == NULL
@@ -469,22 +504,35 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         VAR buffer := SELF:_autoIncrementAppendBuffer
         Array.Copy(SELF:_BlankBuffer, buffer, SELF:_RecordLength)
+        exhaustedField := SELF:_ReserveAutoIncrementValues(buffer)
+        RETURN buffer
+
+    INTERNAL METHOD _ReserveAutoIncrementValues(buffer AS BYTE[]) AS DbfAutoIncrementColumn
         FOREACH VAR column IN SELF:_autoIncrementColumns
             IF !column:ReserveValue(buffer)
-                exhaustedField := column
-                EXIT
+                RETURN column
             ENDIF
         NEXT
-        RETURN buffer
+        RETURN NULL
 
     PROTECTED VIRTUAL METHOD _UpdateRecCount(nCount AS DWORD) AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
+        VAR shrinking := nCount < SELF:_RecCount
         SELF:_RecCount          := nCount
         SELF:_Header:RecCount   := nCount
         SELF:_wasChanged        := TRUE
-        RETURN SELF:_writeHeader()
+        VAR updated := SELF:_writeHeader()
+        // Refresh can cancel an append. Publish increases only after the row is written.
+        IF updated .AND. shrinking .AND. SELF:_storageContext != NULL
+            // The next append calculates the record count from the stream length.
+            IF !SELF:_putEndOfFileMarker()
+                SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF._UpdateRecCount")
+            ENDIF
+            SELF:PublishRecordChange()
+        ENDIF
+        RETURN updated
 
 
     /// <inheritdoc />
@@ -580,7 +628,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDIF
             TRY
                 //? CurrentThreadId, "Start Header UnLock",ProcName(1)
-                _oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+                IF !_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
+                    SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_UNLOCK, Gencode.EG_LOCK_ERROR, "DBF.HeaderLock", FALSE)
+                    RETURN FALSE
+                ENDIF
                 SELF:_HeaderLocked := FALSE
                 //? CurrentThreadId, "Header UnLock", unlocked
             CATCH ex AS Exception
@@ -603,7 +654,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF SELF:Shared
             BEGIN LOCK SELF
                 //? CurrentThreadId, "UnLock", oRecId
-                SELF:GoCold()
+                IF !SELF:GoCold()
+                    RETURN FALSE
+                ENDIF
                 TRY
                     recordNbr := Convert.ToUInt32( oRecId )
                 CATCH ex AS Exception
@@ -735,7 +788,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
         IF SELF:Shared .AND. !SELF:_fLocked
             //
-            SELF:GoCold()
+            IF !SELF:GoCold()
+                RETURN FALSE
+            ENDIF
             IF SELF:_Locks:Count > 0
                 // create a copy of the collection by calling ToArray to avoid a runtime error
                 // because the collection will be changed by the call to _unlockRecord()
@@ -745,6 +800,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 SELF:_Locks:Clear()
             ENDIF
             SELF:_fLocked := SELF:_lockFile()
+            IF SELF:_fLocked
+                SELF:FileLockVersion++
+            ENDIF
 #ifdef INPUTBUFFER
             IF _inBuffer != NULL_OBJECT
                 _inBuffer:Invalidate()
@@ -902,6 +960,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Put the content of a record as raw data
     /// <inheritdoc />
     OVERRIDE METHOD PutRec(aRec AS BYTE[]) AS LOGIC
+        // Raw pointers can refer to blocks scheduled for retirement.
+        IF SELF:HasMemo .AND. SELF:RejectStorageChange("DBF.PutRec")
+            RETURN FALSE
+        ENDIF
         LOCAL isOK := FALSE AS LOGIC
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
@@ -927,7 +989,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD Pack() AS LOGIC
         LOCAL isOK AS LOGIC
-        IF ! SELF:IsOpen
+        IF !SELF:IsOpen .OR. SELF:RejectStorageChange("DBF.Pack")
             RETURN FALSE
         ENDIF
 
@@ -973,8 +1035,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             ENDDO
             //
             SELF:_Hot := FALSE
-            SELF:_UpdateRecCount(nTotal) // writes the reccount to the header as well
-            SELF:Flush()
+            isOK := SELF:_UpdateRecCount(nTotal) .AND. SELF:Flush()
             SELF:_CheckEofBof()
             SELF:ClearRecordList()
             //
@@ -986,7 +1047,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD Zap() AS LOGIC
         LOCAL isOK AS LOGIC
-        IF ! SELF:IsOpen
+        IF !SELF:IsOpen .OR. SELF:RejectStorageChange("DBF.Zap")
             RETURN FALSE
         ENDIF
 
@@ -1002,8 +1063,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF isOK
             SELF:GoTo(0)
             // Zap means, set the RecCount to zero, so any other write with overwrite datas
-            SELF:_UpdateRecCount(0) // writes the reccount to the header as well
-            SELF:Flush()
+            IF !SELF:_UpdateRecCount(0) .OR. !SELF:Flush()
+                RETURN FALSE
+            ENDIF
             SELF:ClearRecordList()
             // Memo File ?
             IF SELF:_HasMemo
@@ -1018,43 +1080,149 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         RETURN isOK
 
-        // Open and Close
+    INTERNAL VIRTUAL METHOD _OpenStream(creating AS LOGIC) AS LOGIC
+        IF SELF:OpenInfo:CursorSource IS DBF VAR source
+            IF !source:CanAttachStorage() .OR. !Object.ReferenceEquals(RuntimeState.Workareas:GetRDD(source:Area), source)
+                SELF:_dbfError(ERDD.OPEN_FILE, Gencode.EG_OPEN, "DBF.Open", "Source work area is no longer available")
+                RETURN FALSE
+            ENDIF
+            SELF:AttachStorage(source)
+            RETURN TRUE
+        ENDIF
+        VAR mode := IIF(creating, (DWORD)FO_EXCLUSIVE, SELF:OpenInfo:FileMode)
+#ifdef INPUTBUFFER
+        mode |= FO_UNBUFFERED
+#endif
+        SELF:_hFile := IIF(creating, FCreate2(SELF:_FileName, mode), FOpen(SELF:_FileName, mode))
+        LOCAL failure AS Exception
+        IF SELF:IsOpen
+            TRY
+                SELF:_oStream := XSharp.IO.DbStream{SELF:_hFile}
+                RETURN TRUE
+            CATCH ex AS Exception
+                // Ownership transfers only after successful construction.
+                FClose(SELF:_hFile)
+                SELF:_hFile := F_ERROR
+                failure := ex
+            END TRY
+        ELSE
+            failure := FException()
+        ENDIF
+        SELF:_dbfError(failure, IIF(creating, ERDD.CREATE_FILE, ERDD.OPEN_FILE), ;
+            IIF(creating, Gencode.EG_CREATE, Gencode.EG_OPEN))
+        RETURN FALSE
+
+    INTERNAL METHOD RequireFileStream(stream := NULL AS XSharp.IO.DbStream) AS FileStream
+        VAR file := (stream ?? SELF:_oStream):GetFileStream()
+        IF file == NULL
+            SELF:_dbfError(FException(), ERDD.CREATE_FILE, Gencode.EG_CREATE)
+        ENDIF
+        RETURN file
+
+    PRIVATE PROTECTED METHOD _CloseStorage(initialized := FALSE AS LOGIC) AS VOID
+        TRY
+            TRY
+                IF SELF:ReleaseStorage()
+                    SELF:_oStream:Dispose()
+                ENDIF
+            FINALLY
+                // During initialization the field list may be only partially populated.
+                IF initialized .AND. SELF:_HasMemo
+                    SELF:CloseMemFile()
+                ELSEIF SELF:_Memo IS AbstractMemo VAR memo .AND. memo:IsOpen
+                    memo:CloseMemFile()
+                ENDIF
+            END TRY
+        FINALLY
+            SELF:_hFile := F_ERROR
+            SELF:_oStream := NULL
+#ifdef INPUTBUFFER
+            SELF:_inBuffer?:Close()
+            SELF:_inBuffer := NULL
+#endif
+        END TRY
+        RETURN
+
     /// <inheritdoc />
+    PRIVATE _keyChanges AS List<IRecordKeyChange>
+    PRIVATE PROTECTED _recordWritten AS LOGIC
+
+    INTERNAL METHOD TrackKeyChange(change AS IRecordKeyChange) AS VOID
+        SELF:_keyChanges ??= List<IRecordKeyChange>{}
+        SELF:_keyChanges:Add(change)
+        RETURN
+
+    PRIVATE PROTECTED METHOD CompleteKeyChanges() AS VOID
+        IF SELF:_keyChanges != NULL .AND. SELF:_keyChanges:Count > 0
+            IF SELF:_recordWritten
+                SELF:_NewRecord := FALSE
+            ENDIF
+            VAR failure := RuntimeState.LastRddError
+            TRY
+                FOR VAR i := SELF:_keyChanges:Count - 1 DOWNTO 0
+                    SELF:_keyChanges[i]:CompleteKeyChange(SELF:_recordWritten)
+                NEXT
+            FINALLY
+                SELF:_keyChanges:Clear()
+                IF failure != NULL
+                    RuntimeState.LastRddError := failure
+                ENDIF
+            END TRY
+        ENDIF
+        RETURN
+
+    // Classic indexed drivers used to retry a failed write while closing the orders.
+    // Retry while all orders are still available and retain the area on persistent failure.
+    PRIVATE PROTECTED METHOD SaveBeforeClose() AS LOGIC
+        SELF:ClosePending := FALSE
+        IF SELF IS DBFVFP .OR. DbStatementReads.RequiresReadErrors(RuntimeState.DataSession)
+            RETURN SELF:GoCold()
+        ENDIF
+        SELF:ClosePending := TRUE
+        IF !SELF:GoCold()
+            VAR failure := RuntimeState.LastRddError
+            IF !(failure IS RddError VAR err) .OR. err:SubCode != (DWORD)Subcodes.ERDD_WRITE
+                RETURN FALSE
+            ENDIF
+            RuntimeState.LastRddError := NULL
+            IF !SELF:GoCold()
+                RuntimeState.LastRddError := failure
+                RETURN FALSE
+            ENDIF
+        ENDIF
+        SELF:ClosePending := FALSE
+        RETURN TRUE
+
     OVERRIDE METHOD Close() 			AS LOGIC
+        RETURN SELF:CloseTable(TRUE)
+
+    // Indexed drivers have already tried to save before closing the orders.
+    PRIVATE PROTECTED METHOD CloseTable(save AS LOGIC) AS LOGIC
         LOCAL isOK := FALSE AS LOGIC
         IF SELF:IsOpen
-            // Validate
-            isOK := SELF:GoCold()
-            //
-            IF isOK
-                SELF:UnLock(0)
-                IF !SELF:_ReadOnly
-                    SELF:Flush()
-                ENDIF
-                IF SELF:_HeaderLocked
-                    SELF:HeaderLock( DbLockMode.UnLock )
-                ENDIF
-            ENDIF
             TRY
-
-                isOK := SUPER:Close() .AND. isOK
-                FClose( SELF:_hFile )
-                IF SELF:_HasMemo
-                    SELF:CloseMemFile()
+                isOK := save .AND. SELF:GoCold()
+                IF isOK
+                    isOK := SELF:UnLock(0)
+                    IF isOK .AND. !SELF:_ReadOnly
+                        isOK := SELF:Flush()
+                    ENDIF
+                    IF SELF:_HeaderLocked
+                        isOK := SELF:HeaderLock(DbLockMode.UnLock) .AND. isOK
+                    ENDIF
                 ENDIF
+            CATCH ex AS Exception WHEN SELF:HasOtherAreas
+                RuntimeState.LastRddError := ex
+                SELF:_CloseStorage(TRUE)
+                RETURN FALSE
+            END TRY
+            TRY
+                isOK := SUPER:Close() .AND. isOK
+                SELF:_CloseStorage(TRUE)
             CATCH ex AS Exception
                 isOK := FALSE
                 SELF:_dbfError(ex, Subcodes.ERDD_CLOSE_FILE,Gencode.EG_CLOSE,  "DBF.Close")
-
             END TRY
-#ifdef INPUTBUFFER
-            IF (_inBuffer != NULL)
-                _inBuffer:Close()
-                _inBuffer := NULL_OBJECT
-            ENDIF
-#endif
-            SELF:_hFile := F_ERROR
-            SELF:_oStream := NULL
         ENDIF
         RETURN isOK
 
@@ -1064,31 +1232,29 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // The end of the file is marked by a single byte, with the end-of-file marker, an OEM code page character value of 26 (0x1A).
         VAR lOffset   := SELF:_getRecordPos(SELF:_RecCount +1)
         // Note FoxPro does not write EOF character for files with 0 records
-        RETURN _oStream:SafeSetPos(lOffset) .AND. _oStream:SafeWriteByte(26) .AND. _oStream:SafeSetLength(lOffset+1)
+        VAR before := IIF(SELF:ActiveEval == NULL, 0L, _oStream:Generation)
+        VAR ok := _oStream:SafeSetPos(lOffset) .AND. _oStream:SafeWriteByte(26) .AND. _oStream:SafeSetLength(lOffset+1)
+        IF ok
+            SELF:ActiveEval?:Written(before, _oStream:Generation, 0)
+        ENDIF
+        RETURN ok
 
 
         // Create a DBF File, based on the DbOpenInfo Structure
         // Write the File Header, and the Fields Header; Create the Memo File if needed
     OVERRIDE METHOD Create(info AS DbOpenInfo) AS LOGIC
-        LOCAL isOK AS LOGIC
-        //
-        isOK := FALSE
+        LOCAL isOK := FALSE AS LOGIC
         IF SELF:_Fields:Length == 0
             RETURN FALSE
         ENDIF
         SELF:SetOpenInfo(info, _Extension, TRUE)
         //
         SELF:_Hot := FALSE
-        //
-#ifdef INPUTBUFFER
-        SELF:_hFile    := FCreate2( SELF:_FileName, FO_EXCLUSIVE | FO_UNBUFFERED)
-#else
-        SELF:_hFile    := FCreate2( SELF:_FileName, FO_EXCLUSIVE)
-#endif
-        // Adjust path to be sure we handle DOS 8 name chars correctly
-        IF SELF:IsOpen
-            SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
-            SELF:_FileName   := _oStream:Name
+        IF !SELF:_OpenStream(TRUE)
+            RETURN FALSE
+        ENDIF
+        TRY
+            SELF:_FileName := SELF:_oStream:FileName
             LOCAL fieldCount :=  SELF:_Fields:Length AS INT
             LOCAL fieldDefSize := fieldCount * DbfField.SIZE AS INT
             LOCAL codePage AS LONG  // Codepage Needed for the DBF header
@@ -1124,35 +1290,31 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // This had been initialized by AddFields()
             SELF:_Header:RecordLen := (WORD) SELF:_RecordLength
             // This will fill the Date and RecCount
-            isOK := SELF:_writeHeader()
+            IF !SELF:_writeHeader()
+                RETURN FALSE
+            ENDIF
             SELF:_wasChanged := TRUE
-            IF isOK
-                SELF:_HeaderLength := SELF:_Header:HeaderLen
-                isOK := SELF:_writeFieldsHeader()
-                IF isOK
-                    SELF:_RecordLength := SELF:_Header:RecordLen
-                    IF SELF:_HasMemo
-                        isOK := SELF:CreateMemFile( info )
-                    ENDIF
-                    SELF:_AllocateBuffers()
-                    // Read fields again so the right column objects are allocated
-                    SELF:_readFieldsHeader()
-                ENDIF
+            SELF:_HeaderLength := SELF:_Header:HeaderLen
+            IF !SELF:_writeFieldsHeader()
+                RETURN FALSE
             ENDIF
+            SELF:_RecordLength := SELF:_Header:RecordLen
+            IF SELF:_HasMemo .AND. !SELF:CreateMemFile(info)
+                RETURN FALSE
+            ENDIF
+            SELF:_AllocateBuffers()
+            // Read fields again so the right column objects are allocated
+            IF !SELF:_readFieldsHeader()
+                SELF:_dbfError(FException(), ERDD.READ, Gencode.EG_READ)
+                RETURN FALSE
+            ENDIF
+            SELF:GoTop()
+            isOK := TRUE
+        FINALLY
             IF !isOK
-                IF SELF:_HasMemo
-                    SELF:CloseMemFile( )
-                ENDIF
-                FClose( SELF:_hFile )
-                SELF:_hFile	:= F_ERROR
-                SELF:_oStream    := NULL
-            ELSE
-                SELF:GoTop()
+                SELF:_CloseStorage()
             ENDIF
-        ELSE
-            VAR ex := FException()
-            SELF:_dbfError( ex, ERDD.CREATE_FILE, XSharp.Gencode.EG_CREATE )
-        ENDIF
+        END TRY
         RETURN isOK
 
 
@@ -1224,45 +1386,66 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     /// <inheritdoc />
     OVERRIDE METHOD Open(info AS XSharp.RDD.Support.DbOpenInfo) AS LOGIC
-        LOCAL isOK AS LOGIC
-        //
-        isOK := FALSE
+        LOCAL isOK := FALSE AS LOGIC
         SELF:SetOpenInfo(info, _Extension, FALSE)
+        // Schema recovery may need to remove even an existing DBF before opening it.
+        IF SELF IS DBFVFP .AND. info:CursorSource == NULL
+            TRY
+                DbSchemaChange.CheckPending(SELF:_FileName)
+            CATCH busy AS System.IO.IOException WHEN (busy:HResult & 65535) == 32 .OR. (busy:HResult & 65535) == 33
+                SELF:_dbfError(busy, Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR)
+                RETURN FALSE
+            CATCH failure AS Exception
+                SELF:_dbfError(failure, Subcodes.ERDD_READ, Gencode.EG_READ)
+                RETURN FALSE
+            END TRY
+        ENDIF
         SELF:_Hot := FALSE
-#ifdef INPUTBUFFER
-        SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode | FO_UNBUFFERED)
-#else
-        SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode)
-#endif
-
-        IF SELF:IsOpen
-            SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
-            isOK := SELF:_readHeader()
-            IF isOK
-                IF SELF:_HasMemo
-                    isOK := SELF:OpenMemFile( info )
-                ENDIF
-                SELF:GoTop()
-                //
-                SELF:_determineCodePage()
-                //
-            ELSE
-                SELF:_dbfError( ERDD.CORRUPT_HEADER, XSharp.Gencode.EG_CORRUPTION )
+        IF !SELF:_OpenStream(FALSE)
+            RETURN FALSE
+        ENDIF
+        TRY
+            IF SELF IS DBFVFP VAR fox .AND. !fox:BeginOpenAccess()
+                RETURN FALSE
             ENDIF
-        ELSE
-            // Error or just FALSE ?
-            isOK := FALSE
-            LOCAL ex := FException() AS Exception
-            SELF:_dbfError( ex, ERDD.OPEN_FILE, XSharp.Gencode.EG_OPEN )
-        ENDIF
-        IF SELF:_Ansi
-            SELF:_lockScheme:Initialize( DbfLockingModel.VoAnsi )
-        ELSE
-            SELF:_lockScheme:Initialize( DbfLockingModel.Clipper52 )
-        ENDIF
-
-        //
+            IF !SELF:_readHeader()
+                SELF:_dbfError( ERDD.CORRUPT_HEADER, XSharp.Gencode.EG_CORRUPTION )
+                RETURN FALSE
+            ENDIF
+            IF SELF:_HasMemo .AND. !SELF:OpenMemFile(info)
+                RETURN FALSE
+            ENDIF
+            IF info:CursorSource IS DBF VAR source
+                // The header can predate an append staged by this session.
+                SELF:_RecCount := source:_RecCount
+                FOR LOCAL index := 1 AS INT TO SELF:FieldCount
+                    VAR field := source:GetField(index)
+                    IF !String.IsNullOrEmpty(field:Alias)
+                        SELF:FieldInfo(index, DbFieldInfo.DBS_ALIAS, field:Alias)
+                        // DBS_ALIAS normalizes the lookup name. Preserve the catalog spelling.
+                        SELF:GetField(index):Alias := field:Alias
+                    ENDIF
+                    IF field:HasProperties
+                        CopyProperties(field:Properties, SELF:GetField(index):Properties)
+                    ENDIF
+                NEXT
+            ENDIF
+            SELF:GoTop()
+            SELF:_determineCodePage()
+            SELF:_lockScheme:Initialize(IIF(SELF:_Ansi, DbfLockingModel.VoAnsi, DbfLockingModel.Clipper52))
+            isOK := TRUE
+        FINALLY
+            IF !isOK
+                SELF:_CloseStorage()
+            ENDIF
+        END TRY
         RETURN isOK
+
+    PRIVATE PROTECTED STATIC METHOD CopyProperties(source AS DatabasePropertyCollection, target AS DatabasePropertyCollection) AS VOID
+        FOREACH VAR item IN source
+            target:Add(item:Key, item:Value)
+        NEXT
+        RETURN
 
         // Read the DBF Header, retrieve RecCount, then read the Fields Header
     PRIVATE METHOD _readHeader() AS LOGIC
@@ -1409,14 +1592,19 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             // Update the number of records
             SELF:_Header:RecCount := SELF:_RecCount
             TRY
+                VAR before := IIF(SELF:ActiveEval == NULL, 0L, _oStream:Generation)
                 ret := SELF:_Header:Write()
-
+                IF ret
+                    SELF:ActiveEval?:Written(before, _oStream:Generation, 0)
+                ENDIF
             CATCH ex AS Exception
                 SELF:_dbfError( ex, ERDD.WRITE, XSharp.Gencode.EG_WRITE )
                 ret := FALSE
             END TRY
-            // Ok, go Cold
-            SELF:_Header:isHot := FALSE
+            // DbfHeader.Write clears the dirty flag only on success.
+            IF !ret
+                SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeHeader", FALSE)
+            ENDIF
         ENDIF
         //
         RETURN ret
@@ -1563,6 +1751,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // Move to the current record, then read the raw Data into the internal RecordBuffer; Set the DELETED Flag
     VIRTUAL PROTECTED METHOD _readRecord() AS LOGIC
         LOCAL isOK AS LOGIC
+        IF SELF:_storageContext != NULL .AND. SELF:HasPendingWriterRecord()
+            SELF:ReadPendingWriterRecord()
+            RETURN TRUE
+        ENDIF
         // Buffer is supposed to be correct
         IF SELF:_BufferValid == TRUE .OR. SELF:EoF .OR. SELF:RecNo > SELF:_RecCount
             RETURN TRUE
@@ -1573,7 +1765,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF  isOK
             var offSet := SELF:_getRecordPos(SELF:_RecNo)
 #ifdef INPUTBUFFER
-            isOK := _inBuffer:Read(offSet  , SELF:_RecordBuffer, SELF:_RecordLength)
+            // An independent shared read cannot reuse read-ahead across publication boundaries.
+            IF SELF:Shared .AND. SELF IS DBFVFP .AND. DbStatementReads.Current(RuntimeState.DataSession) == NULL .AND. ;
+                    Environment.OSVersion:Platform == PlatformID.Win32NT
+                DbReadMetrics.Count(7)
+                isOK := _oStream:SafeReadAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
+            ELSE
+                isOK := _inBuffer:Read(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
+            ENDIF
 #else
             isOK := _oStream:SafeReadAt(offSet , SELF:_RecordBuffer, SELF:_RecordLength)
 #endif
@@ -1601,23 +1800,34 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                 SELF:_wasChanged := TRUE
                 // Write Current Data Buffer
                 VAR offSet  := SELF:_getRecordPos(SELF:_RecNo)
+                VAR before := IIF(SELF:ActiveEval == NULL, 0L, _oStream:Generation)
 #ifdef INPUTBUFFER
-                isOK := _inBuffer:Write(offSet , SELF:_RecordBuffer, SELF:_RecordLength)
+                isOK := _inBuffer:Write(offSet, SELF:_RecordBuffer, SELF:_RecordLength, OUT VAR failure)
+                IF !isOK
+                    // A SELECT can force a pending edit to disk during positioning.
+                    SELF:_dbfError(failure, ERDD.WRITE, Gencode.EG_WRITE, "DBF._writeRecord", ;
+                        DbStatementReads.RequiresReadErrors(RuntimeState.DataSession))
+                ENDIF
 #else
-                isOK :=  _oStream:SafeWriteAt(offSet , SELF:_RecordBuffer)
+                isOK := _oStream:SafeWriteAt(offSet, SELF:_RecordBuffer, SELF:_RecordLength)
 #endif
                 IF isOK
-                    // Write Record
+                    // A subsequent header failure must not undo the keys of a written row.
+                    SELF:_recordWritten := TRUE
+                    SELF:ActiveEval?:Written(before, _oStream:Generation, SELF:_RecNo)
                     TRY
                         // Don't forget to Update Header (nkok: only if changed!)
                         IF SELF:Shared
-                            SELF:_writeHeader()
+                            isOK := SELF:_writeHeader()
                         ENDIF
                     CATCH ex AS Exception
                         SELF:_dbfError( ex, ERDD.WRITE, XSharp.Gencode.EG_WRITE )
                     END TRY
                 ENDIF
             ENDIF
+        ENDIF
+        IF isOK .AND. SELF:_storageContext != NULL
+            SELF:PublishRecordChange()
         ENDIF
         RETURN isOK
 
@@ -1759,33 +1969,45 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         isOK := SELF:GoCold()
 
-        IF isOK .and. SELF:_wasChanged
-            IF SELF:Shared .AND. SELF:Header:isHot
-                locked := SELF:HeaderLock( DbLockMode.Lock )
-                // Another workstation may have added another record, so make sure we update the reccount
-                SELF:_RecCount := SELF:_calculateRecCount()
-                //? SELF:CurrentThreadId, "After CalcReccount"
-            ENDIF
-            IF ! SELF:_Shared
-                SELF:_putEndOfFileMarker()
-            ENDIF
-            //? SELF:CurrentThreadId, "After EOF"
-            IF SELF:Header:isHot
-                SELF:_writeHeader()
-            ENDIF
-            //? SELF:CurrentThreadId, "After writeHeader"
-            IF XSharp.RuntimeState.GetValue<LOGIC>(Set.HardCommit)
-                _oStream:Flush(TRUE)
-            ELSE
-                _oStream:Flush(FALSE)
-            ENDIF
-            //? SELF:CurrentThreadId, "After FFlush"
+        IF !isOK
+            RETURN FALSE
         ENDIF
-        IF SELF:Shared .AND. locked
-            SELF:HeaderLock( DbLockMode.UnLock )
-        ENDIF
-        //
-        IF SELF:HasMemo
+        TRY
+            IF SELF:_wasChanged .OR. SELF:Header:isHot
+                IF SELF:Shared .AND. SELF:Header:isHot
+                    IF !SELF:_HeaderLocked
+                        locked := SELF:HeaderLock(DbLockMode.Lock)
+                        IF !locked
+                            SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_LOCK, Gencode.EG_LOCK_ERROR, "DBF.Flush", FALSE)
+                            RETURN FALSE
+                        ENDIF
+                    ENDIF
+                    SELF:_RecCount := SELF:_calculateRecCount()
+                ENDIF
+                IF !SELF:Shared .AND. !SELF:_putEndOfFileMarker()
+                    SELF:_dbfError(FException(), ERDD.WRITE, Gencode.EG_WRITE, "DBF.Flush", FALSE)
+                    RETURN FALSE
+                ENDIF
+                isOK := SELF:_writeHeader()
+                IF isOK
+                    SELF:_oStream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                ENDIF
+            ENDIF
+        CATCH ex AS IOException
+            SELF:_dbfError(ex, ERDD.WRITE, Gencode.EG_WRITE, "DBF.Flush", FALSE)
+            isOK := FALSE
+        FINALLY
+            IF locked
+                VAR failure := RuntimeState.LastRddError
+                IF !SELF:HeaderLock(DbLockMode.UnLock)
+                    IF !isOK
+                        RuntimeState.LastRddError := failure
+                    ENDIF
+                    isOK := FALSE
+                ENDIF
+            ENDIF
+        END TRY
+        IF isOK .AND. SELF:HasMemo .AND. !(SELF:_Memo IS AbstractMemo VAR memo .AND. !memo:IsOpen)
             isOK := _Memo:Flush()
         ENDIF
         RETURN isOK
@@ -1882,10 +2104,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             IF oColumn != NULL
                 IF oColumn:IsMemo
                     IF SELF:HasMemo
-                        IF _Memo:PutValue(nFldPos, oValue)
-                            // Update the Field Info with the new MemoBlock Position
+                        ret := _Memo:PutValue(nFldPos, oValue) .AND. ;
                             oColumn:PutValue(SELF:Memo:LastWrittenBlockNumber, SELF:_RecordBuffer)
-                        ENDIF
                     ELSE
                         ret := SUPER:PutValue(nFldPos, oValue)
                     ENDIF
@@ -2026,7 +2246,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
 
     /// <inheritdoc />
     OVERRIDE METHOD ChildSync(info AS DbRelInfo) AS LOGIC
-        SELF:GoCold()
+        IF !SELF:GoCold()
+            RETURN FALSE
+        ENDIF
         SELF:_RelInfoPending := info
         SELF:SyncChildren()
         RETURN TRUE
@@ -2124,6 +2346,10 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         LOCAL oResult AS OBJECT
         oResult := NULL
         SWITCH nOrdinal
+        CASE DbInfo.DBI_CURSORSTORAGE
+            IF SELF:CanAttachStorage(oNewValue ASTYPE STRING[])
+                oResult := SELF:StorageIdentity
+            ENDIF
         CASE DbInfo.DBI_ISDBF
             oResult := TRUE
         CASE DbInfo.DBI_CANPUTREC
@@ -2151,9 +2377,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             oResult := SELF:_lockScheme:Offset
 
         CASE DbInfo.DBI_FILEHANDLE
-            oResult := SELF:_hFile
+            IF SELF:IsOpen
+                SELF:RequireFileStream()
+                oResult := SELF:_oStream:FileHandle
+            ELSE
+                oResult := F_ERROR
+            ENDIF
         CASE DbInfo.DBI_FILESTREAM
-            oResult := SELF:_oStream
+            IF SELF:IsOpen
+                oResult := SELF:RequireFileStream()
+            ENDIF
         CASE DbInfo.DBI_FULLPATH
             oResult := SELF:_FileName
         CASE DbInfo.DBI_TABLEEXT
@@ -2181,7 +2414,14 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             oResult := SELF:_fLocked
 
         CASE DbInfo.DBI_MEMOHANDLE
-            oResult := IntPtr.Zero      // Should be handled in the memo subclass
+        CASE DbInfo.DBI_MEMOSTREAM WHEN SELF:_Memo IS AbstractMemo
+            VAR memo := SELF:MemoStream
+            IF memo != NULL
+                VAR file := SELF:RequireFileStream(memo)
+                oResult := IIF(nOrdinal == DbInfo.DBI_MEMOHANDLE, (OBJECT)memo:FileHandle, file)
+            ELSEIF nOrdinal == DbInfo.DBI_MEMOHANDLE
+                oResult := IntPtr.Zero
+            ENDIF
         CASE DbInfo.DBI_MEMOEXT
             oResult := ""               // Should be handled in the memo subclass
         CASE DbInfo.DBI_MEMOBLOCKSIZE
@@ -2518,7 +2758,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         RETURN
 
     OVERRIDE METHOD EvalFilter(oBlock AS ICodeblock) AS LOGIC
-        IF _recordList == NULL
+        IF _recordList == NULL .OR. (SELF:_storageContext != NULL .AND. SELF:HasPendingWriterRecord())
             RETURN (LOGIC) SELF:EvalBlock(oBlock)
         ENDIF
         VAR rli := _recordList.Items[(INT) SELF:RecNo]
@@ -2570,7 +2810,8 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         END GET
     END PROPERTY
 
-    //PROPERTY Exclusive	AS LOGIC GET
+    /// <inheritdoc />
+    OVERRIDE PROPERTY Exclusive AS LOGIC GET SELF:IsOpen .AND. !SELF:Shared
 
     /// <inheritdoc />
     OVERRIDE PROPERTY FieldCount AS LONG GET SELF:_Fields:Length

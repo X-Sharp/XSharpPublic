@@ -535,6 +535,16 @@ FUNCTION TestPreProcessor(sc AS XSharp.Runtime.MacroCompiler) AS VOID
     "RETURN 0",;
     "#endif",;
     "RETURN a+b+c"}),Args(1,2,3), 0, typeof(INT))
+    TestMacro(sc, String.Join(e"\n",<STRING>{;
+    "PARAMETERS a, b, c",;
+    "#define AAA",;
+    "#ifndef AAA",;
+    "RETURN 0",;
+    "#endif",;
+    "RETURN a+b+c"}),Args(1,2,3), 6, typeof(INT))
+    
+    RETURN
+
 
     RETURN
 

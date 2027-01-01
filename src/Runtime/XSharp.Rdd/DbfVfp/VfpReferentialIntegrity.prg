@@ -65,6 +65,9 @@ PARTIAL CLASS DBFVFP
         RETURN IIF(rules:Count == 0, NULL, rules:ToArray())
 
     OVERRIDE METHOD Delete() AS LOGIC
+        IF SELF:_edits != NULL
+            RETURN SELF:BufferChange(0, TRUE)
+        ENDIF
         IF SELF:_cascade == NULL .AND. SELF:_cascadeDelete
             RETURN SELF:RunCascade({ => SELF:DeleteCore() })
         ENDIF
@@ -218,7 +221,7 @@ PARTIAL CLASS DBFVFP
         IF locked
             RETURN tag:HasLiveRiKey(value, TRUE, requireCandidate)
         ENDIF
-        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, FALSE)
+        USING VAR lease := SELF:PublicationGate:OpenAccess(RuntimeState.DataSession, SELF:FullPath, FALSE, SELF)
         RETURN tag:HasLiveRiKey(value, FALSE, requireCandidate, matches)
 
     INTERNAL PROPERTY HasRiRules AS LOGIC GET SELF:_restrictInsert != NULL .OR. SELF:_riUpdates != NULL .OR. SELF:_riDeletes != NULL
@@ -238,9 +241,14 @@ PARTIAL CLASS DBFVFP
             ENDIF
             RETURN ((DbfColumn)SELF:_GetColumn(tag:RiField)):GetValue(buffer)
         ENDIF
+        VAR session := RuntimeState.DataSession
+        // At commit a parked owner's old area can already belong to another table.
+        IF SELF:HasOtherAreas .AND. !Object.ReferenceEquals(session:GetRDD(SELF:Area), SELF)
+            VAR reader := (DBFVFP)SELF:_storageContext:Areas:Find({area => area != SELF})
+            RETURN reader:ReadRiValue(reader:RequireRiTag(tag:OrderName), buffer)
+        ENDIF
         VAR saved := SELF:_ruleBuffer
         VAR validating := SELF:_validatingRule
-        VAR session := RuntimeState.DataSession
         VAR previous := session:CurrentWorkareaNO
         TRY
             SELF:_ruleBuffer := buffer
@@ -455,10 +463,14 @@ PARTIAL CLASS DBFVFP
             RETURN FALSE
         END TRY
         USING VAR lease := scope
-        RETURN SUPER:GoCold()
+        RETURN SELF:GoColdPublication()
 END CLASS
 
     INTERNAL SEALED CLASS VfpRiScope IMPLEMENTS IDisposable
+        // The physical reservation is possible only once DBF.Open has a stream.
+        [ThreadStatic];
+        INTERNAL STATIC CommitOpen AS DbPublicationGate
+
         PRIVATE INITONLY _targets AS Dictionary<STRING, IRdd>
         PRIVATE INITONLY _session AS DataSession
         PRIVATE INITONLY _context AS DbCommitContext
@@ -504,6 +516,15 @@ END CLASS
             FOREACH VAR number IN session:OpenAliases:Values
                 IF session:GetRDD(number) IS DBFVFP VAR fox .AND. ;
                     String.Equals(fox:FullPath, path, StringComparison.OrdinalIgnoreCase)
+                    // A read probe may be followed by a cascade on the same cached target.
+                    IF fox:IsAttachedReader .AND. fox:_storageContext:Writer IS DBFVFP VAR owner
+                        IF Object.ReferenceEquals(session:GetRDD(owner:Area), owner) .OR. waitForPublication
+                            RETURN owner
+                        ENDIF
+                        // Rebind a parked writer while a cascade evaluates its rules and index expressions.
+                        writable := TRUE
+                        EXIT
+                    ENDIF
                     IF !writable .OR. !fox:ReadOnly
                         RETURN fox
                     ENDIF
@@ -514,22 +535,24 @@ END CLASS
                 RETURN readOnlyArea
             ENDIF
             VAR previous := session:CurrentWorkareaNO
-            USING VAR lease := DbPublicationGate.ForPath(path):OpenAccess(session, path, waitForPublication)
+            VAR priorOpen := CommitOpen
+            CommitOpen := IIF(waitForPublication, DbPublicationGate.ForPath(path), NULL)
             TRY
                 IF !CoreDb.UseArea(TRUE, "DBFVFP", path, "_RI" + Guid.NewGuid():ToString("N"):Substring(0, 7), TRUE, !writable)
-                    THROW Error{"Could not open referential integrity table: " + path}
+                    THROW RuntimeState.LastRddError ?? Error{"Could not open referential integrity table: " + path}
                 ENDIF
                 VAR target := (DBFVFP)session:CurrentWorkarea
                 target:IsRiLookup := !writable
                 opened := target:Area
                 RETURN target
             FINALLY
+                CommitOpen := priorOpen
                 session:CurrentWorkareaNO := previous
             END TRY
 
         INTERNAL METHOD RegisterCommitTable(rdd AS DBFVFP) AS VOID
             VAR path := rdd:FullPath
-            SELF:_context:Reserve(path, { => rdd:PublicationGate:ReserveForCommit(SELF:_context, SELF:_session, path) })
+            SELF:_context:Reserve(path, { => rdd:PublicationGate:ReserveForCommit(SELF:_context, SELF:_session, path, rdd) })
             RETURN
 
         INTERNAL METHOD RegisterCommitBag(bag AS CdxOrderBag) AS VOID
@@ -542,7 +565,7 @@ END CLASS
                     bag:AcquireCommitXLock()
                     SELF:_locks:Add(bag)
                 ELSE
-                    bag:AcquireForCommit(SELF:_context)
+                    bag:AcquireForCommit(SELF:_context, NULL)
                 ENDIF
                 // The dependency may have opened while another process was publishing it.
                 bag:RefreshFromCurrentStorage(TRUE)

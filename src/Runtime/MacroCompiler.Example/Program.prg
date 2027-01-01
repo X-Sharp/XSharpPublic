@@ -1,11 +1,11 @@
-using System
+﻿using System
 using System.Collections.Generic
 USING System.Linq
 USING System.Text
 USING XSharp.Runtime
 USING XSharp.MacroCompiler
 global gu := 1.0 as USUAL
-BEGIN NAMESPACE MacroCompilerTest
+BEGIN NAMESPACE MacroCompilerExample
 
     function Start() as void
         SetMacroCompiler(typeof(XSharp.Runtime.MacroCompiler))

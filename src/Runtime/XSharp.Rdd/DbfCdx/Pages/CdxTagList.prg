@@ -106,7 +106,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 LOCAL action := SELF:Add(tag:Header:PageNo, bytes) AS CdxAction
                 IF action:Type == CdxActionType.ExpandRecnos
                     VAR leaves := SELF:GetKeys()
-                    VAR fileSize := (DWORD)_bag:Stream:Length
+                    VAR fileSize := (DWORD)_bag:Length
                     SELF:SetRecordBits(fileSize)
                     SELF:SetKeys(leaves, 0, leaves:Count)
                     action := SELF:Add(tag:Header:PageNo, bytes)

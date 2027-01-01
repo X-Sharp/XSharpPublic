@@ -1,0 +1,263 @@
+﻿//
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING XSharp.Data
+USING XSharp.Parsers
+USING XSharp.Internal
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+USING XSharp.Data.Query
+USING System.Collections.Generic
+USING System.Globalization
+USING System.IO
+USING System.Linq
+USING System.Text
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL PARTIAL STATIC CLASS SqlEngine
+    STATIC METHOD ParseSqlAlter(sCommand AS STRING) AS FoxAlterTableContext
+        VAR parser := SQLParser.FromCommand(sCommand)
+        VAR table := parser:ParseAlterTable()
+        IF table == NULL
+            THROW SqlErrors.Create(SqlErrorCode.SyntaxError, parser:Error + " in command: " + sCommand)
+        ENDIF
+        SqlAutoIncrement.ResolveAutoIncrement(table:ColumnInfo)
+        RETURN table
+
+    STATIC METHOD SqlAlterTable(table AS FoxAlterTableContext) AS LOGIC
+        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
+        VAR publication := SqlTablePublication{}
+        LOCAL oldFile := "" AS STRING
+        LOCAL opened := FALSE AS LOGIC
+        LOCAL targetAlias := "" AS STRING
+
+        TRY
+            IF table == NULL
+                THROW Error{"Invalid ALTER TABLE command"}
+            ENDIF
+            IF !SqlDatabaseAdapter.OpenTable(table:Name, FALSE, OUT targetAlias, OUT opened, TRUE)
+                THROW Error{"Table " + table:Name + " not found"}
+            ENDIF
+
+            VAR oRdd := SqlWorkarea.TryGetRdd(targetAlias)
+            IF oRdd == NULL
+                THROW Error{"Table " + table:Name + " not found"}
+            ENDIF
+            IF DbTransactionManager.IsRddTransactable(oRdd)
+                DbTransactionManager.ThrowIfInTransaction("ALTER TABLE")
+            ENDIF
+            IF SqlCommandPolicy.RequiresFreeTables
+                SqlTableMutation.CheckSchemaTarget(oRdd, TRUE, TRUE)
+            ENDIF
+            LOCAL column := table:ColumnInfo AS FoxColumnContext
+            VAR linkedDbc := ValidateAlterTableLinkedDbc(oRdd)
+            VAR codePage := Convert.ToInt32(oRdd:Info(DBI_CODEPAGE, NULL))
+            VAR tableLevel := table:Mode == FoxAlterMode.AlterTable .OR. table:Key != NULL
+            VAR lookup := IIF(String.IsNullOrEmpty(column:Alias), column:Name, column:Alias)
+            VAR index := IIF(tableLevel, 0, oRdd:FieldIndex(lookup))
+            VAR oldFields := SqlAlterFieldMetadata.CaptureFieldSnapshot(oRdd)
+            VAR newStruct := SqlSchemaTransformation.BuildAlteredTableStructure(table, SqlSchemaReader.Read(oRdd), index)
+            VAR change := SqlSchemaChange{table, newStruct}
+            IF table:Mode == FoxAlterMode.AddColumn .OR. table:Mode == FoxAlterMode.AlterColumn
+                change:Key := SqlConstraints.PrepareKeys(<FoxColumnContext>{column}, Enumerable.Empty<FoxKeyContext>(), FALSE):FirstOrDefault()
+            ENDIF
+            IF String.IsNullOrEmpty(linkedDbc) .AND. change:Key != NULL .AND. ;
+               (change:Key:Primary .OR. change:Key:ParentTable != NULL)
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, "Feature requires a database table")
+            ENDIF
+            VAR registration := IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbTableFileSwap.FindRegistrationByPath(DbcManager.ActiveDatabase, (STRING)oRdd:Info(DBI_FULLPATH, NULL)))
+            IF !String.IsNullOrEmpty(linkedDbc) .AND. registration == NULL
+                THROW Error{"Missing database registration for " + table:Name}
+            ENDIF
+            DbTableFileSwap.CheckRegistration((STRING)oRdd:Info(DBI_FULLPATH, NULL), registration)
+            IF registration != NULL
+                registration:GetData()
+                IF table:Mode == FoxAlterMode.AlterColumn
+                    SqlConstraints.ValidateRelationshipFields(registration, oRdd, oldFields[index], newStruct[index - 1])
+                ENDIF
+            ENDIF
+            IF table:Mode == FoxAlterMode.RenameColumn
+                SqlSchemaTransformation.ValidateRename(oldFields, index, oRdd)
+            ENDIF
+            IF change:Key != NULL
+                SqlConstraints.PrepareAlterKey(change, registration, oRdd)
+            ENDIF
+
+            oldFile := (STRING)oRdd:Info(DBI_FULLPATH, NULL)
+            LOCAL memoExt := (STRING)oRdd:Info(DBI_MEMOEXT, NULL) AS STRING
+            VAR wasTemporary := oRdd:Info(DBI_ISTEMPORARY, NULL) IS LOGIC VAR flag .AND. flag
+            IF String.IsNullOrEmpty(linkedDbc) .AND. !wasTemporary .AND. ;
+               (change:WriteProperties != NULL .OR. table:ChangeDefault .OR. table:ChangeCheck)
+                THROW SqlErrors.Create(SqlErrorCode.DatabaseTableRequired, ;
+                    "CHECK and DEFAULT require a database table or cursor")
+            ENDIF
+
+            VAR recordRules := publication:StageAlter(oldFile, memoExt, oRdd, wasTemporary)
+            USING VAR reservation := DbSchemaChange.ReserveTarget(oldFile)
+            StageAlteredTable(publication:Swap, change, publication:StageAlias, codePage, index)
+            publication:Install(IIF(String.IsNullOrEmpty(linkedDbc), NULL, DbcManager.ActiveDatabase), targetAlias)
+            SyncAlteredTableMetadata(change, targetAlias, oldFile, linkedDbc, index, oldFields, wasTemporary, recordRules)
+            publication:Commit(targetAlias)
+            publication:AreaScope:Restore()
+            RETURN TRUE
+        CATCH failure AS Exception
+            IF publication:Swap?:Committed == TRUE
+                THROW
+            ENDIF
+            publication:Recover("ALTER TABLE", failure, IIF(String.IsNullOrEmpty(targetAlias), table?:Name, targetAlias), opened)
+            // The CDX sort writer wraps candidate violations in ERDD_SORT_END.
+            IF failure IS RddError .AND. failure:GetBaseException() IS Error VAR cause .AND. ;
+               (SqlErrorCode)cause:SubCode == SqlErrorCode.IndexUniquenessViolation
+                THROW cause
+            ENDIF
+            IF failure:GetBaseException() IS IOException VAR io .AND. _AND(io:HResult, 65535) == 32
+                THROW SqlErrors.Create(SqlErrorCode.FileAccessDenied, "File access is denied: " + oldFile)
+            ENDIF
+            THROW
+        END TRY
+
+    PRIVATE STATIC METHOD ValidateAlterTableLinkedDbc(oRdd AS IRdd) AS STRING
+        LOCAL linkedDbc := SqlTableCatalog.GetLinkedCatalogPath(oRdd) AS STRING
+        IF !String.IsNullOrEmpty(linkedDbc)
+            LOCAL activeDbc := DbcManager.ActiveDatabase AS DbcDatabase
+            IF activeDbc == NULL_OBJECT .OR. ;
+               String.Compare(Path.GetFullPath(activeDbc:FileName), Path.GetFullPath(linkedDbc), TRUE) != 0
+                THROW Error{"ALTER TABLE requires the linked DBC to be active: " + linkedDbc}
+            ENDIF
+        ENDIF
+        RETURN linkedDbc
+
+    PRIVATE STATIC METHOD OpenSchemaArea(path AS STRING, aliasName AS STRING, fields AS List<SqlFieldDefinition>) AS LOGIC
+        // Structural expressions can use long field names before the backlink exists.
+        RETURN CoreDb.UseArea(TRUE, SqlDatabaseAdapter.VfpDriver, path, aliasName, FALSE, FALSE, ;
+            { rdd => SqlCursorSchema.ApplyFieldNames(rdd, fields) }, NULL)
+
+    PRIVATE STATIC METHOD StageAlteredTable(fileSwap AS SqlTableFileSwap, ;
+        change AS SqlSchemaChange, tempAlias AS STRING, codePage AS INT, index AS INT) AS VOID
+        VAR table := change:Command
+        VAR newStruct := change:Fields
+        VAR key := change:Key
+        IF !SqlTableFiles.CreateTableFile(fileSwap:NewFile, newStruct, TRUE, tempAlias, FALSE, codePage)
+            THROW Error{"Could not create staged table for ALTER TABLE: " + fileSwap:NewFile}
+        ENDIF
+        SqlSchemaCopy.CopyTableRowsPreservingDeleted(fileSwap:OldFile, fileSwap:NewFile, tempAlias, change, index)
+
+        // Record numbers are preserved identically, so an unaffected structural CDX
+        // remains valid when copied beside the staged DBF and rebuilt.
+        IF File.Exists(fileSwap:OldCdx)
+            SqlTableFileSwap.Check("alter.index", fileSwap:OldFile)
+            IF fileSwap:Durable
+                fileSwap:Preparation:CopyIndex(fileSwap:OldCdx)
+            ELSE
+                File.Copy(fileSwap:OldCdx, fileSwap:NewCdx)
+            ENDIF
+        ENDIF
+        IF File.Exists(fileSwap:NewCdx) .OR. key != NULL
+            IF !OpenSchemaArea(fileSwap:NewFile, tempAlias, newStruct)
+                THROW Error{"Could not open staged CDX for rebuild: " + fileSwap:NewFile}
+            ENDIF
+            TRY
+                VAR staged := SqlWorkarea.GetRddRequired(tempAlias, "ALTER TABLE index")
+                IF change:ReplaceTag .OR. (table:Mode == FoxAlterMode.DropKey .AND. !change:SaveTag)
+                    VAR order := DbOrderInfo{}
+                    order:Order := key:Tag
+                    order:BagName := fileSwap:NewCdx
+                    IF !(staged IS IVfpSchemaIndex VAR schemaIndex) .OR. !schemaIndex:DropStagedKey(order)
+                        SqlWorkarea.ThrowRddError("DROP key", tempAlias)
+                    ENDIF
+                ENDIF
+                IF OrdCount() > 0 .AND. !OrdListRebuild()
+                    THROW Error{"Could not rebuild indexes for altered table: " + table:Name}
+                ENDIF
+                IF key != NULL .AND. table:Mode != FoxAlterMode.DropKey .AND. !String.IsNullOrEmpty(key:Expression)
+                    SqlConstraints.CreateSqlTags(staged, fileSwap:NewFile, List<FoxKeyContext>{} { key })
+                ENDIF
+            FINALLY
+                SqlTableMutation.CloseMutationArea(tempAlias, fileSwap:NewFile)
+            END TRY
+            fileSwap:SyncStagedIndex()
+        ENDIF
+        RETURN
+
+    PRIVATE STATIC METHOD SyncAlteredTableMetadata(change AS SqlSchemaChange, targetAlias AS STRING, ;
+        oldFile AS STRING, linkedDbc AS STRING, index AS LONG, oldFields AS RddFieldInfo[], wasTemporary AS LOGIC, ;
+        recordRules AS DatabasePropertyCollection) AS VOID
+        VAR table := change:Command
+        LOCAL reopen := { => OpenAlteredTable(change, targetAlias, oldFile, oldFields, wasTemporary, index, recordRules) } AS Action
+        IF !String.IsNullOrEmpty(linkedDbc)
+            IF !OpenSchemaArea(oldFile, targetAlias, change:Fields)
+                THROW Error{"Could not reopen altered table: " + targetAlias}
+            ENDIF
+            TRY
+                VAR reopened := SqlWorkarea.GetRddRequired(targetAlias, "altered table")
+                SqlTableCatalog.WriteRelativeBacklink(reopened, linkedDbc)
+            FINALLY
+                SqlTableMutation.CloseMutationArea(targetAlias, oldFile)
+            END TRY
+
+            VAR database := DbcManager.ActiveDatabase
+            VAR registered := DbTableFileSwap.FindRegistrationByPath(database, oldFile)
+            IF registered == NULL
+                THROW Error{"Could not find registration for altered table " + table:Name}
+            ENDIF
+            IF table:Mode == FoxAlterMode.DropColumn
+                DbcManager.ChangeTableFieldRegistration(database, registered:ObjectName, NULL, index, reopen)
+                RETURN
+            ENDIF
+            LOCAL updateRules := NULL AS Action<DatabasePropertyCollection>
+            LOCAL updatePrimary := NULL AS Action<DatabasePropertyCollection>
+            IF table:ChangeDefault .OR. table:ChangeCheck .OR. table:Mode == FoxAlterMode.AlterColumn
+                updateRules := change:UpdateRules
+            ENDIF
+            IF change:Key != NULL .AND. change:Key:Primary
+                updatePrimary := { properties =>
+                    properties:Remove(DatabasePropertyType.PrimaryKey)
+                    IF table:Mode != FoxAlterMode.DropKey
+                        DbcManager.BuildTableCatalogProperties(change:Key:Tag, properties)
+                    ENDIF
+                }
+            ENDIF
+            DbcManager.AlterTableRegistration(database, registered:ObjectName, index, table:NewName, ;
+                updateRules, change:Candidate, change:Relation, change:Retired, reopen, ;
+                IIF(table:Mode == FoxAlterMode.AddColumn, table:ColumnInfo:Alias, NULL), change:WriteProperties, updatePrimary, change:RetiredIndex)
+            RETURN
+        ENDIF
+        reopen()
+        RETURN
+
+    PRIVATE STATIC METHOD OpenAlteredTable(change AS SqlSchemaChange, targetAlias AS STRING, oldFile AS STRING, ;
+        oldFields AS RddFieldInfo[], wasTemporary AS LOGIC, index AS INT, recordRules AS DatabasePropertyCollection) AS VOID
+        VAR table := change:Command
+        VAR column := table:ColumnInfo
+        IF !OpenSchemaArea(oldFile, targetAlias, change:Fields)
+            THROW Error{"Could not reopen altered table with updated metadata: " + targetAlias}
+        ENDIF
+        SqlTableFileSwap.Check("alter.open", oldFile)
+        VAR oRdd := SqlWorkarea.GetRddRequired(targetAlias, "reopened altered table")
+        SqlAlterFieldMetadata.ApplyRestoredFieldMetadata(oRdd, oldFields, wasTemporary, ;
+            IIF(table:Mode == FoxAlterMode.AddColumn, column:Name, NULL), ;
+            IIF(table:Mode == FoxAlterMode.AddColumn, column:Caption, NULL), ;
+            IIF(table:Mode == FoxAlterMode.AddColumn, change:WriteProperties, NULL))
+        IF wasTemporary
+            IF table:Mode == FoxAlterMode.AlterTable
+                recordRules := change:UpdatedRules(recordRules)
+            ELSEIF table:Mode == FoxAlterMode.ModifyColumn .OR. table:Mode == FoxAlterMode.AlterColumn
+                oRdd:GetField(index):Properties := change:UpdatedRules(oldFields[index]:Properties)
+            ELSEIF table:Mode == FoxAlterMode.RenameColumn
+                oRdd:GetField(index):Properties := oldFields[index]:Properties
+            ENDIF
+            IF oRdd IS IDbWriteRules VAR restoredRules
+                restoredRules:RecordRuleProperties := recordRules
+            ENDIF
+            SqlCursorSchema.ApplyFieldNames(oRdd, change:Fields)
+            oRdd:Info(DBI_ISTEMPORARY, TRUE)
+        ENDIF
+        RETURN
+
+END CLASS
+
+END NAMESPACE

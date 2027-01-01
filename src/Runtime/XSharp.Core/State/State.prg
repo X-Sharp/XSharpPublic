@@ -125,7 +125,6 @@ CLASS XSharp.RuntimeState
             // Some values that are not in the dictionary
             RuntimeState.FileException := NULL
             RuntimeState.FileError     := 0
-            RuntimeState.LastRddError  := NULL
 
             SELF:_SetThreadValue<Exception>(Set.Patharray,NULL)
             SELF:_SetThreadValue<BYTE[]>(Set.CollationTable, NULL )
@@ -205,10 +204,21 @@ CLASS XSharp.RuntimeState
             RETURN oValue
         ENDIF
 		RETURN currentState:Value:_SetThreadValue<T>(nSetting, oValue)
+
+    // SET commands and typed access must use the same storage. Runtime initialization
+    // populates thread defaults before a data session can be created.
+    INTERNAL METHOD SettingsFor(nSetting AS XSharp.Set) AS Dictionary<XSharp.Set, OBJECT>
+        IF _dialect == XSharpDialect.FoxPro .AND. _initialState != NULL .AND. ;
+            (nSetting == Set.MultiLocks .OR. nSetting == Set.SqlBuffering .OR. nSetting == Set.AutoIncError)
+            RETURN RuntimeState.DataSession:BufferSettings
+        ENDIF
+        RETURN SELF:oSettings
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)];
 	PRIVATE METHOD _GetThreadValue<T> (nSetting AS XSharp.Set) AS T
-		BEGIN LOCK oSettings
-            IF oSettings:TryGetValue(nSetting, OUT VAR result)
+        VAR settings := SELF:SettingsFor(nSetting)
+        BEGIN LOCK settings
+            IF settings:TryGetValue(nSetting, OUT VAR result)
 				RETURN (T) result
 			ENDIF
 		END LOCK
@@ -216,18 +226,20 @@ CLASS XSharp.RuntimeState
     [MethodImpl(MethodImplOptions.AggressiveInlining)];
 	PRIVATE METHOD _SetThreadValue<T>(nSetting AS XSharp.Set, oValue AS T) AS T
 		LOCAL result AS T
-        BEGIN LOCK oSettings
+        VAR settings := SELF:SettingsFor(nSetting)
+        BEGIN LOCK settings
             LOCAL oResult AS object
-			IF oSettings:TryGetValue(nSetting, OUT oResult)
+            IF settings:TryGetValue(nSetting, OUT oResult)
 				result := (T) oResult
 			ELSE
 				result := DEFAULT(T)
 			ENDIF
-            IF StateChanged != NULL
+            // Avoid invoking application code while reporting or clearing an RDD error.
+            IF StateChanged != NULL .AND. nSetting != Set.LastRddError
                 VAR args := StateChangedEventArgs{} {Setting := nSetting, OldValue := oResult, NewValue := oValue}
                 StateChanged( args )
             ENDIF
-			oSettings[nSetting] := oValue
+            settings[nSetting] := oValue
 		END LOCK
 		RETURN	result
 
@@ -495,7 +507,9 @@ CLASS XSharp.RuntimeState
         SET SetValue<CollationMode>(Set.Intl, value)
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.LastRddError/*" />
-    STATIC PROPERTY LastRddError AS Exception AUTO
+    STATIC PROPERTY LastRddError AS Exception ;
+        GET GetValue<Exception>(Set.LastRddError);
+        SET SetValue<Exception>(Set.LastRddError, value)
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.LastScriptError/*" />
     STATIC PROPERTY LastScriptError AS Exception ;
@@ -528,6 +542,54 @@ CLASS XSharp.RuntimeState
     STATIC PROPERTY NetErr AS LOGIC;
         GET GetValue<LOGIC>(Set.Neterr);
         SET SetValue<LOGIC>(Set.Neterr, value)
+
+    // Keep these options out of the settings copied from the initial thread.
+    PRIVATE _sqlOptimizeTemporaryIndexes := TRUE AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeTemporaryIndexes/*" />
+    PUBLIC STATIC PROPERTY SqlOptimizeTemporaryIndexes AS LOGIC ;
+        GET GetInstance():_sqlOptimizeTemporaryIndexes ;
+        SET GetInstance():_sqlOptimizeTemporaryIndexes := value
+    PRIVATE _sqlOptimizeTemporaryDiskIndexes := TRUE AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeTemporaryDiskIndexes/*" />
+    PUBLIC STATIC PROPERTY SqlOptimizeTemporaryDiskIndexes AS LOGIC ;
+        GET GetInstance():_sqlOptimizeTemporaryDiskIndexes ;
+        SET GetInstance():_sqlOptimizeTemporaryDiskIndexes := value
+
+    PRIVATE _sqlTemporaryIndexMemoryLimit := 16 * 1024 * 1024 AS INT64
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlTemporaryIndexMemoryLimit/*" />
+    PUBLIC STATIC PROPERTY SqlTemporaryIndexMemoryLimit AS INT64 ;
+        GET GetInstance():_sqlTemporaryIndexMemoryLimit ;
+        SET GetInstance():_sqlTemporaryIndexMemoryLimit := ValidateIndexLimit(value)
+
+    PRIVATE _sqlTemporaryIndexDiskLimit := 1024 * 1024 * 1024 AS INT64
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlTemporaryIndexDiskLimit/*" />
+    PUBLIC STATIC PROPERTY SqlTemporaryIndexDiskLimit AS INT64 ;
+        GET GetInstance():_sqlTemporaryIndexDiskLimit ;
+        SET GetInstance():_sqlTemporaryIndexDiskLimit := ValidateIndexLimit(value)
+
+    PRIVATE STATIC METHOD ValidateIndexLimit(bytes AS INT64) AS INT64
+        IF bytes < 0
+            THROW ArgumentOutOfRangeException{nameof(bytes)}
+        ENDIF
+        RETURN bytes
+
+    PRIVATE _sqlTrustExpressionIndexes AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlTrustExpressionIndexes/*" />
+    PUBLIC STATIC PROPERTY SqlTrustExpressionIndexes AS LOGIC ;
+        GET GetInstance():_sqlTrustExpressionIndexes ;
+        SET GetInstance():_sqlTrustExpressionIndexes := value
+
+    PRIVATE _sqlOptimizeExpressionIndexes := TRUE AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeExpressionIndexes/*" />
+    PUBLIC STATIC PROPERTY SqlOptimizeExpressionIndexes AS LOGIC ;
+        GET GetInstance():_sqlOptimizeExpressionIndexes ;
+        SET GetInstance():_sqlOptimizeExpressionIndexes := value
+
+    PRIVATE _xBaseOptimizeImplicitFields AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.XBaseOptimizeImplicitFields/*" />
+    PUBLIC STATIC PROPERTY XBaseOptimizeImplicitFields AS LOGIC ;
+        GET GetInstance():_xBaseOptimizeImplicitFields ;
+        SET GetInstance():_xBaseOptimizeImplicitFields := value
 
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.Optimize/*" />
     STATIC PROPERTY Optimize AS LOGIC ;

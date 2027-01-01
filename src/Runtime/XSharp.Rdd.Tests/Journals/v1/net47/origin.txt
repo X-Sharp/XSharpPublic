@@ -1,0 +1,1 @@
+Target net47, XSharp.Core 3.0.0.0. Preparation 1.0 cleanup, DML 1.0 rollback to ID 1, DDL 1.1 rollback to absent.

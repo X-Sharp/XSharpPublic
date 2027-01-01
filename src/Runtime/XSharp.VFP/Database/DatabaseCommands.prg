@@ -1,4 +1,4 @@
-// DatabaseCommands.prg
+﻿// DatabaseCommands.prg
 //
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
@@ -141,8 +141,7 @@ FUNCTION __VFPAddTable( cFileName AS STRING, cLongName AS STRING ) AS LOGIC
 /// <c>.T.</c> to delete the .DBF file (and companions) from disk after unlinking.
 /// </param>
 /// <param name="lRecycle">
-/// <c>.T.</c> to move the file to the Recycle Bin instead of deleting.
-/// (Currently behaves the same as <paramref name="lDelete"/>.)
+/// <c>.T.</c> requests RECYCLE. X# currently deletes the files permanently, as with <paramref name="lDelete"/>.
 /// </param>
 /// <returns><c>.T.</c> on success; <c>.F.</c> otherwise.</returns>
 FUNCTION __VFPRemoveTable( cName AS STRING, lDelete AS LOGIC, lRecycle AS LOGIC ) AS LOGIC

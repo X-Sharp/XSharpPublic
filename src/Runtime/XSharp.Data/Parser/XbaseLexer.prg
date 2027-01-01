@@ -5,8 +5,14 @@ USING System.Globalization
 
 BEGIN NAMESPACE XSharp.Parsers
 CLASS XBaseLexer INHERIT XLexer
-    CONSTRUCTOR(source AS STRING )
+    PRIVATE _expression AS LOGIC
+
+    CONSTRUCTOR(source AS STRING)
+        SELF(source, FALSE)
+
+    INTERNAL CONSTRUCTOR(source AS STRING, expression AS LOGIC)
         SUPER(source)
+        SELF:_expression := expression
 
     OVERRIDE METHOD NextToken() AS XToken
         LOCAL start AS INT
@@ -60,8 +66,7 @@ CLASS XBaseLexer INHERIT XLexer
                     ENDIF
                 ELSEIF t == XTokenType.ADDROF
                     IF SELF:Expect(c'@')
-                        t := XTokenType.ID
-                        SELF:Consume()
+                        t := IIF(SELF:ExpectIdStart(), XTokenType.ID, XTokenType.ATAT)
                     ENDIF
                 ELSEIF t == XTokenType.DQUOTE
                     t := XTokenType.STRING_CONST
@@ -89,26 +94,15 @@ CLASS XBaseLexer INHERIT XLexer
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
 
                 CASE XTokenType.STRING_CONST
-                    DO WHILE !SELF:Reach(c'"')
-                        NOP
-                    ENDDO
-                    IF !SELF:Expect(c'"')
-                        t := XTokenType.INVALID_STRING_CONST
-                    ENDIF
-                    strValue := SELF:_Source:Substring(start, SELF:_index - start)
-
                 CASE XTokenType.SQUOTE
-                    t := XTokenType.STRING_CONST
-                    DO WHILE !SELF:Reach(c'\'')
-                        NOP
-                    ENDDO
-                    IF !SELF:Expect(c'\'')
-                        t := XTokenType.INVALID_STRING_CONST
-                    ENDIF
+                    VAR delimiter := IIF(t == XTokenType.SQUOTE, c'\'', c'"')
+                    t := IIF(SELF:ScanQuoted(delimiter, SELF:_expression), XTokenType.STRING_CONST, XTokenType.INVALID_STRING_CONST)
                     strValue := SELF:_Source:Substring(start, SELF:_index - start)
 
                 CASE XTokenType.LCURLY
-                    IF SELF:Expect(c'^')
+                    IF SELF:_expression
+                        t := SELF:ScanDate(start, OUT strValue)
+                    ELSEIF SELF:Expect(c'^')
                         t := XTokenType.DATETIME_CONST
                         DO WHILE !SELF:Reach(c'}')
                             NOP
@@ -272,49 +266,13 @@ CLASS XBaseLexer INHERIT XLexer
                         NOP
                     ENDDO
                 CASE XTokenType.DOT
-                    IF SELF:La() >= c'0' .AND. SELF:La() <= c'9'
-                        t := XTokenType.NUMERIC_CONST	// Handle later
-                    ELSEIF SELF:La(2) == c'.'
-                        IF SELF:ExpectAny(c'F', c'f', c'N', c'n')
-                            SELF:Consume()	// eat the closing dot
-                            t := XTokenType.FALSE_CONST
-                        ELSE
-                            IF SELF:ExpectAny(c'T', c't', c'Y', c'y')
-                                SELF:Consume() // eat the closing dot
-                                t := XTokenType.TRUE_CONST
-                            ELSE
-                                IF SELF:Expect(c'.')
-                                    SELF:Consume()// eat the closing dot
-                                    t := XTokenType.ELLIPSIS
-                                ENDIF
-                            ENDIF
+                    t := SELF:ScanDotted(SELF:_expression)
+                    IF t == XTokenType.NUMERIC_CONST
+                        IF !SELF:ScanDecimal(TRUE) .AND. SELF:_expression
+                            t := XTokenType.INVALID_NUMBER
                         ENDIF
-                    ELSE
-                        IF SELF:La(3) == c'.'
-                            IF SELF:ExpectLower("or")
-                                SELF:Consume() // eat the closing dot
-                                t := XTokenType.LOGIC_OR
-                            ENDIF
-                        ELSE
-                            IF SELF:La(4) == c'.'
-                                IF SELF:ExpectLower("and")
-                                    SELF:Consume() // eat the closing dot
-                                    t := XTokenType.LOGIC_AND
-                                ELSE
-                                    IF SELF:ExpectLower("not")
-                                        SELF:Consume()// eat the closing dot
-                                        t := XTokenType.LOGIC_NOT
-                                    ELSE
-                                        IF SELF:ExpectLower("xor")
-                                            SELF:Consume() // eat the closing dot
-                                            t := XTokenType.LOGIC_XOR
-                                        ENDIF
-                                    ENDIF
-                                ENDIF
-                            ENDIF
-                        ENDIF
+                        strValue := SELF:_Source:Substring(start, SELF:_index - start):Replace("_", "")
                     ENDIF
-
                 CASE XTokenType.DOLLAR
                     IF SELF:La() == c'.' .OR. (SELF:La() >= c'0' .AND. SELF:La() <= c'9')
                         t := XTokenType.NUMERIC_CONST
@@ -347,7 +305,7 @@ CLASS XBaseLexer INHERIT XLexer
                         strValue := SELF:_Source:Substring(start, SELF:_index - start)
                     ENDIF
                 CASE XTokenType.POUND
-                    IF SELF:ExpectIdStart()
+                    IF !SELF:_expression .AND. SELF:ExpectIdStart()
                         t := XTokenType.SYMBOL_CONST
                         DO WHILE SELF:ExpectIdChar()
                             NOP
@@ -406,21 +364,9 @@ CLASS XBaseLexer INHERIT XLexer
                             t := XTokenType.INVALID_NUMBER
                         ENDIF
                     ELSE
-                        LOCAL hasExponent := FALSE AS LOGIC
-                        DO WHILE TRUE
-                            IF SELF:ExpectRange(c'0', c'9') .OR. SELF:ExpectAny(c'_', c'.')
-                                LOOP
-                            ENDIF
-                            IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')
-                                hasExponent := TRUE
-                                IF (SELF:La() == c'+' .OR. SELF:La() == c'-') .AND. ;
-                                   SELF:La(2) >= c'0' .AND. SELF:La(2) <= c'9'
-                                    SELF:Consume()
-                                ENDIF
-                                LOOP
-                            ENDIF
-                            EXIT
-                        ENDDO
+                        IF !SELF:ScanDecimal(TRUE) .AND. SELF:_expression
+                            t := XTokenType.INVALID_NUMBER
+                        ENDIF
                         IF SELF:Lb() == c'_'
                             t := XTokenType.INVALID_NUMBER
                         ENDIF

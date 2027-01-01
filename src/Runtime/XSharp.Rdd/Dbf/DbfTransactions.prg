@@ -99,22 +99,16 @@ PARTIAL CLASS DBFCDX
         RETURN SELF:_oStream:SafeUnlock(SELF:_lockScheme:Offset, 1)
 
     INTERNAL METHOD _FindOrOpenBagForCommit(cdxPath AS STRING) AS CdxOrderBag
-        VAR normalized := cdxPath
-        FOREACH VAR bag IN SELF:_indexList:Bags
-            IF String.Equals(bag:FullPath, normalized, StringComparison.OrdinalIgnoreCase)
-                RETURN bag
-            ENDIF
-        NEXT
+        VAR bag := SELF:_indexList:FindByPath(cdxPath)
+        IF bag != NULL .OR. SELF:HasOtherAreas
+            RETURN bag
+        ENDIF
         VAR structuralPath := Path.ChangeExtension(SELF:FileName, CdxOrderBag.GetIndexExtFromDbfExt(SELF:FileName))
-        VAR isStructural := String.Equals(DbTransactionSession.NormalizePath(structuralPath), normalized, StringComparison.OrdinalIgnoreCase)
+        VAR isStructural := String.Equals(DbTransactionSession.NormalizePath(structuralPath), cdxPath, StringComparison.OrdinalIgnoreCase)
         VAR orderInfo := DbOrderInfo{}
         orderInfo:BagName := cdxPath
         IF SELF:_indexList:Add(orderInfo, isStructural)
-            FOREACH VAR bag IN SELF:_indexList:Bags
-                IF String.Equals(bag:FullPath, normalized, StringComparison.OrdinalIgnoreCase)
-                    RETURN bag
-                ENDIF
-            NEXT
+            RETURN SELF:_indexList:FindByPath(cdxPath)
         ENDIF
         RETURN NULL
 
@@ -360,13 +354,17 @@ END CLASS
             VAR normalized := bag:FullPath
             IF !SELF:_cdxOverlays:TryGetValue(normalized, OUT VAR overlay)
                 VAR baseRootVersion := bag:ReadDiskRootVersionDirect(TRUE)
-                VAR streamLen := IIF(bag:Stream != NULL, bag:Stream:Length, 0L)
+                VAR streamLen := bag:Length
                 overlay := CdxTransactionOverlay{normalized, baseRootVersion, streamLen}
                 SELF:_cdxOverlays[normalized] := overlay
             ENDIF
             RETURN overlay
 
         INTERNAL PROPERTY HasRebuiltIndexes AS LOGIC GET SELF:_cdxOverlays:Values:Any({overlay => overlay:Replacement != NULL})
+
+        // Commit can reopen detached indexes only while the writer is standalone.
+        INTERNAL METHOD HasOpenIndexes(indexes AS CdxOrderBagList) AS LOGIC
+            RETURN SELF:_cdxOverlays:Keys:All({path => indexes:FindByPath(path) != NULL})
 
         INTERNAL METHOD StageRebuiltIndex(bag AS CdxOrderBag, stream AS FileStream, level AS INT) AS VOID
             VAR path := bag:FullPath
@@ -380,7 +378,7 @@ END CLASS
             ENDIF
             VAR version := IIF(previous != NULL, previous:BaseRootVersion, bag:ReadDiskRootVersionDirect(TRUE))
             VAR overlay := CdxTransactionOverlay{path, version, stream:Length}
-            overlay:BaseLength := bag:Stream:Length
+            overlay:BaseLength := bag:Length
             overlay:Replacement := stream
             SELF:_cdxOverlays[path] := overlay
             IF SELF:_rebuildStreams == NULL
@@ -388,6 +386,18 @@ END CLASS
             ENDIF
             SELF:_rebuildStreams:Add(stream)
             RETURN
+
+        INTERNAL PROPERTY HasRecordLocks AS LOGIC GET SELF:_lockedRecords:Count != 0
+
+        INTERNAL METHOD RetainedLockOwner(record AS DWORD, fileLock AS LOGIC) AS DBFCDX
+            IF fileLock
+                RETURN SELF:_fileLockOwner
+            ENDIF
+            IF record == 0
+                RETURN SELF:_headerLockOwner
+            ENDIF
+            SELF:_lockedRecords:TryGetValue(record, OUT VAR owner)
+            RETURN owner
 
         INTERNAL METHOD HasRecordLock(recNo AS DWORD) AS LOGIC
             RETURN SELF:_lockedRecords:ContainsKey(recNo)
@@ -444,6 +454,8 @@ END CLASS
                 ENDIF
             NEXT
             RETURN FALSE
+
+        INTERNAL PROPERTY HasParkedOwner AS LOGIC GET SELF:_detachedOwners:Count != 0
 
         INTERNAL METHOD ParkDetachedOwner(rdd AS DBFCDX) AS VOID
             IF rdd != NULL .AND. !SELF:_detachedOwners:Contains(rdd)
@@ -552,9 +564,16 @@ END CLASS
                 THROW Error{"No writable handle available to commit transaction for " + SELF:_canonicalPath}
             ENDIF
             SELF:_preparedRdd := rdd
+            USING VAR access := rdd:PublicationGate:OpenAccess(SELF:_session, SELF:_canonicalPath, TRUE, rdd)
             context:RegisterTarget(SELF:_canonicalPath, rdd)
-            context:Reserve(SELF:_canonicalPath, { => rdd:PublicationGate:ReserveForCommit(context, SELF:_session, SELF:_canonicalPath) })
-            SELF:_journal := DbCommitJournal{}
+            context:Reserve(SELF:_canonicalPath, { => rdd:PublicationGate:ReserveForCommit(context, SELF:_session, SELF:_canonicalPath, rdd) })
+            SELF:_journal := DbCommitJournal{} {Context := context}
+            IF DbTransactionManager.TransactionDurability
+                context:RegisterDurableFile(rdd:Stream:FileStream)
+                IF rdd:Memo IS FPTMemo VAR fpt .AND. fpt:IsOpen
+                    context:RegisterDurableFile(rdd:RequireFileStream(fpt:_oStream), rdd:Stream:FileName)
+                ENDIF
+            ENDIF
             SELF:_isCommitting := TRUE
             TRY
                 IF !rdd:HoldsFileWriteProtection .AND. !SELF:HasFileLock
@@ -571,11 +590,11 @@ END CLASS
                     THROW IOException{"Committed record count changed during transaction: " + SELF:_canonicalPath}
                 ENDIF
                 IF SELF:_levels[0] != NULL .AND. SELF:_levels[0]:AllocatedMemoBlocks:Count > 0
-                    IF !(rdd:Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen .OR. memo:_oStream == NULL
+                    IF !(rdd:Memo IS FPTMemo VAR memo) .OR. !memo:IsOpen
                         THROW IOException{"Could not flush transaction memo file: " + SELF:_canonicalPath}
                     ENDIF
                     DbCommitJournal.Probe("memo.flush", SELF:_canonicalPath)
-                    memo:_oStream:Flush(RuntimeState.GetValue<LOGIC>(Set.HardCommit))
+                    memo:_oStream:Flush(DbTransactionManager.TransactionDurability .OR. RuntimeState.GetValue<LOGIC>(Set.HardCommit))
                 ENDIF
                 FOREACH VAR overlay IN SELF:_cdxOverlays:Values
                     VAR bag := rdd:_FindOrOpenBagForCommit(overlay:CanonicalPath)
@@ -598,7 +617,10 @@ END CLASS
         PRIVATE METHOD PrepareIndex(context AS DbCommitContext, overlay AS CdxTransactionOverlay, bag AS CdxOrderBag) AS VOID
             SELF:_isCommitting := TRUE
             TRY
-                bag:AcquireForCommit(context)
+                IF SELF:_preparedRdd:HasOtherAreas
+                    bag:CheckIndexGeneration()
+                ENDIF
+                bag:AcquireForCommit(context, SELF:_canonicalPath)
                 overlay:PreparedBag := bag
                 bag:PrepareTransactionView(overlay)
             FINALLY
@@ -618,18 +640,29 @@ END CLASS
             TRY
                 VAR sortedRecs := SELF:_stagedRecords:Keys:ToArray()
                 System.Array.Sort(sortedRecs)
+                VAR dbfFile := rdd:Stream:FileStream
+                VAR durable := DbTransactionManager.TransactionDurability
+                IF durable
+                    // Persist one batch of original record images before the first write.
+                    FOREACH VAR recNo IN sortedRecs
+                        SELF:_journal:Capture(dbfFile, rdd:_getRecordPos(recNo), SELF:_stagedRecords[recNo]:Length, FALSE, TRUE)
+                    NEXT
+                    SELF:_journal:Context:SealDurable()
+                ENDIF
                 FOREACH VAR recNo IN sortedRecs
                     VAR bytes := SELF:_stagedRecords[recNo]
-                    SELF:_journal:Capture(rdd:Stream, rdd:_getRecordPos(recNo), bytes:Length)
+                    IF !durable
+                        SELF:_journal:Capture(dbfFile, rdd:_getRecordPos(recNo), bytes:Length)
+                    ENDIF
                     DbCommitJournal.Probe("record", SELF:_canonicalPath)
                     IF !rdd:_WriteCommittedRecordDirect(recNo, bytes)
                         THROW IOException{"Failed to commit DBF record for " + SELF:_canonicalPath}
                     ENDIF
                 NEXT
                 IF SELF:_hasStagedRecCount
-                    SELF:_journal:Capture(rdd:Stream, 0, DbfHeader.SIZE)
+                    SELF:_journal:Capture(dbfFile, 0, DbfHeader.SIZE)
                     VAR eofOffset := rdd:_getRecordPos((INT64)SELF:_stagedRecCount + 1)
-                    SELF:_journal:Capture(rdd:Stream, eofOffset, Math.Max((INT64)1, rdd:Stream:Length - eofOffset))
+                    SELF:_journal:Capture(dbfFile, eofOffset, Math.Max((INT64)1, rdd:Stream:Length - eofOffset))
                     DbCommitJournal.Probe("header", SELF:_canonicalPath)
                     IF !rdd:_CommitRecCountAndEofDirect(SELF:_stagedRecCount)
                         THROW IOException{"Failed to commit DBF record count for " + SELF:_canonicalPath}
@@ -653,7 +686,8 @@ END CLASS
                     SELF:_journal:Restore()
                     SELF:_preparedRdd:ReloadAfterFailedPublication()
                     FOREACH VAR overlay IN SELF:_cdxOverlays:Values
-                        overlay:PreparedBag:RefreshFromCurrentStorage()
+                        overlay:PreparedBag:RefreshFromCurrentStorage(SELF:_preparedRdd:HasOtherAreas)
+                        overlay:PreparedBag:PublishIndexGeneration()
                     NEXT
                 FINALLY
                     SELF:_isCommitting := FALSE
@@ -663,6 +697,13 @@ END CLASS
 
         PUBLIC METHOD CompleteCommit() AS VOID
             SELF:_finalized := TRUE
+            IF SELF:_preparedRdd?:_failedIndexes != NULL
+                FOREACH VAR overlay IN SELF:_cdxOverlays:Values
+                    IF overlay:Replacement != NULL
+                        SELF:_preparedRdd:_failedIndexes:Remove(overlay:CanonicalPath)
+                    ENDIF
+                NEXT
+            ENDIF
             VAR cleanup := DbCleanup{}
             cleanup:Run({ => SELF:AbortPrepare() })
             cleanup:Run({ => SELF:ReleaseReplacedMemos() })
@@ -685,7 +726,7 @@ END CLASS
             ENDIF
             FOREACH VAR block IN blocks:ToArray()
                 DbCommitJournal.Probe("memo.delete", SELF:_canonicalPath)
-                IF !memo:_area:DeleteBlock(block)
+                IF !rdd:RetireMemoBlock(block)
                     THROW IOException{"Failed to release memo block for " + SELF:_canonicalPath}
                 ENDIF
                 blocks:Remove(block)
@@ -741,7 +782,7 @@ END CLASS
             IF SELF:_session != NULL
                 FOREACH VAR areaNo IN SELF:_session:OpenAliases:Values
                     VAR item := SELF:_session:GetRDD(areaNo)
-                    IF item IS DBFCDX VAR owner .AND. item IS IDbTransactableRdd .AND. ;
+                    IF item IS DBFCDX VAR owner .AND. item IS IDbTransactableRdd .AND. !owner:IsAttachedReader .AND. ;
                        String.Equals(owner:FullPath, SELF:_canonicalPath, StringComparison.OrdinalIgnoreCase)
                         IF !owner:ReadOnly
                             RETURN owner
@@ -771,9 +812,13 @@ END CLASS
             ENDIF
             IF SELF:_fileLockOwner != NULL
                 TRY
-                    DbCommitJournal.Probe("unlock.file", SELF:_canonicalPath)
-                    IF !SELF:_fileLockOwner:ReleaseFileProtection()
-                        THROW IOException{"Could not release file lock on " + SELF:_canonicalPath}
+                    // A shared buffered write can use another alias's live FLOCK.
+                    // Only release protection handed off by an actual unlock.
+                    IF !SELF:_fileLockOwner:HoldsFileWriteProtection
+                        DbCommitJournal.Probe("unlock.file", SELF:_canonicalPath)
+                        IF !SELF:_fileLockOwner:ReleaseFileProtection()
+                            THROW IOException{"Could not release file lock on " + SELF:_canonicalPath}
+                        ENDIF
                     ENDIF
                     SELF:_fileLockOwner := NULL
                 CATCH ex AS Exception

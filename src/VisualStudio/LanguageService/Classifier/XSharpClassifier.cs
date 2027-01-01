@@ -601,13 +601,8 @@ namespace XSharp.LanguageService
                             case XSharpLexer.ESCAPED_STRING_CONST:
                             case XSharpLexer.INTERPOLATED_STRING_CONST:
                             case XSharpLexer.INCOMPLETE_STRING_CONST:
-                                type = xsharpStringType;
-                                break;
                             case XSharpLexer.BRACKETED_STRING_CONST:
-                                if (lastToken != null && lastToken.Type != XSharpLexer.LPAREN && lastToken.Type != XSharpLexer.COMMA)
-                                {
-                                    type = xsharpStringType;
-                                }
+                                type = xsharpStringType;
                                 break;
                             case XSharpLexer.TEXT_STRING_CONST:
                                 type = xsharpTextType;

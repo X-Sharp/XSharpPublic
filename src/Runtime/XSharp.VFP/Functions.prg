@@ -11,23 +11,51 @@ USING XSharp.Internal
 [FoxProFunction("CREATEOBJECT", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.Full, FoxCriticality.High)];
 FUNCTION CreateObject(cClassName, _args ) AS OBJECT CLIPPER
     // The pseudo function _ARGS() returns the Clipper arguments array
-    RETURN CreateInstance(_ARGS())
+    VAR aArgs := _ARGS()
+    IF PCount() > 0 .AND. IsString(cClassName)
+        aArgs[__ARRAYBASE__] := __FindBaseClass(cClassName)
+    ENDIF
+    RETURN __SetDefaultName(CreateInstance(aArgs))
+
+INTERNAL FUNCTION __SetDefaultName(oObject AS OBJECT) AS OBJECT
+    FoxClassInfo.SetDefaultName(oObject)
+    RETURN oObject
+
+/// <summary>
+/// The VFP base classes Cursor and Control have another name in XSharp.VFP.UI, because Windows Forms also has
+/// classes with these names. A class in the program with one of these names has priority.
+/// CursorAdapter is in XSharp.Data. Older versions of XSharp.VFP.UI also have a class with this name, but that one is empty.
+/// </summary>
+INTERNAL FUNCTION __FindBaseClass(cClassName AS STRING) AS STRING
+    LOCAL cResult AS STRING
+    IF String.Equals(cClassName, "Cursor", StringComparison.OrdinalIgnoreCase)
+        cResult := "XSharp.VFP.UI.DbCursor"
+    ELSEIF String.Equals(cClassName, "Control", StringComparison.OrdinalIgnoreCase)
+        cResult := "XSharp.VFP.UI.FoxControl"
+    ELSEIF String.Equals(cClassName, "CursorAdapter", StringComparison.OrdinalIgnoreCase)
+        cResult := "XSharp.VFP.CursorAdapter"
+    ELSE
+        RETURN cClassName
+    ENDIF
+    VAR oType := FindClass(cClassName)
+    IF (oType == NULL .OR. oType:FullName == "XSharp.VFP.UI.CursorAdapter") .AND. FindClass(cResult) != NULL
+        RETURN cResult
+    ENDIF
+    RETURN cClassName
+END FUNCTION
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/newobject/*" />
 [FoxProFunction("NEWOBJECT", FoxFunctionCategory.ClassAndObject, FoxEngine.LanguageCore, FoxFunctionStatus.Partial, FoxCriticality.High)];
 FUNCTION NewObject(cClassName, cModule, cInApplication, eParameter1, eParameter2) AS OBJECT CLIPPER
+    // In VFP cModule is the class library (.vcx / .prg) and cInApplication the .app / .exe that contains it.
+    // In X# these are compiled into assemblies, so the class is found by its name, like CREATEOBJECT() does.
+    // The files do not have to exist, and cInApplication is not used.
     VAR nCount := PCount()
-
-    IF nCount >= 2
-        IF IsString(cModule) .AND. !Empty(cModule)
-            THROW NotImplementedException{"NEWOBJECT with cModule (.vcx/.app) is not supported"}
-        ENDIF
+    IF nCount >= 2 .AND. IsString(cClassName) .AND. IsString(cModule)
+        cClassName := __FindClassInLibrary(cClassName, cModule)
     ENDIF
-
-    IF nCount >= 3
-        IF IsString(cInApplication) .AND. !Empty(cInApplication)
-            THROW NotImplementedException{"NEWOBJECT with cInApplication (.vcx/.app) is not supported"}
-        ENDIF
+    IF IsString(cClassName)
+        cClassName := __FindBaseClass(cClassName)
     ENDIF
 
     // Init params start after cClassName, skipping cModule/cInApp if present
@@ -35,7 +63,7 @@ FUNCTION NewObject(cClassName, cModule, cInApplication, eParameter1, eParameter2
     VAR nInitCount := nCount - nInitStart + 1
 
     IF nInitCount <= 0
-        RETURN CreateInstance(cClassName)
+        RETURN __SetDefaultName(CreateInstance(cClassName))
     ENDIF
 
     // NOTE: this project is compiled with 1-based array, so uArgs[1] is the
@@ -46,7 +74,23 @@ FUNCTION NewObject(cClassName, cModule, cInApplication, eParameter1, eParameter2
         uArgs[__ARRAYBASE__ + i] := _GetFParam(nInitStart + i - 1)
     NEXT
 
-    RETURN CreateInstance(uArgs)
+    RETURN __SetDefaultName(CreateInstance(uArgs))
+END FUNCTION
+
+/// <summary>
+/// When several libraries have a class with the same name, prefer the class in the namespace that has the name
+/// of the library: for listener.vcx this is listener.ClassName. Spaces in the file name become underscores,
+/// otherwise the name is returned unchanged.
+/// </summary>
+INTERNAL FUNCTION __FindClassInLibrary(cClassName AS STRING, cLibrary AS STRING) AS STRING
+    VAR cNameSpace := JustStem(cLibrary):Trim():Replace(' ', '_')
+    IF ! String.IsNullOrEmpty(cNameSpace) .AND. ! String.IsNullOrWhiteSpace(cClassName)
+        VAR cFullName := cNameSpace + "." + cClassName
+        IF FindClass(cFullName) != NULL
+            RETURN cFullName
+        ENDIF
+    ENDIF
+    RETURN cClassName
 END FUNCTION
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/createobjectex/*" />

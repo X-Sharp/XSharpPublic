@@ -141,12 +141,13 @@ namespace XSharp.MacroCompiler.Syntax
 
         // Pre processor symbols [entity]
         PP_FIRST,
-        PP_COMMAND, PP_DEFINE, PP_ELSE, PP_ENDIF, PP_ENDREGION, PP_ERROR, PP_IF, PP_IFDEF, PP_IFNDEF, PP_INCLUDE, PP_LINE, PP_REGION, PP_STDOUT, PP_TRANSLATE,
+        PP_COMMAND, PP_DEFINE, PP_ELIF, PP_ELSE, PP_ENDIF, PP_ENDREGION, PP_ERROR, PP_IF, PP_IFDEF, PP_IFNDEF, PP_INCLUDE, PP_LINE, PP_REGION, PP_STDOUT, PP_TRANSLATE,
         PP_UNDEF, PP_WARNING, PP_PRAGMA,
 		// Text .. endText
         PP_TEXT, PP_ENDTEXT,
 
         PP_LAST,
+
 
         // PP constant [entity]
         MACRO,  // __term__
@@ -730,6 +731,7 @@ namespace XSharp.MacroCompiler.Syntax
                 { "#YTRANSLATE", TokenType.PP_TRANSLATE},   // #ytranslate <matchPattern> => <resultPattern>  // alias for #xtranslate , case sensitive
                 { "#PRAGMA", TokenType.PP_PRAGMA},          // #pragma: Not supported
                 { "#IF", TokenType.PP_IF},			        // #if <condition>   <statements>...[#else]   <statements>...#endif
+                { "#ELIF", TokenType.PP_ELIF},			    // #elif <condition>   <statements>...[#else]   <statements>...#endif
                 { "#USING", TokenType.USING},
                 { "#STDOUT", TokenType.PP_STDOUT},			// #stdout [<message>]
                 { "#TEXT", TokenType.PP_TEXT},			    //

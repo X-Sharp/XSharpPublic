@@ -228,6 +228,16 @@ internal static class OOPHelpers
         return result
 
 
+    // A missing dependency can prevent just some of the types in a library from loading.
+    static method GetLoadableTypes(asm as Assembly, complete out logic) as System.Type[]
+        try
+            complete := true
+            return asm:GetTypes()
+        catch ex as ReflectionTypeLoadException
+            complete := false
+            return System.Array.FindAll(ex:Types, { t => t != null })
+        end try
+
     static method FindClass(cName as string) as System.Type
         return OOPHelpers.FindClass(cName, true)
 
@@ -314,13 +324,15 @@ internal static class OOPHelpers
                 exit
             endif
         next
+        var complete := true
         if ret == null
             // try to find classes in a namespace. This forces all types of the assembly to be loaded,
             // so it is the most expensive part of this method
             var cla := classLibraryType
             foreach asm as Assembly in aAssemblies
                 if asm:IsDefined(  cla, false )
-                    var types := asm:GetTypes()
+                    var types := GetLoadableTypes(asm, out var allLoaded)
+                    complete := complete .and. allLoaded
                     foreach type as System.Type in types
                         if String.Equals(type:Name, cName, StringComparison.OrdinalIgnoreCase)
                             ret := type
@@ -334,10 +346,9 @@ internal static class OOPHelpers
             next
         endif
 
-        if gen == asmGeneration
-            // No assembly was loaded while we were searching. Also cache a NULL result, so the next
-            // lookup for this name does not have to walk all assemblies again
-            cache:TryAdd(cName , ret)
+        // A partial scan can establish a match, but cannot rule one out.
+        if gen == asmGeneration .and. (ret != null .or. complete)
+            cache:TryAdd(cName, ret)
         end if
 
         return ret
@@ -1748,7 +1759,7 @@ function ClassCount() as dword
     local nCount := 0 as dword
     foreach assembly as System.Reflection.Assembly in System.AppDomain.CurrentDomain:GetAssemblies()
         try
-            foreach type as System.Type in assembly:GetTypes()
+            foreach type as System.Type in OOPHelpers.GetLoadableTypes(assembly, out var _)
                 if type:IsPublic
                     nCount += 1
                 endif
@@ -1765,18 +1776,15 @@ function ClassList() as array
     local assemblies := System.AppDomain.CurrentDomain:GetAssemblies() as System.Reflection.Assembly[]
     foreach assembly as System.Reflection.Assembly in assemblies
         try
-            local types := assembly:GetTypes() as System.Type[]
-            foreach type as System.Type in types
+            foreach type as System.Type in OOPHelpers.GetLoadableTypes(assembly, out var _)
                 try
                     if type:IsPublic
                         classes:Add(String2Symbol(type:Name))
                     endif
                 catch as Exception
                     nop
-
                 end try
             next
-            //		CATCH oEx AS ReflectionTypeLoadException
         catch as Exception
             nop
         end try

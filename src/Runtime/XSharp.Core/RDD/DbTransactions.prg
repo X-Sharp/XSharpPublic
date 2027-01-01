@@ -11,6 +11,104 @@ USING System.Linq
 
 BEGIN NAMESPACE XSharp.RDD
 
+    // Nested SQL execution shares the outer statement's leases in this session.
+    SEALED CLASS DbStatementReads IMPLEMENTS IDisposable
+        [ThreadStatic];
+        PRIVATE STATIC _current AS DbStatementReads
+        PRIVATE INITONLY _errorsOnly AS LOGIC
+        PRIVATE INITONLY _previous AS DbStatementReads
+        PRIVATE INITONLY _session AS DataSession
+        PRIVATE INITONLY _operation AS IDisposable
+        PRIVATE _first AS OBJECT
+        PRIVATE _firstLease AS IDisposable
+        PRIVATE _last AS OBJECT
+        PRIVATE _leases AS Dictionary<OBJECT, IDisposable>
+
+        PRIVATE CONSTRUCTOR(session AS DataSession, errorsOnly := FALSE AS LOGIC)
+            SELF:_session := session
+            SELF:_operation := session:TransactionSession?:BeginRddOperation()
+            SELF:_errorsOnly := errorsOnly
+            SELF:_previous := _current
+            _current := SELF
+
+        // SQL writes need unambiguous read failures without retaining SELECT leases.
+        PUBLIC STATIC METHOD BeginCheckedReads() AS IDisposable
+            VAR session := RuntimeState.DataSession
+            IF RequiresReadErrors(session)
+                RETURN NULL
+            ENDIF
+            RETURN DbStatementReads{session, TRUE}
+
+        PUBLIC STATIC METHOD RequiresReadErrors(session AS DataSession) AS LOGIC
+            RETURN FindScope(session, TRUE) != NULL
+
+        PUBLIC STATIC METHOD BeginSelect() AS DbStatementReads
+            VAR session := RuntimeState.DataSession
+            IF Current(session) != NULL
+                RETURN NULL
+            ENDIF
+            RETURN DbStatementReads{session}
+
+        PUBLIC STATIC METHOD Current(session AS DataSession) AS DbStatementReads
+            RETURN FindScope(session, FALSE)
+
+        PRIVATE STATIC METHOD FindScope(session AS DataSession, includeErrorsOnly AS LOGIC) AS DbStatementReads
+            VAR scope := _current
+            DO WHILE scope != NULL .AND. ((!includeErrorsOnly .AND. scope:_errorsOnly) .OR. !Object.ReferenceEquals(scope:_session, session))
+                scope := scope:_previous
+            ENDDO
+            RETURN scope
+
+        PUBLIC METHOD Contains(key AS OBJECT) AS LOGIC
+            IF Object.ReferenceEquals(SELF:_last, key)
+                RETURN TRUE
+            ENDIF
+            IF !Object.ReferenceEquals(SELF:_first, key) .AND. (SELF:_leases == NULL .OR. !SELF:_leases:ContainsKey(key))
+                RETURN FALSE
+            ENDIF
+            SELF:_last := key
+            RETURN TRUE
+
+        PUBLIC METHOD Retain(key AS OBJECT, lease AS IDisposable) AS VOID
+            IF SELF:_first == NULL
+                SELF:_first := key
+                SELF:_firstLease := lease
+            ELSE
+                SELF:_leases ??= Dictionary<OBJECT, IDisposable>{}
+                SELF:_leases:Add(key, lease)
+            ENDIF
+            SELF:_last := key
+            RETURN
+
+        PUBLIC METHOD Dispose() AS VOID
+            _current := SELF:_previous
+            LOCAL errors := NULL AS List<Exception>
+            IF SELF:_leases != NULL
+                FOREACH VAR lease IN SELF:_leases:Values
+                    ReleaseLease(lease, REF errors)
+                NEXT
+            ENDIF
+            IF SELF:_firstLease != NULL
+                ReleaseLease(SELF:_firstLease, REF errors)
+            ENDIF
+            IF SELF:_operation != NULL
+                ReleaseLease(SELF:_operation, REF errors)
+            ENDIF
+            IF errors != NULL
+                THROW AggregateException{errors}
+            ENDIF
+            RETURN
+
+        PRIVATE STATIC METHOD ReleaseLease(lease AS IDisposable, errors REF List<Exception>) AS VOID
+            TRY
+                lease:Dispose()
+            CATCH failure AS Exception
+                errors ??= List<Exception>{}
+                errors:Add(failure)
+            END TRY
+            RETURN
+    END CLASS
+
     /// <summary>Participant in a DataSession-scoped database transaction.</summary>
     INTERFACE IDbTransactionParticipant
         PROPERTY CanonicalPath AS STRING GET
@@ -37,6 +135,52 @@ BEGIN NAMESPACE XSharp.RDD
         PRIVATE INITONLY _locks := SortedDictionary<STRING, Action>{StringComparer.OrdinalIgnoreCase} AS SortedDictionary<STRING, Action>
         PRIVATE INITONLY _release := Stack<Action>{} AS Stack<Action>
         PRIVATE INITONLY _targets := Dictionary<STRING, IRdd>{StringComparer.OrdinalIgnoreCase} AS Dictionary<STRING, IRdd>
+
+        INTERNAL Journal AS DurableUndo
+
+        PRIVATE _writers AS List<STRING>
+        PRIVATE _files AS Dictionary<FileStream, STRING>
+
+        PUBLIC METHOD RegisterDurableFile(stream AS FileStream, owner := NULL AS STRING) AS VOID
+            IF SELF:_files == NULL
+                SELF:_files := Dictionary<FileStream, STRING>{}
+                SELF:_writers := List<STRING>{}
+            ENDIF
+            IF owner == NULL
+                SELF:_writers:Add(stream:Name)
+            ENDIF
+            SELF:_files:Add(stream, owner)
+            RETURN
+
+        PUBLIC METHOD SealDurable() AS VOID
+            SELF:Journal?:Seal()
+            RETURN
+
+        PUBLIC METHOD CaptureDurable(stream AS FileStream, offset AS INT64, bytes AS BYTE[], batch AS LOGIC) AS VOID
+            IF SELF:Journal != NULL
+                SELF:Journal:Capture(stream, offset, bytes)
+                IF !batch
+                    SELF:Journal:Seal()
+                ENDIF
+            ENDIF
+            RETURN
+
+        INTERNAL METHOD PrepareJournal(enabled AS LOGIC) AS VOID
+            IF enabled .AND. SELF:_writers != NULL .AND. SELF:_writers:Count > 0
+                SELF:_writers:Sort(StringComparer.OrdinalIgnoreCase)
+                VAR journal := DurableUndo{SELF:_writers:First(), TRUE}
+                SELF:OnRelease({ => journal:Dispose() })
+                TRY
+                    journal:Begin(SELF:_writers, SELF:_files)
+                    SELF:Journal := journal
+                CATCH
+                    IF journal:Initializing
+                        SELF:Journal := journal
+                    ENDIF
+                    THROW
+                END TRY
+            ENDIF
+            RETURN
 
         PUBLIC METHOD RegisterTarget(path AS STRING, rdd AS IRdd) AS VOID
             SELF:_targets:Add(path, rdd)
@@ -108,9 +252,14 @@ BEGIN NAMESPACE XSharp.RDD
     END INTERFACE
 
     /// <summary>Coordinates VFP-compatible transaction nesting and participants for a DataSession.</summary>
-    CLASS DbTransactionSession
+    PARTIAL CLASS DbTransactionSession
+        INTERNAL PendingSchema AS DbSchemaChange
+        INTERNAL METHOD SchemaOutcome(value AS DbTransactionOutcome) AS VOID
+            SELF:_outcome := value
+            RETURN
         PUBLIC CONST MaxNestingLevel := 5 AS INT
 
+        INTERNAL TransactionDurability AS LOGIC
         PRIVATE _level := 0 AS INT
         PRIVATE _pendingRecovery AS IDbTransactionParticipant[]
         PRIVATE INITONLY _transactablePaths AS HashSet<STRING>
@@ -132,10 +281,12 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC PROPERTY Level AS INT GET SELF:_level
-        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:_pendingRecovery != NULL .OR. SELF:_pendingUndo != NULL
+        INTERNAL PROPERTY DecisionPending AS LOGIC GET SELF:PendingSchema != NULL .OR. (SELF:_context != NULL .AND. SELF:_context:Journal != NULL .AND. SELF:_context:Journal:DecisionPending)
+        INTERNAL PROPERTY RecoveryMessage AS STRING GET IIF(SELF:DecisionPending, "Call DbTransactionManager.ResolvePendingCommit() before continuing.", "Transaction recovery requires ROLLBACK.")
+        PUBLIC PROPERTY RecoveryPending AS LOGIC GET SELF:PendingSchema != NULL .OR. SELF:_pendingRecovery != NULL .OR. SELF:_pendingUndo != NULL
         PUBLIC PROPERTY LastOutcome AS DbTransactionOutcome GET IIF(SELF:RecoveryPending, DbTransactionOutcome.RecoveryPending, SELF:_outcome)
         PUBLIC PROPERTY CleanupPending AS LOGIC GET SELF:_retry != NULL
-        INTERNAL PROPERTY NeedsShutdown AS LOGIC GET SELF:_level > 0 .OR. SELF:CleanupPending
+        INTERNAL PROPERTY NeedsShutdown AS LOGIC GET SELF:PendingSchema != NULL .OR. SELF:_level > 0 .OR. SELF:CleanupPending .OR. SELF:IsEnlisted
 
         INTERNAL METHOD RunCleanup(operation AS Action, errors AS List<Exception>) AS VOID
             TRY
@@ -187,7 +338,13 @@ BEGIN NAMESPACE XSharp.RDD
 
         PUBLIC METHOD MarkPathTransactable(path AS STRING) AS VOID
             VAR normalized := NormalizePath(path)
-            IF normalized:Length > 0
+            IF normalized:Length > 0 .AND. !SELF:_transactablePaths:Contains(normalized)
+                FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                    IF rdd IS IDbTransactableRdd VAR tx .AND. String.Equals(tx:FullPath, normalized, StringComparison.OrdinalIgnoreCase) .AND. ;
+                            CoreDb.HasAttachedStorage(rdd) .AND. !tx:FlushPendingTransactionRecord()
+                        RETURN
+                    ENDIF
+                NEXT
                 SELF:_transactablePaths:Add(normalized)
             ENDIF
             RETURN
@@ -226,7 +383,7 @@ BEGIN NAMESPACE XSharp.RDD
 
         PRIVATE METHOD CheckActive() AS VOID
             IF SELF:RecoveryPending
-                THROW Error{"Transaction recovery requires ROLLBACK."}
+                THROW Error{SELF:RecoveryMessage}
             ENDIF
             IF SELF:_phase != DbTransactionPhase.Active .AND. SELF:_phase != DbTransactionPhase.Idle
                 THROW Error{"A transaction operation is already in progress."}
@@ -234,6 +391,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PRIVATE METHOD FinishTransition() AS VOID
+            SELF:ReleaseCompletedScopes()
             IF SELF:RecoveryPending
                 SELF:_phase := DbTransactionPhase.RecoveryPending
             ELSE
@@ -242,6 +400,11 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD BeginTransaction() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:BeginTransactionCore()
+            RETURN
+
+        PRIVATE METHOD BeginTransactionCore() AS VOID
             SELF:RetryCleanup()
             IF SELF:_level >= MaxNestingLevel
                 THROW DbTransactionManager.CreateError(1590u, "BEGIN TRANSACTION command failed.  Nesting level is too deep.")
@@ -256,6 +419,11 @@ BEGIN NAMESPACE XSharp.RDD
                     SELF:_outcome := DbTransactionOutcome.None
                 ENDIF
                 SELF:_level += 1
+                FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                    IF rdd IS IVfpBufferTransaction VAR buffer .AND. SELF:IsParticipatingRdd(rdd) != NULL
+                        buffer:BeginBufferLevel(SELF:_level)
+                    ENDIF
+                NEXT
             FINALLY
                 SELF:FinishTransition()
             END TRY
@@ -280,6 +448,11 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD EndTransaction() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:EndTransactionCore()
+            RETURN
+
+        PRIVATE METHOD EndTransactionCore() AS VOID
             SELF:RetryCleanup()
             IF SELF:_level <= 0
                 THROW DbTransactionManager.CreateError(1591u, "END TRANSACTION command cannot be issued without a corresponding BEGIN TRANSACTION command.")
@@ -297,6 +470,7 @@ BEGIN NAMESPACE XSharp.RDD
                         FOREACH VAR participant IN SELF:_participants:Values
                             participant:OnCommitNestedLevel(SELF:_level)
                         NEXT
+                        SELF:FinishBuffers(FALSE)
                         SELF:_level -= 1
                     CATCH original AS Exception
                         // A partially merged level cannot be rolled back in isolation.
@@ -331,6 +505,7 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR participant IN participants
                     participant:ValidateCommit()
                 NEXT
+                context:PrepareJournal(SELF:TransactionDurability)
             CATCH original AS Exception
                 SELF:CancelCommit(original, participants, prepared)
                 THROW
@@ -341,18 +516,62 @@ BEGIN NAMESPACE XSharp.RDD
                 FOREACH VAR participant IN participants
                     participant:Commit()
                 NEXT
+                context:Journal?:Decide()
             CATCH original AS Exception
                 SELF:_pendingRecovery := participants
+                IF SELF:DecisionPending
+                    THROW
+                ENDIF
                 SELF:CancelCommit(original, participants, prepared)
                 THROW
             END TRY
 
+            SELF:FinishCommitted(participants)
+            RETURN
+
+        INTERNAL METHOD ResolvePendingCommit() AS DbTransactionOutcome
+            IF SELF:PendingSchema != NULL
+                RETURN SELF:PendingSchema:Resolve()
+            ENDIF
+            IF !SELF:DecisionPending .OR. SELF:_phase != DbTransactionPhase.RecoveryPending
+                THROW InvalidOperationException{"No unresolved commit decision"}
+            ENDIF
+            SELF:_phase := DbTransactionPhase.Recovering
+            TRY
+                VAR pending := SELF:_pendingRecovery
+                IF SELF:_context:Journal:Resolve()
+                    SELF:_pendingRecovery := NULL
+                    SELF:FinishCommitted(pending)
+                ELSE
+                    SELF:CancelCommit(NULL, pending, pending:Length)
+                ENDIF
+                RETURN SELF:LastOutcome
+            FINALLY
+                SELF:FinishTransition()
+            END TRY
+
+        PRIVATE METHOD ClearJournal(errors AS List<Exception>) AS VOID
+            VAR journal := SELF:_context?:Journal
+            IF journal != NULL
+                TRY
+                    journal:Clear()
+                CATCH failure AS Exception
+                    SELF:_retry ??= List<Action>{}
+                    SELF:_retry:Add({ => journal:RetryClear() })
+                    errors:Add(failure)
+                END TRY
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD FinishCommitted(participants AS IDbTransactionParticipant[]) AS VOID
             // Publication is irreversible now. Never leave a published transaction active.
             SELF:_phase := DbTransactionPhase.Finalizing
             VAR errors := List<Exception>{}
             SELF:_outcome := DbTransactionOutcome.Committed
-            SELF:FinishParticipants(participants, prepared, TRUE, errors)
+            SELF:ClearJournal(errors)
+            SELF:FinishParticipants(participants, participants:Length, TRUE, errors)
             SELF:_participants:Clear()
+            SELF:FinishBuffers(FALSE)
             SELF:_level := 0
             SELF:RefreshAfterChange(errors)
             ReportErrors(errors, NULL)
@@ -393,7 +612,12 @@ BEGIN NAMESPACE XSharp.RDD
                     END TRY
                 NEXT
                 ReportErrors(errors, original)
+                SELF:_context:Journal?:MarkRestored()
+                SELF:ClearJournal(errors)
                 SELF:_pendingRecovery := NULL
+            ENDIF
+            IF SELF:_context != NULL .AND. SELF:_context:Journal != NULL .AND. SELF:_context:Journal:Initializing
+                SELF:ClearJournal(errors)
             ENDIF
             SELF:FinishParticipants(participants, prepared, FALSE, errors)
             SELF:UndoLevels(errors)
@@ -401,6 +625,14 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD Rollback() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:RollbackCore()
+            RETURN
+
+        PRIVATE METHOD RollbackCore() AS VOID
+            IF SELF:DecisionPending
+                THROW InvalidOperationException{SELF:RecoveryMessage}
+            ENDIF
             IF SELF:_phase != DbTransactionPhase.RecoveryPending
                 SELF:RetryCleanup()
             ENDIF
@@ -451,6 +683,7 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN
             ENDIF
             SELF:_pendingUndo := NULL
+            SELF:FinishBuffers(TRUE)
             SELF:_level -= 1
             IF SELF:_level == 0
                 SELF:_outcome := DbTransactionOutcome.RolledBack
@@ -465,6 +698,15 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:RefreshAfterChange(errors)
             RETURN
 
+        // Work-area edits can exist without a physical transaction participant.
+        PRIVATE METHOD FinishBuffers(rollback AS LOGIC) AS VOID
+            FOREACH VAR rdd IN SELF:_owner:OpenRDDs:Values
+                IF rdd IS IVfpBuffering VAR buffer .AND. SELF:IsParticipatingRdd(rdd) != NULL
+                    buffer:FinishBufferLevel(SELF:_level, rollback)
+                ENDIF
+            NEXT
+            RETURN
+
         PRIVATE METHOD RefreshAfterChange(errors AS List<Exception>) AS VOID
             IF SELF:_level == 0
                 SELF:PruneClosedTransactablePaths()
@@ -473,11 +715,43 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         PUBLIC METHOD RollbackAll() AS VOID
+            SELF:CheckManualTransaction()
+            SELF:RollbackAllCore()
+            RETURN
+
+        INTERNAL METHOD Shutdown() AS VOID
+            TRY
+                VAR binding := SELF:_enlistment
+                IF binding != NULL
+                    binding:Abort()
+                    IF SELF:IsEnlisted
+                        RETURN
+                    ENDIF
+                ENDIF
+                IF SELF:CleanupPending .AND. !SELF:RecoveryPending
+                    SELF:RetryCleanup()
+                ENDIF
+                SELF:RollbackAllCore()
+            FINALLY
+                IF !SELF:NeedsShutdown
+                    // Shutdown can run inside the aborting ambient scope.
+                    VAR aborted := SELF:_abortedId
+                    SELF:_abortedId := NULL
+                    TRY
+                        SELF:_owner:CloseAll()
+                    FINALLY
+                        SELF:_abortedId := aborted
+                    END TRY
+                ENDIF
+            END TRY
+            RETURN
+
+        PRIVATE METHOD RollbackAllCore() AS VOID
             VAR errors := List<Exception>{}
             DO WHILE SELF:_level > 0
                 VAR before := SELF:_level
                 TRY
-                    SELF:Rollback()
+                    SELF:RollbackCore()
                 CATCH ex AS Exception
                     errors:Add(ex)
                     IF SELF:_level == before
@@ -514,7 +788,7 @@ BEGIN NAMESPACE XSharp.RDD
                 RETURN FALSE
             ENDIF
             IF SELF:RecoveryPending
-                RuntimeState.LastRddError := Error{"Transaction recovery requires ROLLBACK."}
+                RuntimeState.LastRddError := Error{SELF:RecoveryMessage}
                 RETURN FALSE
             ENDIF
             IF SELF:_level == 0 .OR. SELF:_phase != DbTransactionPhase.Active
@@ -527,7 +801,8 @@ BEGIN NAMESPACE XSharp.RDD
                     SELF:FlushOpenWorkareas()
                 ELSE
                     VAR tx := SELF:IsParticipatingRdd(SELF:_owner:GetRDD(area))
-                    RETURN tx == NULL .OR. tx:IsTemporaryCursor .OR. tx:FlushPendingTransactionRecord()
+                    RETURN tx == NULL .OR. (tx:IsTemporaryCursor .AND. !SELF:HasOpenWorkareaForPath(tx:FullPath, tx)) .OR. ;
+                        tx:FlushPendingTransactionRecord()
                 ENDIF
             CATCH ex AS Exception
                 RuntimeState.LastRddError := ex
@@ -591,7 +866,48 @@ BEGIN NAMESPACE XSharp.RDD
     END CLASS
 
     /// <summary>Static entry points for DataSession-scoped database transactions.</summary>
-    STATIC CLASS DbTransactionManager
+    STATIC PARTIAL CLASS DbTransactionManager
+        PUBLIC STATIC PROPERTY TransactionDurability AS LOGIC
+            GET
+                RETURN CurrentSession != NULL .AND. CurrentSession:TransactionDurability
+            END GET
+            SET
+                IF CurrentLevel != 0 .OR. CleanupPending .OR. DecisionPending
+                    THROW InvalidOperationException{"Cannot change durability during a transaction"}
+                ENDIF
+                GetOrCreateSession():TransactionDurability := value
+            END SET
+        END PROPERTY
+
+        PUBLIC STATIC PROPERTY DecisionPending AS LOGIC GET CurrentSession != NULL .AND. CurrentSession:DecisionPending
+
+        PUBLIC STATIC METHOD ResolvePendingCommit() AS DbTransactionOutcome
+            RETURN GetOrCreateSession():ResolvePendingCommit()
+
+        PUBLIC STATIC METHOD RecoverTable(path AS STRING) AS VOID
+            IF CurrentLevel != 0 .OR. CleanupPending .OR. DecisionPending
+                THROW InvalidOperationException{"Recovery requires an idle transaction session"}
+            ENDIF
+            VAR full := System.IO.Path.GetFullPath(path)
+            DurableUndo.RecoverTable(full)
+            JournalPreparation.Recover(full)
+            RETURN
+
+        PUBLIC STATIC METHOD InspectJournalArtifacts(directory AS STRING) AS List<JournalArtifact>
+            VAR result := List<JournalArtifact>{}
+            FOREACH VAR name IN System.IO.Directory.EnumerateFiles(System.IO.Path.GetFullPath(directory))
+                VAR file := System.IO.Path.GetFileName(name)
+                IF file:EndsWith(".xs-pending", StringComparison.OrdinalIgnoreCase)
+                    result:Add(JournalArtifact{name, "Pending journal or participant"})
+                ELSEIF file:EndsWith(JournalPreparation.Suffix, StringComparison.OrdinalIgnoreCase)
+                    result:Add(JournalArtifact{name, "Preparation lease"})
+                ELSEIF file:IndexOf(".xs-pending.", StringComparison.OrdinalIgnoreCase) >= 0 .OR. ;
+                        file:StartsWith("_SQLDDL", StringComparison.OrdinalIgnoreCase) .OR. file:StartsWith("_SQLBAK", StringComparison.OrdinalIgnoreCase)
+                    result:Add(JournalArtifact{name, "Unverified artifact - inspect offline"})
+                ENDIF
+            NEXT
+            RETURN result
+
         PUBLIC STATIC PROPERTY CurrentSession AS DbTransactionSession
             GET
                 RETURN RuntimeState.DataSession?:TransactionSession
@@ -645,6 +961,9 @@ BEGIN NAMESPACE XSharp.RDD
         PUBLIC STATIC METHOD RollbackAll() AS VOID
             VAR dataSession := RuntimeState.DataSession
             VAR session := dataSession?:TransactionSession
+            IF session != NULL .AND. session:DecisionPending
+                THROW InvalidOperationException{session:RecoveryMessage}
+            ENDIF
             IF session != NULL .AND. session:Level > 0
                 session:RollbackAll()
             ENDIF
@@ -664,6 +983,7 @@ BEGIN NAMESPACE XSharp.RDD
             IF rdd IS IDbTransactableRdd VAR tx
                 IF !tx:AutoEnlist
                     GetOrCreateSession():MarkPathTransactable(tx:FullPath)
+                    RETURN IsPathTransactable(tx:FullPath)
                 ENDIF
                 RETURN TRUE
             ENDIF

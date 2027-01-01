@@ -15,6 +15,7 @@ BEGIN NAMESPACE XSharp.RDD.Support
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbEvalInfo/*" />
 CLASS DbEvalInfo
+    INTERNAL NoOptimize AS LOGIC
 
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbEvalInfo.Block/*" />
 	PUBLIC Block	 AS ICodeblock
@@ -94,6 +95,12 @@ END STRUCTURE
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbOpenInfo/*" />
 CLASS DbOpenInfo
+    PUBLIC PROPERTY CreateCodePage AS INT AUTO := -1
+    /// <summary>Requests a temporary table at creation. DBI_ISTEMPORARY controls its subsequent lifetime.</summary>
+    PUBLIC PROPERTY CreateTemporary AS LOGIC AUTO
+    INTERNAL PROPERTY ApplyBufferingDefault AS LOGIC AUTO
+    /// <summary>The source of a read-only work area attachment, available only during Open.</summary>
+    PUBLIC PROPERTY CursorSource AS IRdd AUTO GET INTERNAL SET
     PUBLIC PROPERTY RestoreCursorSchema AS System.Action<IRdd> AUTO
     PUBLIC PROPERTY CursorCandidateTags AS System.Collections.Generic.HashSet<STRING> AUTO
 	/// <summary>Should the table be opened Readonly?</summary>
@@ -240,6 +247,8 @@ END CLASS
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo/*" />
 CLASS DbOrderCreateInfo
+    // SQL DDL owns catalog registration, including tags built after opening the new table.
+    INTERNAL CatalogManaged AS LOGIC
     PUBLIC Candidate AS LOGIC
     PUBLIC Collation AS STRING
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbOrderCreateInfo.BagName/*" />
@@ -422,6 +431,35 @@ END STRUCTURE
 
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo/*" />
 CLASS DbTransInfo
+    INTERNAL SourceFields AS INT[]
+    INTERNAL Csv AS LOGIC
+    INTERNAL CsvFilter AS ICodeblock
+    INTERNAL Skipped AS LOGIC
+    INTERNAL SuppliedColumns := Int32.MaxValue AS INT
+    INTERNAL ConvertValue AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
+
+    INTERNAL STATIC METHOD TestImportFilter(area AS IRdd, condition AS ICodeblock, accepted OUT LOGIC) AS LOGIC
+        VAR value := area:EvalBlock(condition)
+        IF value IS LOGIC VAR result
+            accepted := result
+            RETURN TRUE
+        ENDIF
+        accepted := FALSE
+        IF value != NULL .OR. RuntimeState.LastRddError == NULL
+            RuntimeState.LastRddError := DbTransactionManager.CreateError(1127u, "A FOR or WHILE condition must be logical.")
+        ENDIF
+        RETURN FALSE
+
+    INTERNAL METHOD MapFields(csv AS LOGIC) AS VOID
+        SELF:Csv := csv
+        SELF:SourceFields := INT[]{SELF:Destination:FieldCount + 1}
+        FOR VAR i := 0 TO SELF:ItemCount - 1
+            VAR item := SELF:Items[i]
+            IF !csv .OR. !SELF:Destination:GetField(item:Destination):IsAutoIncrement
+                SELF:SourceFields[item:Destination] := item:Source
+            ENDIF
+        NEXT
+
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo.Scope/*" />
 	PUBLIC Scope		AS DbScopeInfo
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo.Source/*" />
@@ -457,6 +495,7 @@ STATIC CLASS RDDExtensions
     STATIC METHOD IsMemo(SELF eType AS DbFieldType ) AS LOGIC
         SWITCH eType
         CASE DbFieldType.Memo
+        CASE DbFieldType.Blob
         CASE DbFieldType.Picture
         CASE DbFieldType.General
             RETURN TRUE

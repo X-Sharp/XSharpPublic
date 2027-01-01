@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -151,7 +151,7 @@ namespace XSharp.MacroCompiler.Syntax
             Symbol = b.Lookup(Name);
             if (Affinity != BindAffinity.Invoke && Affinity != BindAffinity.Type)
             {
-                if (Symbol.IsMethodOrMethodGroup())
+                if (Symbol.HasMethods())
                 {
                     // IdExpr can't be a method
                     // TODO (nvk): If delegates are supprted this needs to be revised!
@@ -241,6 +241,17 @@ namespace XSharp.MacroCompiler.Syntax
     {
         internal override Node Bind(Binder b)
         {
+            if (b.Options.FoxCursorSupport && CompleteTerm && Expr is IdExpr a && Member is IdExpr f &&
+                a.LookupName != "DbNull" && f.LookupName != "Value")
+            {
+                var l = b.Lookup(a.LookupName);
+                if (l is LocalSymbol || l is ArgumentSymbol)
+                {
+                    b.Bind(ref Expr, Affinity);
+                    return MemberAccessExpr.Bound(b, Expr, Member, Affinity);
+                }
+                return AliasExpr.Bound(a.LookupName, f.LookupName, allowUndeclared: true);
+            }
             b.Bind(ref Expr, BindAffinity.Type);
             var s = Expr.Symbol.UniqueTypeOrNamespace();
             if (s is TypeSymbol t)
@@ -268,7 +279,7 @@ namespace XSharp.MacroCompiler.Syntax
                     }
                     if (Expr.Symbol.UniqueIdent() != null)
                         return MemberAccessExpr.Bound(b, Expr, Member, Affinity);
-                    if (Expr is NameExpr aname && Member is NameExpr fname)
+                    if (Expr is IdExpr aname && Member is IdExpr fname)
                         return AliasExpr.Bound(aname.LookupName, fname.LookupName);
                     Expr.RequireValue();
                 }
@@ -653,11 +664,13 @@ namespace XSharp.MacroCompiler.Syntax
                 }
                 else
                 {
-                    Expr e = new IdExpr(id.Name);
+                    Expr e = new IdExpr(id.Name) { Token = id.Token };
                     b.Bind(ref e, BindAffinity.Invoke);
-                    if (e.Symbol?.IsMethodOrMethodGroup() == true)
+                    if (e.Symbol?.HasMethods() == true)
                     {
-                        if (b.Options.UndeclaredVariableResolution == VariableResolution.TreatAsFieldOrMemvar)
+                        // Like the regular compiler, bind known runtime functions directly under /fox2.
+                        if (b.Options.UndeclaredVariableResolution == VariableResolution.TreatAsFieldOrMemvar &&
+                            (b.Options.Dialect != XSharpDialect.FoxPro || !e.Symbol.IsRuntimeFunctionGroup()))
                         {
                             // transform to call to __FoxArrayAccess()
                             var m = (Args.Args.Count == 1) ? WellKnownMembers.XSharp_VFP_Functions___FoxArrayAccess_1 : WellKnownMembers.XSharp_VFP_Functions___FoxArrayAccess_2;
@@ -668,6 +681,7 @@ namespace XSharp.MacroCompiler.Syntax
                                 av.Safe = true;
                             return MethodCallExpr.Bound(b, null, Compilation.Get(m), null, Args);
                         }
+                        Expr = e;
                     }
                     else
                     {
@@ -976,6 +990,7 @@ namespace XSharp.MacroCompiler.Syntax
     }
     internal partial class AliasExpr : Expr
     {
+        Expr AllowUndeclared = null;
         internal override Node Bind(Binder b)
         {
             if (Alias != null)
@@ -1004,15 +1019,17 @@ namespace XSharp.MacroCompiler.Syntax
                 Datatype = Compilation.Get(NativeType.Usual)
             };
         }
-        internal static AliasExpr Bound(string aliasName, string fieldName)
+        internal static AliasExpr Bound(string aliasName, string fieldName, bool allowUndeclared = false)
         {
             return new AliasExpr(
                 LiteralExpr.Bound(Constant.Create(aliasName)),
                 LiteralExpr.Bound(Constant.Create(fieldName)),
                 Token.None)
                 {
-                    Symbol = Compilation.Get(WellKnownMembers.XSharp_RT_Functions___FieldGetWa) as MethodSymbol,
-                    Datatype = Compilation.Get(NativeType.Usual)
+                    Symbol = allowUndeclared ? Compilation.Get(WellKnownMembers.XSharp_RT_Functions___FieldGetWa2) as MethodSymbol
+                                             : Compilation.Get(WellKnownMembers.XSharp_RT_Functions___FieldGetWa) as MethodSymbol,
+                    Datatype = Compilation.Get(NativeType.Usual),
+                    AllowUndeclared = allowUndeclared ? LiteralExpr.Bound(Constant.Create(true)) : null
                 };
         }
         internal static AliasExpr Bound(Expr field)

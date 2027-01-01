@@ -269,6 +269,108 @@ ABSTRACT CLASS XLexer
         RETURN TRUE
 
 
+    // Called after the opening dot, including when it immediately follows a number.
+    PRIVATE METHOD ScanAndOr() AS XTokenType
+        IF SELF:ExpectLower("and.")
+            RETURN XTokenType.LOGIC_AND
+        ELSEIF SELF:ExpectLower("or.")
+            RETURN XTokenType.LOGIC_OR
+        ENDIF
+        RETURN XTokenType.DOT
+
+    INTERNAL STATIC METHOD ExpressionOperator(kind AS XTokenType) AS XTokenType
+        SWITCH kind
+        CASE XTokenType.LOGIC_AND
+            RETURN XTokenType.AND
+        CASE XTokenType.LOGIC_OR
+            RETURN XTokenType.OR
+        CASE XTokenType.LOGIC_NOT
+            RETURN XTokenType.NOT
+        END SWITCH
+        RETURN kind
+
+    INTERNAL METHOD ScanDotted(allowNull AS LOGIC) AS XTokenType
+        IF SELF:InRange(SELF:La(), c'0', c'9')
+            RETURN XTokenType.NUMERIC_CONST
+        ELSEIF SELF:La(2) == c'.'
+            IF SELF:ExpectAny(c'F', c'f', c'N', c'n')
+                SELF:Consume()
+                RETURN XTokenType.FALSE_CONST
+            ELSEIF SELF:ExpectAny(c'T', c't', c'Y', c'y')
+                SELF:Consume()
+                RETURN XTokenType.TRUE_CONST
+            ELSEIF SELF:Expect(c'.', c'.')
+                RETURN XTokenType.ELLIPSIS
+            ENDIF
+        ELSEIF SELF:ExpectLower("not.")
+            RETURN XTokenType.LOGIC_NOT
+        ELSEIF SELF:ExpectLower("xor.")
+            RETURN XTokenType.LOGIC_XOR
+        ELSEIF allowNull .AND. SELF:ExpectLower("null.")
+            RETURN XTokenType.NULL
+        ENDIF
+        RETURN SELF:ScanAndOr()
+
+    INTERNAL METHOD ScanDecimal(separators AS LOGIC) AS LOGIC
+        LOCAL hasDot := SELF:Lb() == c'.' AS LOGIC
+        LOCAL valid := TRUE AS LOGIC
+        LOCAL hasExponent := FALSE AS LOGIC
+        DO WHILE TRUE
+            IF SELF:ExpectRange(c'0', c'9') .OR. (separators .AND. SELF:Expect(c'_'))
+                LOOP
+            ENDIF
+            IF SELF:Expect(c'.')
+                VAR dot := SELF:_index - 1
+                IF SELF:ScanAndOr() != XTokenType.DOT
+                    SELF:Rewind(dot)
+                    EXIT
+                ENDIF
+                valid := valid .AND. !hasDot .AND. !hasExponent
+                hasDot := TRUE
+                LOOP
+            ENDIF
+            IF !hasExponent .AND. SELF:ExpectAny(c'e', c'E')
+                hasExponent := TRUE
+                IF (SELF:La() == c'+' .OR. SELF:La() == c'-') .AND. ;
+                   SELF:La(2) >= c'0' .AND. SELF:La(2) <= c'9'
+                    SELF:Consume()
+                ENDIF
+                valid := valid .AND. SELF:InRange(SELF:La(), c'0', c'9')
+                LOOP
+            ENDIF
+            EXIT
+        ENDDO
+        RETURN valid
+
+    INTERNAL METHOD ScanQuoted(delimiter AS CHAR, doubled := TRUE AS LOGIC) AS LOGIC
+        DO WHILE TRUE
+            DO WHILE !SELF:Reach(delimiter)
+                NOP
+            ENDDO
+            IF !SELF:Expect(delimiter)
+                RETURN FALSE
+            ENDIF
+            IF !doubled .OR. SELF:La() != delimiter
+                RETURN TRUE
+            ENDIF
+            SELF:Consume()
+        ENDDO
+
+    INTERNAL METHOD ScanDate(start AS INT, strValue OUT STRING) AS XTokenType
+        strValue := NULL
+        IF SELF:La() != c'}' .AND. SELF:La() != c'^' .AND. SELF:La() != c'/'
+            RETURN XTokenType.LCURLY
+        ENDIF
+        DO WHILE !SELF:Reach(c'}')
+            NOP
+        ENDDO
+        VAR closed := SELF:Expect(c'}')
+        strValue := SELF:_Source:Substring(start, SELF:_index - start)
+        IF !closed
+            RETURN XTokenType.INVALID_STRING_CONST
+        ENDIF
+        RETURN IIF(strValue:Contains(":"), XTokenType.DATETIME_CONST, XTokenType.DATE_CONST)
+
     METHOD Reset() AS VOID
         SELF:_lastToken := XTokenType.NL
         SELF:_index := 0

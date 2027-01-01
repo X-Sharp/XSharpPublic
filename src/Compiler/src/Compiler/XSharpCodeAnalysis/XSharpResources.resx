@@ -9114,6 +9114,9 @@ To remove the warning, you can use /reference instead (set the Embed Interop Typ
   <data name="WRN_FoxUnsupportedClause" xml:space="preserve">
     <value>The '{0}' clause is not supported and ignored.</value>
   </data>
+  <data name="WRN_FoxExitInTry" xml:space="preserve">
+    <value>In the FoxPro dialect this EXIT leaves the TRY statement and not the loop around it.</value>
+  </data>
   <data name="ERR_UnexpectedCommand" xml:space="preserve">
     <value>Unexpected Command or Statement.</value>
   </data>

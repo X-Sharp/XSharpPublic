@@ -71,6 +71,14 @@ CLASS VSProject
     PROPERTY ProjectFileNameFullPath AS STRING AUTO
 
     PROPERTY FrameworkVersion AS STRING AUTO
+    /// <summary>
+    /// PlatformTarget written in the project ("AnyCPU", "x86"). Set by XPorterProject.CreateVSProject().
+    /// </summary>
+    PROPERTY PlatformTarget AS STRING AUTO
+    /// <summary>
+    /// TRUE: the project is compiled with /fox2 (FoxPro compatible arrays). Set by XPorterProject.CreateVSProject().
+    /// </summary>
+    PROPERTY FoxArraySupport AS LOGIC AUTO
     PROPERTY XmlDoc as XmlDocument AUTO
 
     /// <summary>
@@ -85,6 +93,7 @@ CLASS VSProject
         SELF:Defines := List<STRING>{}
         SELF:IsLibrary := FALSE
         SELF:ProjectType := ProjectType.WindowsExe
+        SELF:PlatformTarget := "AnyCPU"
         // Default value; XPorterProject.CreateVSProject() sets it from XPorterSettings.FrameworkVersion
         SELF:FrameworkVersion := XPorterSettings.DefaultFrameworkVersion
         RETURN
@@ -250,7 +259,7 @@ CLASS VSProject
 
 
     PROTECTED METHOD AddConfigCommon(parent AS XmlElement) AS VOID
-        SELF:CreateElement( parent, "PlatformTarget","AnyCPU")
+        SELF:CreateElement( parent, "PlatformTarget", SELF:PlatformTarget )
         SELF:CreateElement( parent, "ErrorReport", "prompt")
         SELF:CreateElement( parent, "WarningLevel", "4")
         SELF:CreateElement( parent, "DisabledWarnings",  "XS9025;XS9043")
@@ -357,6 +366,18 @@ CLASS VSProject
             RETURN name + "App"
         END SWITCH
 
+    /// <summary>
+    /// TRUE when the compiler switch (e.g. "Vo3", "Fox2", "MemVar") is set to true in this project.
+    /// Used by the XIDE writer, so the .xiproj gets the same switches as the .xsproj.
+    /// </summary>
+    PUBLIC METHOD HasCompilerSwitch( switchName AS STRING ) AS LOGIC
+        FOREACH VAR switch IN SELF:GetCompilerSwitches( SELF:Name )
+            IF String.Compare( switch:Key, switchName, TRUE ) == 0 .AND. String.Compare( switch:Value, "true", TRUE ) == 0
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
+
     PROTECTED VIRTUAL METHOD GetCompilerSwitches( name AS STRING ) AS List<KeyValuePair<STRING, STRING>>
         VAR switches := List<KeyValuePair<STRING, STRING>>{}
         switches:Add( KeyValuePair<STRING, STRING>{ "Dialect", "FoxPro" } )
@@ -373,6 +394,12 @@ CLASS VSProject
         switches:Add( KeyValuePair<STRING, STRING>{ "Vo9", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Vo15", "true" } )
         switches:Add( KeyValuePair<STRING, STRING>{ "Ins", "true" } )
+        // FoxPro compatible arrays: arr = value fills the array, Name(1,2) can be an array access
+        IF SELF:FoxArraySupport
+            switches:Add( KeyValuePair<STRING, STRING>{ "Fox2", "true" } )
+        ENDIF
+        // FoxPro cursor support: Customer.LastName reads the field of a work area, as in VFP
+        switches:Add( KeyValuePair<STRING, STRING>{ "Fox3", "true" } )
         RETURN switches
 
 END CLASS

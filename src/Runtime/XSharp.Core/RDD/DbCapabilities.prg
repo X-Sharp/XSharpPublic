@@ -10,6 +10,71 @@ USING XSharp.RDD.Support
 
 BEGIN NAMESPACE XSharp.RDD
 
+    /// <summary>Remove a constraint from an exclusive, detached schema replacement.</summary>
+    INTERFACE IVfpSchemaIndex
+        METHOD DropStagedKey(orderInfo AS DbOrderInfo) AS LOGIC
+    END INTERFACE
+
+    /// <summary>Protect a FoxPro seek including temporary order selection and restoration.</summary>
+    INTERFACE IVfpOrderRead
+        METHOD BeginOrderRead() AS IDisposable
+        METHOD IsCurrentTag(tagName AS STRING, bagName AS STRING) AS LOGIC
+    END INTERFACE
+
+    /// <summary>Request supplied values in field order after reserving AUTOINC counters.</summary>
+    INTERFACE IVfpValidatedAppend
+        METHOD AppendValidatedValues(supplied AS Predicate<INT>, valueAt AS Func<INT,OBJECT>) AS LOGIC
+    END INTERFACE
+
+    /// <summary>Private edits belonging to a single local FoxPro work area.</summary>
+    INTERFACE IVfpBuffering
+        PROPERTY BufferMode AS INT GET
+        PROPERTY BufferRecord AS INT GET
+        METHOD ReadBufferView(includeEdits AS LOGIC, readRows AS Action) AS LOGIC
+        METHOD FinishBufferLevel(level AS INT, rollback AS LOGIC) AS VOID
+        METHOD SetBufferMode(mode AS INT) AS LOGIC
+        METHOD BufferValue(position AS INT, original AS LOGIC) AS OBJECT
+        METHOD FieldState(position AS INT, state AS INT) AS INT
+        METHOD NextModified(record AS INT) AS INT
+        METHOD RevertRows(allRows AS LOGIC) AS INT
+        METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS System.Collections.Generic.List<INT>) AS LOGIC
+    END INTERFACE
+
+    INTERNAL INTERFACE IVfpAutoIncrement
+        PROPERTY AutoIncError AS LOGIC GET SET
+        METHOD CheckAutoIncrement(supplied AS Predicate<INT>) AS LOGIC
+    END INTERFACE
+
+    INTERNAL INTERFACE IVfpBufferedDml INHERIT IVfpBuffering
+        PROPERTY OpenSequence AS INT64 GET
+        PROPERTY HasCurrentLock AS LOGIC GET
+        METHOD HasSiblingLock(record AS DWORD, fileLock AS LOGIC) AS LOGIC
+        METHOD UnlockShared(record AS OBJECT) AS LOGIC
+        METHOD PromoteLock(record AS DWORD) AS VOID
+        METHOD PrepareBufferedWrite() AS LOGIC
+        METHOD SkipImportRow() AS LOGIC
+        METHOD AppendTransfer(source AS IRdd, info AS DbTransInfo) AS LOGIC
+        METHOD AppendProvisionalRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
+        METHOD ReplaceRow(assignments AS Action) AS LOGIC
+        METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
+        PROPERTY HasCurrentOrder AS LOGIC GET
+        METHOD ProbeIndex(seek AS Func<LOGIC>, keyMatch AS LOGIC, move AS LOGIC, hit OUT LOGIC) AS LOGIC
+        METHOD KeyMatch(seek AS Func<LOGIC>) AS LOGIC
+        METHOD FoxSeek(info AS DbSeekInfo) AS LOGIC
+    END INTERFACE
+
+    INTERNAL INTERFACE IVfpBufferTransaction
+        METHOD BeginBufferLevel(level AS INT) AS VOID
+    END INTERFACE
+
+    INTERFACE IVfpBufferAccess
+        METHOD CopyBufferSnapshot(target AS IRdd, copyRows AS Action) AS LOGIC
+        METHOD ProbeIndex(seek AS Func<LOGIC>) AS LOGIC
+        PROPERTY HasValidationRules AS LOGIC GET
+        METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT
+        METHOD EvaluateBuffer(expression AS STRING, original AS LOGIC) AS OBJECT
+    END INTERFACE
+
     /// <summary>Explicit FoxPro record-zero locks, independent of automatic append locks.</summary>
     INTERFACE IVfpHeaderLock
         PROPERTY HasExplicitHeaderLock AS LOGIC GET
@@ -29,6 +94,11 @@ BEGIN NAMESPACE XSharp.RDD
 
         /// <summary>Clears the table header backlink so the table becomes a free table.</summary>
         METHOD ClearBacklink() AS VOID
+    END INTERFACE
+
+    /// <summary>Prepare a catalog link change and capture the exact previous header bytes.</summary>
+    INTERFACE IDbCatalogLinkEdit INHERIT IDbCatalogLink
+        METHOD PrepareBacklink(catalogPath AS STRING, restore OUT Action) AS Action
     END INTERFACE
 
     /// <summary>

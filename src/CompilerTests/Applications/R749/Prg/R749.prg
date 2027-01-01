@@ -1,3 +1,4 @@
+#pragma warnings (165, off)
 
 FUNCTION Start( ) AS VOID
   test()

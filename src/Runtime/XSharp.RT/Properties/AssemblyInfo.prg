@@ -19,3 +19,5 @@ using System.Runtime.CompilerServices
 [assembly: InternalsVisibleTo("XSharp.XPP,"+Constants.PUBLICKEY)]
 [assembly: InternalsVisibleTo("XSharp.VO,"+Constants.PUBLICKEY)]
 [assembly: InternalsVisibleTo("XSharp.VFP,"+Constants.PUBLICKEY)]
+
+[assembly: InternalsVisibleTo("XSharp.Data,"+Constants.PUBLICKEY)]

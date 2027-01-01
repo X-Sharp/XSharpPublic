@@ -1,0 +1,70 @@
+﻿// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+
+USING System
+USING System.Collections.Generic
+USING XSharp.Data
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Support
+USING XSharp.RDD.Enums
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+INTERNAL CLASS SqlDmlPlan
+    INTERNAL Filter AS SqlBoundWhere
+    INTERNAL BufferedTarget AS LOGIC
+    INTERNAL HasCorrelatedSubquery AS LOGIC
+    INTERNAL CandidateClause AS SqlExpressionContext
+    INTERNAL INITONLY SubqueryResults := SqlSubqueryResultStore{} AS SqlSubqueryResultStore
+    INTERNAL INITONLY OuterScope AS SqlCorrelationScope
+    INTERNAL INITONLY WhereFacts AS SqlExpressionFacts
+
+    INTERNAL CONSTRUCTOR(aliases AS Dictionary<STRING,STRING>, hasVolatileExpressions AS LOGIC, ;
+        whereClause AS SqlExpressionContext, nullExtendedTables := NULL AS Dictionary<STRING,LOGIC>)
+        SELF:OuterScope := SqlCorrelationScope.Create(aliases, nullExtendedTables)
+        SELF:OuterScope:IsDml := TRUE
+        SELF:OuterScope:HasVolatileExpressions := hasVolatileExpressions
+        SELF:WhereFacts := SqlExpressionAnalysis.Analyze(whereClause)
+END CLASS
+
+INTERNAL STATIC CLASS SqlDmlExecution
+
+    INTERNAL STATIC METHOD Execute(updateContext AS FoxUpdateContext, deleteContext AS FoxDeleteContext) AS LOGIC
+        USING VAR checkedReads := DbStatementReads.BeginCheckedReads()
+        VAR updating := updateContext != NULL
+        VAR sourceContext := IIF(updating, updateContext:FromContext, deleteContext:FromContext)
+        VAR resources := SqlStatementResources{sourceContext, TRUE}
+        VAR previousTally := RuntimeState.Tally
+        LOCAL statementFailure := NULL AS Exception
+        TRY
+            resources:Storage := SqlTemporaryStorage.BeginStatement()
+            IF !updating .AND. deleteContext:JoinList:Count != 0
+                THROW Error{"DELETE requires comma-separated sources"}
+            ENDIF
+            VAR commandName := IIF(updating, "UPDATE", "DELETE")
+            VAR targetName := IIF(updating, updateContext:TableName, deleteContext:TableName)
+            VAR whereClause := IIF(updating, updateContext:WhereClause, deleteContext:WhereClause)
+            VAR targetInfo := SqlDmlTargetInfo.Resolve(targetName, sourceContext, commandName, updating)
+            USING VAR sources := SqlDmlSourcePlanner.Prepare(sourceContext, targetInfo, commandName, IIF(updating, "UPD", "DEL"), ;
+                whereClause, resources:Derived, resources:Sources, OUT VAR aliases, OUT VAR hasVolatileExpressions, updateContext)
+            LOCAL affected AS LONG
+            IF updating
+                affected := SqlUpdateExecution.ExecuteUpdatePlan(updateContext, targetInfo, sources, aliases, hasVolatileExpressions)
+            ELSE
+                affected := SqlDeleteExecution.ExecuteDeletePlan(whereClause, targetInfo, sources, aliases, hasVolatileExpressions)
+            ENDIF
+            SqlEngine.SetSqlTally(affected)
+            RETURN TRUE
+        CATCH failure AS Exception
+            RuntimeState.Tally := previousTally
+            statementFailure := failure
+            THROW
+        FINALLY
+            resources:Release(statementFailure)
+        END TRY
+END CLASS
+END NAMESPACE

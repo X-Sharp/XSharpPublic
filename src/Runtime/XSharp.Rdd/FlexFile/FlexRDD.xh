@@ -64,18 +64,7 @@ BEGIN NAMESPACE XSharp.RDD
                 IF column != NULL .AND. column:IsNull() .AND. !SELF:ReturnRawData
                     RETURN DBNull.Value
                 ENDIF
-                // At this level, the return value is the raw Data, in BYTE[]
-                if rawData != NULL
-                    IF SELF:ReturnRawData
-                        RETURN rawData
-                    ENDIF
-                    RETURN SELF:oFlexMemo:DecodeValue(rawData)
-                else
-                    IF SELF:ReturnRawData
-                        RETURN <BYTE>{}
-                    ENDIF
-                    return column:BlankValue()
-                ENDIF
+                RETURN SELF:oFlexMemo:DecodeField(column, rawData, SELF:ReturnRawData)
             ENDIF
             RETURN SUPER:GetValue(nFldPos)
 
@@ -109,12 +98,7 @@ BEGIN NAMESPACE XSharp.RDD
                                 ENDIF
                                 RETURN oColumn:PutValue(0, SELF:_RecordBuffer)
                             ENDIF
-                            LOCAL bData AS BYTE[]
-                            if oColumn:IsBinary
-                                bData := (Byte[]) oValue
-                            ELSE
-                                bData := SELF:oFlexMemo:EncodeValue(oValue)
-                            ENDIF
+                            VAR bData := SELF:oFlexMemo:EncodeField(oColumn, oValue, SELF:ReturnRawData)
                             IF SELF:oFlexMemo:PutValue(nFldPos, bData)
                                 // Update the Field Info with the new MemoBlock Position
                                 RETURN oColumn:PutValue(SELF:oFlexMemo:LastWrittenBlockNumber, SELF:_RecordBuffer)
@@ -152,18 +136,6 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
             LOCAL oResult := NULL AS OBJECT
             SWITCH nOrdinal
-            CASE DbInfo.DBI_MEMOHANDLE
-                IF ( SELF:oFlexMemo != NULL .AND. SELF:oFlexMemo:IsOpen)
-                    oResult := SELF:oFlexMemo:_hFile
-                ELSE
-                    oResult := IntPtr.Zero
-                ENDIF
-            CASE DbInfo.DBI_MEMOSTREAM
-                IF ( SELF:oFlexMemo != NULL .AND. SELF:oFlexMemo:IsOpen)
-                    oResult := SELF:oFlexMemo:_oStream
-                ELSE
-                    oResult := NULL
-                ENDIF
             CASE DbInfo.DBI_MEMOEXT
                 IF ( SELF:oFlexMemo != NULL .AND. SELF:oFlexMemo:IsOpen)
                     oResult := System.IO.Path.GetExtension(SELF:oFlexMemo:FileName)

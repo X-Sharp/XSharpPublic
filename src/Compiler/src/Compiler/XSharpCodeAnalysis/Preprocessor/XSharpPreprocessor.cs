@@ -225,7 +225,15 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         readonly Dictionary<string, Func<XSharpToken, XSharpToken>> _macroDefines = new(StringComparer.OrdinalIgnoreCase);
 
-        readonly Stack<bool> _defStates = new();
+        sealed class ConditionalState
+        {
+            internal bool ParentActive;
+            internal bool Active;
+            internal bool BranchTaken;
+            internal bool ElseSeen;
+        }
+
+        readonly Stack<ConditionalState> _defStates = new();
         readonly Stack<XSharpToken> _regions = new();
         TextProperties _textProps;
         readonly string _fileName = null;
@@ -264,6 +272,13 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             _macroDefines.Add(macro, (token) => new XSharpPPToken(type, value, token));
         }
 
+        /// <summary>
+        /// The macros that give the value of a compiler option (TRUE or FALSE, <c>HasOption</c> of the name without underscores);
+        /// the IDE rule set's header key reads the same list.
+        /// </summary>
+        internal static readonly string[] OptionMacros = new string[] { "__VO1__", "__VO2__", "__VO3__", "__VO4__", "__VO5__", "__VO6__", "__VO7__", "__VO8__", "__VO9__", "__VO10__",
+                                        "__VO11__","__VO12__","__VO13__","__VO14__","__VO15__","__VO16__","__VO17__","__XPP1__", "__FOX1__","__FOX2__",
+                                        "__FOX3__","__MEMVAR__","__UNDECLARED__"};
         private void initStdDefines(string fileName)
         {
             // Note Macros such as __ENTITY__ and  __SIG__ are handled in the transformation phase
@@ -351,10 +366,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             addMacro("__SYSDIR__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.SystemDir);
             addMacro("__WINDIR__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.WindowsDir);
             addMacro("__WINDRIVE__", XSharpLexer.STRING_CONST, XSharpSpecificCompilationOptions.WindowsDir?.Substring(0, 2));
-            var options = new string[] { "__VO1__", "__VO2__", "__VO3__", "__VO4__", "__VO5__", "__VO6__", "__VO7__", "__VO8__", "__VO9__", "__VO10__",
-                                        "__VO11__","__VO12__","__VO13__","__VO14__","__VO15__","__VO16__","__VO17__","__XPP1__", "__FOX1__","__FOX2__",
-                                        "__FOX3__","__MEMVAR__","__UNDECLARED__"};
-            foreach (var option in options)
+            foreach (var option in OptionMacros)
             {
                 _macroDefines.Add(option, (token) => new XSharpPPToken(_options.HasOption(option.Replace("_", ""), token, null) ? XSharpLexer.TRUE_CONST : XSharpLexer.FALSE_CONST, option, token));
             }
@@ -696,6 +708,10 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     doEndifDirective(line);
                     line = null;
                     break;
+                case XSharpLexer.PP_ELIF:
+                    doElifDirective(line);
+                    line = null;
+                    break;
                 case XSharpLexer.PP_ELSE:
                     doElseDirective(line);
                     line = null;
@@ -937,7 +953,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         bool IsActive()
         {
-            return _defStates.Count == 0 || _defStates.Peek();
+            return _defStates.Count == 0 || _defStates.Peek().Active;
         }
 
         bool IsDefinedMacro(XSharpToken t)
@@ -1483,7 +1499,11 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             // But this will , since there are spaces around the token
             // System. Console .WriteLine("zxc")
             Debug.Assert(line?.Count > 0);
-            if (iPos > 0 && line[iPos - 1].Type == XSharpLexer.DOT)
+            // FoxPro: VFP also replaces a define before and after a dot (REFVAR.Add(), m.REFVAR, o.REFVAR)
+            // when the define has a value. Defines without a value (such as /define:DEBUG) keep the X# rule,
+            // so Debug.WriteLine() is never changed.
+            bool foxDots = _options.Dialect == XSharpDialect.FoxPro && hasDefineValue(line[iPos]);
+            if (!foxDots && iPos > 0 && line[iPos - 1].Type == XSharpLexer.DOT)
             {
                 return false;
             }
@@ -1492,7 +1512,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             XSharpToken token = line[iPos];
             if (token.IsIdentifier() || token.IsKeyword())
             {
-                if (iPos < line.Count - 1)
+                if (!foxDots && iPos < line.Count - 1)
                 {
                     token = line[iPos + 1];
                     if (token.Type == XSharpLexer.DOT)
@@ -1501,6 +1521,85 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 return true;
             }
             return false;
+        }
+        private bool hasDefineValue(XSharpToken token)
+        {
+            return token.Text != null && _symbolDefines.TryGetValue(token.Text, out var deflist) && deflist?.Count > 0;
+        }
+
+        /// <summary>
+        /// FoxPro: VFP replaces defines inside a string between [ ] (not inside ' or " strings, also not inside
+        /// quotes in the [ ] string), as whole words: [the KEYNAME here] becomes [the abc here] with #define KEYNAME abc.
+        /// Only defines with a value are replaced. Returns false when nothing was replaced.
+        /// </summary>
+        private bool expandDefinesInBracketString(XSharpToken token, out XSharpToken newToken)
+        {
+            newToken = null;
+            var text = token.Text;
+            if (text == null || text.Length < 3 || text[0] != '[' || text[text.Length - 1] != ']')
+                return false;
+            var inner = text.Substring(1, text.Length - 2);
+            var expanded = expandDefinesInText(inner, new HashSet<string>(_symbolDefines.Comparer));
+            if (expanded == inner)
+                return false;
+            newToken = new XSharpPPToken(XSharpLexer.BRACKETED_STRING_CONST, "[" + expanded + "]", token, true);
+            return true;
+        }
+
+        private string expandDefinesInText(string text, HashSet<string> active)
+        {
+            static bool isWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+            var sb = new StringBuilder(text.Length);
+            int i = 0;
+            while (i < text.Length)
+            {
+                char c = text[i];
+                if (c == '\'' || c == '"')
+                {
+                    // quoted text inside the [ ] string is not changed
+                    int end = text.IndexOf(c, i + 1);
+                    end = end < 0 ? text.Length : end + 1;
+                    sb.Append(text, i, end - i);
+                    i = end;
+                }
+                else if (isWordChar(c))
+                {
+                    int start = i;
+                    while (i < text.Length && isWordChar(text[i]))
+                        i++;
+                    var word = text.Substring(start, i - start);
+                    if (!char.IsDigit(word[0]) && !active.Contains(word) &&
+                        _symbolDefines.TryGetValue(word, out var deflist) && deflist?.Count > 0)
+                    {
+                        active.Add(word);
+                        sb.Append(expandDefinesInText(defineValueText(deflist), active));
+                        active.Remove(word);
+                    }
+                    else
+                    {
+                        sb.Append(word);
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                    i++;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string defineValueText(IList<XSharpToken> deflist)
+        {
+            // the value as written in the source, with its spaces
+            var first = deflist[0];
+            var last = deflist[deflist.Count - 1];
+            var input = first.InputStream;
+            if (input != null && last.InputStream == input && first.StartIndex >= 0 && last.StopIndex >= first.StartIndex)
+            {
+                return input.GetText(Antlr4.Runtime.Misc.Interval.Of(first.StartIndex, last.StopIndex));
+            }
+            return deflist.AsString();
         }
         #region Preprocessor Directives
 
@@ -1895,17 +1994,25 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         }
         private void doIfDirective(IList<XSharpToken> original)
         {
+            writeToPPO(original, true);
+            bool parentActive = IsActive();
+            bool condition = parentActive && evaluateIfExpression(original);
+            _defStates.Push(new ConditionalState { ParentActive = parentActive, Active = condition, BranchTaken = condition });
+        }
+
+        private bool evaluateIfExpression(IList<XSharpToken> original)
+        {
             List<IToken> expandedTokens = new();
             bool startOfExpression = false;
             bool afterIf = false;
             XSharpToken ifToken = null;
-            writeToPPO(original, true);
             foreach (var token in original)
             {
                 bool include = startOfExpression;
                 switch (token.Type)
                 {
                     case XSharpLexer.PP_IF:
+                    case XSharpLexer.PP_ELIF:
                         afterIf = true;
                         ifToken = token;
                         break;
@@ -1920,6 +2027,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     if (token.IsIdentifier() || token.IsKeyword())
                     {
+                        // a macro can also be read as an identifier, for example after a dot
                         var id = token.Text;
                         if (_symbolDefines.ContainsKey(id))
                         {
@@ -1927,11 +2035,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                         }
                         else if (_macroDefines.ContainsKey(id))
                         {
-                            var tokens = _symbolDefines[id];
-                            foreach (var t in tokens)
-                            {
-                                expandedTokens.Add(new XSharpPPToken(t, t, true));
-                            }
+                            expandedTokens.Add(getIfMacroValue(token));
                         }
                         else
                         {
@@ -1945,9 +2049,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
                         if (token.Type == XSharpLexer.MACRO)
                         {
-                            var newtoken = getMacroValue(token);
-                            expandedTokens.Add(newtoken);
-
+                            expandedTokens.Add(getIfMacroValue(token));
                         }
                         else
                         {
@@ -1957,12 +2059,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
             }
             // expanded tokens now contains an expression that we want to evaluate
-            bool condition = false;
-            if (ifToken != null)
-            {
-                condition = EvaluateTokens(expandedTokens, ifToken);
-            }
-            _defStates.Push(condition);
+            return ifToken != null && EvaluateTokens(expandedTokens, ifToken);
         }
 
         /// <summary>
@@ -1978,12 +2075,29 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 {
                     expandIfDefine(t.Text, expandedTokens, active);
                 }
+                else if (t.Type == XSharpLexer.MACRO)
+                {
+                    expandedTokens.Add(getIfMacroValue(t));
+                }
                 else
                 {
                     expandedTokens.Add(new XSharpPPToken(t, t, true));
                 }
             }
             active.Remove(id);
+        }
+
+        /// <summary>
+        /// The value of a macro such as __VO1__ in an #if expression. The value must be on the default channel, because the parser
+        /// does not see the tokens on the channel of the directive. A macro that is not defined has the value FALSE.
+        /// </summary>
+        private XSharpToken getIfMacroValue(XSharpToken token)
+        {
+            if (_macroDefines.ContainsKey(token.Text))
+            {
+                return new XSharpPPToken(getMacroValue(token), token, true);
+            }
+            return new XSharpPPToken(XSharpLexer.FALSE_CONST, token.Text, token, true);
         }
 
         bool EvaluateTokens(List<IToken> tokens, XSharpToken ifToken)
@@ -2024,41 +2138,52 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
         private void doIfDefDirective(IList<XSharpToken> original, bool isIfDef)
         {
             var line = stripWs(original);
+            bool parentActive = IsActive();
+            bool condition = false;
             if (line.Count < 2)
             {
                 Error(line[0], ErrorCode.ERR_PreProcessorError, "Identifier expected");
-                return;
             }
-            if (IsActive())
+            else if (parentActive)
             {
                 var def = line[1];
                 if (def.IsIdentifier() || def.IsKeyword())
                 {
-                    if (isIfDef)
-                        _defStates.Push(IsDefined(def.Text, def));
-                    else
-                        _defStates.Push(!IsDefined(def.Text, def));
+                    condition = IsDefined(def.Text, def) == isIfDef;
                 }
                 else if (def.Type == XSharpLexer.MACRO)
                 {
-                    if (isIfDef)
-                        _defStates.Push(IsDefinedMacro(def));
-                    else
-                        _defStates.Push(!IsDefinedMacro(def));
+                    condition = IsDefinedMacro(def) == isIfDef;
                 }
                 else
                 {
                     Error(def, ErrorCode.ERR_PreProcessorError, "Identifier expected");
                 }
+            }
+            _defStates.Push(new ConditionalState { ParentActive = parentActive, Active = condition, BranchTaken = condition });
+            if (parentActive)
+            {
                 writeToPPO(original, true);
-
             }
             else
             {
-                _defStates.Push(false);
                 writeToPPO("");
             }
             checkForUnexpectedPPInput(line, 2);
+        }
+
+        private void doElifDirective(IList<XSharpToken> original)
+        {
+            var line = stripWs(original);
+            writeToPPO(original, true);
+            if (_defStates.Count == 0 || _defStates.Peek().ElseSeen)
+            {
+                Error(line[0], ErrorCode.ERR_PreProcessorError, "Unexpected #elif");
+                return;
+            }
+            var state = _defStates.Peek();
+            state.Active = state.ParentActive && !state.BranchTaken && evaluateIfExpression(original);
+            state.BranchTaken |= state.Active;
         }
 
         private void doElseDirective(IList<XSharpToken> original)
@@ -2066,19 +2191,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             var line = stripWs(original);
             Debug.Assert(line?.Count > 0);
             writeToPPO(original, true);
-            if (_defStates.Count > 0)
+            if (_defStates.Count > 0 && !_defStates.Peek().ElseSeen)
             {
-                bool a = _defStates.Pop();
-                if (IsActive())
-                {
-                    _defStates.Push(!a);
-                }
-                else
-                    _defStates.Push(false);
+                var state = _defStates.Peek();
+                state.ElseSeen = true;
+                state.Active = state.ParentActive && !state.BranchTaken;
+                state.BranchTaken |= state.Active;
             }
             else
             {
-                Error(Lt(), ErrorCode.ERR_PreProcessorError, "Unexpected #else");
+                Error(line[0], ErrorCode.ERR_PreProcessorError, "Unexpected #else");
             }
             checkForUnexpectedPPInput(line, 1);
         }
@@ -2491,31 +2613,20 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             line = result;
                         }
                     }
-                    // SQL-text commands capture expressions for the runtime SQL parser.
-                    // Ordinary FoxPro translations must run after that text is stringized.
-                    if (_hasCommandrules && line.Count > 0 && _options.Dialect == XSharpDialect.FoxPro &&
-                        doProcessCommands(line, out var sqlResult, sqlTextOnly: true))
+                    if (_hasTransrules && line.Count > 0)
                     {
-                        changed = true;
-                        line = result = sqlResult;
-                    }
-                    else
-                    {
-                        if (_hasTransrules && line.Count > 0)
+                        if (doProcessTranslates(line, out result))
                         {
-                            if (doProcessTranslates(line, out result))
-                            {
-                                changed = true;
-                                line = result;
-                            }
+                            changed = true;
+                            line = result;
                         }
-                        if (_hasCommandrules && line.Count > 0)
+                    }
+                    if (_hasCommandrules && line.Count > 0)
+                    {
+                        if (doProcessCommands(line, out result))
                         {
-                            if (doProcessCommands(line, out result))
-                            {
-                                changed = true;
-                                line = result;
-                            }
+                            changed = true;
+                            line = result;
                         }
                     }
                     if (changed && result != null && result.Count > 0)
@@ -2648,6 +2759,16 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             }
                         }
                     }
+                    else if (token.Type == XSharpLexer.BRACKETED_STRING_CONST && _options.Dialect == XSharpDialect.FoxPro &&
+                        token.SourceSymbol == null && expandDefinesInBracketString(token, out var newString))
+                    {
+                        // FoxPro: defines inside [ ] strings. Only original tokens, so a changed string is not expanded again.
+                        if (tempResult == null)
+                        {
+                            tempResult = copySource(line, i);
+                        }
+                        tempResult.Add(newString);
+                    }
                     else if (tempResult != null)
                     {
                         tempResult.Add(token);
@@ -2747,7 +2868,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             result.Add(current);
             return result;
         }
-        private bool doProcessCommands(IList<XSharpToken> line, out IList<XSharpToken> result, bool sqlTextOnly = false)
+        private bool doProcessCommands(IList<XSharpToken> line, out IList<XSharpToken> result)
         {
             Debug.Assert(line?.Count > 0);
             line = stripWs(line);
@@ -2759,7 +2880,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             while (true)
             {
                 var rule = _cmdRules.FindMatchingRule(result, out var matchInfo);
-                if (rule == null || (sqlTextOnly && !rule.CapturesEmbeddedSqlText))
+                if (rule == null)
                 {
                     // nothing to do, so exit. Leave changed the way it is. This does not have to be the first iteration
                     break;
@@ -2779,8 +2900,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     result.Clear();
                     return false;
                 }
-                if (sqlTextOnly)
-                    break;
 
                 // the UDC may have introduced a new semi colon and created more than one sub statement
                 // so check to see and then process every statement

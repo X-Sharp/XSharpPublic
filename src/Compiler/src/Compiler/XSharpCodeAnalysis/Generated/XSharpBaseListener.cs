@@ -8,7 +8,7 @@
 // </auto-generated>
 //------------------------------------------------------------------------------
 
-// Generated from E:\XSharp\dev\XSharp-xsccrash\src\Compiler\src\Compiler\XSharpCodeAnalysis\Parser\XSharp.g4 by ANTLR 4.6.1-SNAPSHOT
+// Generated from C:\Projects\Xsharp-CS12\src\Compiler\src\Compiler\XSharpCodeAnalysis\Parser\XSharp.g4 by ANTLR 4.6.1-SNAPSHOT
 
 // Unreachable code detected
 #pragma warning disable 0162
@@ -214,6 +214,21 @@ public partial class XSharpBaseListener : IXSharpListener {
 	/// </summary>
 	/// <param name="context">The parse tree.</param>
 	public virtual void ExitSuperExpression([NotNull] XSharpParser.SuperExpressionContext context) { }
+
+	/// <summary>
+	/// Enter a parse tree produced by the <c>foxCastExpression</c>
+	/// labeled alternative in <see cref="XSharpParser.primary"/>.
+	/// <para>The default implementation does nothing.</para>
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	public virtual void EnterFoxCastExpression([NotNull] XSharpParser.FoxCastExpressionContext context) { }
+	/// <summary>
+	/// Exit a parse tree produced by the <c>foxCastExpression</c>
+	/// labeled alternative in <see cref="XSharpParser.primary"/>.
+	/// <para>The default implementation does nothing.</para>
+	/// </summary>
+	/// <param name="context">The parse tree.</param>
+	public virtual void ExitFoxCastExpression([NotNull] XSharpParser.FoxCastExpressionContext context) { }
 
 	/// <summary>
 	/// Enter a parse tree produced by the <c>tupleExpression</c>

@@ -2,6 +2,7 @@
 USING System.Collections.Generic
 USING System.Diagnostics
 USING System.Globalization
+USING XSharp.Data
 USING XSharp.VFP
 
 FUNCTION Start(args AS STRING[]) AS VOID STRICT
@@ -41,34 +42,130 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
 
     // A list keeps the display and execution order the same.
     LOCAL benchmarks := List<KeyValuePair<STRING, Action<INT, INT>>>{} AS List<KeyValuePair<STRING, Action<INT, INT>>>
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LocalAccess", { warmup, runs => LocalAccessBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"NtxAccess", { warmup, runs => NtxAccessBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ResidualScan", { warmup, runs => ResidualScanBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RepeatedSelect", { warmup, runs => RepeatedSelectBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DenseDml", { warmup, runs => DenseDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DmlExecution", { warmup, runs => DmlExecutionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DuplicateSourceDml", { warmup, runs => DuplicateSourceDmlBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SourceAndSchemaSetup", { warmup, runs => SourceAndSchemaSetupBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StatementSetup", { warmup, runs => StatementSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingProjection", { warmup, runs => StreamingProjectionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MacroStringCounts", { warmup, runs => MacroStringCountsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"NestedStrings", { warmup, runs => NestedStringsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MacroOverloads", { warmup, runs => MacroOverloadsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectFields", { warmup, runs => DirectFieldsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectJoinFields", { warmup, runs => DirectJoinFieldsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"StreamingUnionAll", { warmup, runs => StreamingUnionAllBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BufferedUnion", { warmup, runs => BufferedUnionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DistinctRows", { warmup, runs => DistinctRowsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorReadWrite", { warmup, runs => TemporaryCursorBenchmark(32, FALSE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorReadOnly", { warmup, runs => TemporaryCursorBenchmark(32, FALSE, warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorReadOnlySpill", { warmup, runs => TemporaryCursorBenchmark(4095, FALSE, warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorSelfReadOnly", { warmup, runs => TemporaryCursorBenchmark(32, FALSE, warmup, runs, TRUE, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorSelfReadWrite", { warmup, runs => TemporaryCursorBenchmark(32, FALSE, warmup, runs, FALSE, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorSelfSpill", { warmup, runs => TemporaryCursorBenchmark(4095, FALSE, warmup, runs, FALSE, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorDerived", { warmup, runs => TemporaryCursorBenchmark(32, TRUE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorBelowLimit", { warmup, runs => TemporaryCursorBenchmark(4094, FALSE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorSpill", { warmup, runs => TemporaryCursorBenchmark(4095, FALSE, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxSmall", { warmup, runs => TemporaryCursorCdxBenchmark(256, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxSpill", { warmup, runs => TemporaryCursorCdxBenchmark(16384, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 0, 1) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(16384, warmup, runs, 0, 1) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorCdxAliasesMemo", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384, 1) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMultiCdxAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 0, 2) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMultiCdxAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(16384, warmup, runs, 0, 2) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SqlFilters", { warmup, runs => SqlFiltersBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ExclusiveTableAliases", { warmup, runs => ExclusiveTableAliasesBenchmark(4094, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesInMemory", { warmup, runs => TemporaryCursorAliasesBenchmark(4094, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorAliasesSpill", { warmup, runs => TemporaryCursorAliasesBenchmark(4095, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoSmall", { warmup, runs => TemporaryCursorMemoBenchmark(256, 64, warmup, runs) }})
+    // Each 4088-byte memo and its 8-byte header occupy 4 KiB. The FPT header pushes row 256 over 1 MiB.
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoBelowLimit", { warmup, runs => TemporaryCursorMemoBenchmark(255, 4088, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoSpill", { warmup, runs => TemporaryCursorMemoBenchmark(256, 4088, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoLarge", { warmup, runs => TemporaryCursorMemoBenchmark(256, 16384, warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 64) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesLarge", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoReplacements", { warmup, runs => TemporaryMemoReplacementsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedInOptimization", { warmup, runs => CorrelatedInOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MembershipBitmap", { warmup, runs => MembershipBitmapBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveMembership", { warmup, runs => AdaptiveMembershipBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SubqueryFields", { warmup, runs => SubqueryFieldsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCorrelation", { warmup, runs => AdaptiveCorrelationBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelationReuse", { warmup, runs => CorrelationReuseBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelationRanges", { warmup, runs => CorrelationRangesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelationFiltering", { warmup, runs => CorrelationFilteringBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"QuantifiedComparisons", { warmup, runs => QuantifiedComparisonsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ExactSelection", { warmup, runs => ExactSelectionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DirectAggregates", { warmup, runs => DirectAggregatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SharedAggregates", { warmup, runs => SharedAggregatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RangeAccess", { warmup, runs => RangeAccessBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CompoundPredicates", { warmup, runs => CompoundPredicatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"EqualityRange", { warmup, runs => EqualityRangeBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptivePoints", { warmup, runs => AdaptivePointsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MultiRange", { warmup, runs => MultiRangeBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinedPredicates", { warmup, runs => JoinedPredicatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCandidatesJoins", { warmup, runs => AdaptiveJoinCandidatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCandidatesSubqueries", { warmup, runs => AdaptiveSubqueryCandidatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveCandidatesDml", { warmup, runs => AdaptiveDmlCandidatesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeyFiltering", { warmup, runs => JoinKeyFilteringBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinFiltering", { warmup, runs => JoinFilteringBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccess", { warmup, runs => BitmapAccessBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessPrimitives", { warmup, runs => BitmapAccessPrimitivesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessAdaptive", { warmup, runs => BitmapAccessAdaptiveBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapAccessSparseTop", { warmup, runs => BitmapAccessSparseTopBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"OrderedAccess", { warmup, runs => OrderedAccessBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"BitmapDensity", { warmup, runs => BitmapDensityBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ComparisonPlanning", { warmup, runs => ComparisonPlanningBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreMultiTag", { warmup, runs => RushmoreMultiTagBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreNegatedResidual", { warmup, runs => RushmoreNegatedResidualBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreStandaloneNot", { warmup, runs => RushmoreStandaloneNotBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"XBaseLogical", { warmup, runs => XBaseLogicalBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIndexedOrDense", { warmup, runs => RushmoreIndexedOrBenchmark(18000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIndexedOrSparse", { warmup, runs => RushmoreIndexedOrBenchmark(20, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreTypedOr", { warmup, runs => RushmoreTypedOrBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreBetweenRange", { warmup, runs => RushmoreBetweenRangeBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreInList", { warmup, runs => RushmoreInListBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreLikePrefix", { warmup, runs => RushmoreLikePrefixBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinLookupSetup", { warmup, runs => JoinLookupSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TinyJoinCrossover", { warmup, runs => TinyJoinCrossoverBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoin", { warmup, runs => IndexJoinBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinClustered", { warmup, runs => IndexJoinBenchmark(warmup, runs, 20, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinInterleaved", { warmup, runs => IndexJoinBenchmark(warmup, runs, 20) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexJoinOverflow", { warmup, runs => IndexJoinBenchmark(warmup, runs, 100) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeySelection", { warmup, runs => JoinKeySelectionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinKeyRecognition", { warmup, runs => JoinKeyRecognitionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinCounts", { warmup, runs => JoinCountsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveJoin", { warmup, runs => AdaptiveJoinBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MultiJoinSelection", { warmup, runs => AdaptiveJoinBenchmark(warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"VolatileJoin", { warmup, runs => VolatileJoinBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LaterJoinPlanning", { warmup, runs => LaterJoinPlanningBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdjacentJoinFiltering", { warmup, runs => AdjacentJoinFilteringBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinReordering", { warmup, runs => JoinReorderingBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinWhereBitmapIndexJoin", { warmup, runs => JoinWhereBitmapIndexJoinBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CommaEquiJoinHash", { warmup, runs => CommaEquiJoinHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CardinalityHashOverIndex", { warmup, runs => CardinalityHashOverIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AutoIncHashJoin", { warmup, runs => AutoIncHashJoinBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"OrdinaryHashJoin", { warmup, runs => OrdinaryHashJoinBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"HashSpill", { warmup, runs => HashSpillBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedExpression", { warmup, runs => GroupedExpressionBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedResults", { warmup, runs => GroupedResultsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedCounts", { warmup, runs => GroupedCountsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedRetention", { warmup, runs => GroupedRetentionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedImplicitOrder", { warmup, runs => GroupedExpressionBenchmark(warmup, runs, FALSE, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"OrderedTop", { warmup, runs => OrderedTopBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexedTop", { warmup, runs => IndexedTopBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TopPercent", { warmup, runs => TopPercentBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"IndexedOrderBy", { warmup, runs => IndexedOrderByBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedPaddedText", { warmup, runs => GroupedPaddedTextBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedCurrency", { warmup, runs => GroupedExpressionBenchmark(warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryDml", { warmup, runs => TemporaryDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryIndexes", { warmup, runs => TemporaryIndexesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCorrelation", { warmup, runs => TemporaryIndexesBenchmark(warmup, runs, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryDiskIndexes", { warmup, runs => TemporaryDiskIndexesBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ComplexExpressionIndex", { warmup, runs => ComplexExpressionIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreExpressionIndex", { warmup, runs => RushmoreExpressionIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreCompositePrefix", { warmup, runs => RushmoreCompositePrefixBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RushmoreIsNullIndex", { warmup, runs => RushmoreIsNullIndexBenchmark(warmup, runs) }})
@@ -80,12 +177,16 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseDelete", { warmup, runs => SparseDeleteBenchmark(warmup, runs) }})
 
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseUpdateFrom", { warmup, runs => SparseUpdateFromBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"AdaptiveDml", { warmup, runs => AdaptiveDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UpdateFromTargetIndex", { warmup, runs => UpdateFromTargetIndexBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DeleteMultiSourceHash", { warmup, runs => DeleteMultiSourceHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedDelete", { warmup, runs => CorrelatedDeleteBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedExists", { warmup, runs => CorrelatedExistsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinedExists", { warmup, runs => JoinedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"UnqualifiedCorrelatedExists", { warmup, runs => UnqualifiedCorrelatedExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionExists", { warmup, runs => CorrelatedUnionExistsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionIn", { warmup, runs => CorrelatedUnionInBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionSetup", { warmup, runs => CorrelatedUnionSetupBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedUnionScalarMemo", { warmup, runs => CorrelatedUnionScalarMemoBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"InMemoryCorrelatedScalar", { warmup, runs => InMemoryCorrelatedScalarBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"InMemoryCorrelatedIn", { warmup, runs => InMemoryCorrelatedInBenchmark(warmup, runs) }})
@@ -94,7 +195,25 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarWhere", { warmup, runs => CorrelatedScalarWhereBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedScalarHighCard", { warmup, runs => CorrelatedScalarHighCardBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinIndexLookup", { warmup, runs => LeftJoinIndexLookupBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutHash", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "LEFT", FALSE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LeftJoinFanOutIndex", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "LEFT", TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocRightHash", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "RIGHT", FALSE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocRightIndex", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "RIGHT", TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocFullHash", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "FULL", FALSE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocFullIndex", { warmup, runs => JoinFanOutBenchmark(warmup, runs, "FULL", TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocHashUnique", { warmup, runs => HashKeyBenchmark(warmup, runs, 2048) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocHashDuplicate", { warmup, runs => HashKeyBenchmark(warmup, runs, 64) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocHashComposite", { warmup, runs => HashKeyBenchmark(warmup, runs, 64, TRUE) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinAllocGroupedScan", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"GroupedJoinHash", { warmup, runs => GroupedJoinHashBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamInner", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Inner") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamOuter", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Outer") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamSelective", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Selective") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamFiltered", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Filtered") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamGrouped", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Grouped") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"JoinStreamIndexed", { warmup, runs => JoinStreamBenchmark(warmup, runs, "Indexed") }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MaterializeDml", { warmup, runs => MaterializeDmlBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MaterializeSubqueries", { warmup, runs => MaterializeSubqueriesBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SmallerLeftHash", { warmup, runs => SmallerLeftHashBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCatalog", { warmup, runs => RiCatalogBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RiCascadeHierarchy", { warmup, runs => RiHierarchyBenchmark(warmup, runs) }})
@@ -105,6 +224,11 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RestrictInsertLarge", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionRiCommit", { warmup, runs => RestrictInsertBenchmark(10000, warmup, runs, TRUE) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"VfpSharedLocks", { warmup, runs => VfpSharedLocksBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableOpen", { warmup, runs => DurableOpenBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableSchema", { warmup, runs => DurableSchemaBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurablePlacement", { warmup, runs => DurablePlacementBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"DurableRecovery", { warmup, runs => DurableRecoveryBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"Buffering", { warmup, runs => BufferingBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionBatchCommit", { warmup, runs => TransactionBatchCommitBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionCdxRebase", { warmup, runs => TransactionCdxRebaseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TransactionReindex", { warmup, runs => TransactionReindexBenchmark(warmup, runs) }})
@@ -160,17 +284,26 @@ FUNCTION ReportBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT,
     ENDIF
     RETURN
 
-FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT, iterations AS INT, ;
-    disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
-    AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disableOptimizations)
-    LOCAL samples := List<REAL8>{iterations} AS List<REAL8>
-    VAR allocations := List<REAL8>{iterations}
+FUNCTION AllocationCounter() AS Func<INT64>
     // The .NET 4.7 reference assemblies predate this optional runtime counter.
     VAR counter := typeof(GC):GetMethod("GetAllocatedBytesForCurrentThread")
     LOCAL allocated := NULL AS Func<INT64>
     IF counter != NULL
         allocated := (Func<INT64>)counter:CreateDelegate(typeof(Func<INT64>))
     ENDIF
+    RETURN allocated
+
+FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT, iterations AS INT, ;
+    disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
+    RETURN MeasureStatement({ => __SqlSelect(query) }, resultAlias, warmups, iterations, ;
+        disableOptimizations, verifyResult, captureDiagnostics)
+
+STATIC FUNCTION MeasureStatement(execute AS Action, resultAlias AS STRING, warmups AS INT, iterations AS INT, ;
+    disableOptimizations AS LOGIC, verifyResult AS Action, captureDiagnostics AS Func<LOGIC, Action>) AS REAL8
+    AppContext.SetSwitch(EmbeddedSqlRuntimeOptions.DisableOptimizationsSwitch, disableOptimizations)
+    LOCAL samples := List<REAL8>{iterations} AS List<REAL8>
+    VAR allocations := List<REAL8>{iterations}
+    VAR allocated := AllocationCounter()
     LOCAL timer := Stopwatch{} AS Stopwatch
     FOR VAR sample := -warmups TO iterations - 1
         LOCAL verifyDiagnostics := NULL AS Action
@@ -181,7 +314,7 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
         TRY
             VAR before := IIF(allocated == NULL, 0L, allocated())
             timer:Restart()
-            __SqlSelect(query)
+            execute()
             timer:Stop()
             IF sample >= 0
                 IF allocated != NULL
@@ -189,16 +322,18 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
                 ENDIF
                 samples:Add(timer:Elapsed:TotalMilliseconds)
             ENDIF
-            IF !Used(resultAlias)
-                THROW Exception{"Expected result cursor " + resultAlias}
+            IF resultAlias != NULL
+                IF !Used(resultAlias)
+                    THROW Exception{"Expected result cursor " + resultAlias}
+                ENDIF
+                DbSelectArea(resultAlias)
             ENDIF
-            DbSelectArea(resultAlias)
             verifyResult()
             IF verifyDiagnostics != NULL
                 verifyDiagnostics()
             ENDIF
         FINALLY
-            IF Used(resultAlias)
+            IF resultAlias != NULL .AND. Used(resultAlias)
                 DbCloseArea(resultAlias)
             ENDIF
         END TRY
@@ -213,12 +348,395 @@ FUNCTION MeasureBenchmark(query AS STRING, resultAlias AS STRING, warmups AS INT
 FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
     LOCAL iterations := samples:Count AS INT
     samples:Sort()
-    LOCAL middle := (iterations - iterations % 2) / 2 AS INT
+    LOCAL middle := (INT)(iterations / 2) AS INT
     IF iterations % 2 == 0
         RETURN (samples[middle - 1] + samples[middle]) / 2
     ENDIF
     RETURN samples[middle]
 
+STATIC FUNCTION MacroOverloadsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    LOCAL measure := { expression, expected =>
+        Console.WriteLine("  " + expression)
+        LOCAL block AS XSharp._Codeblock
+        VAR elapsed := MeasureStatement({ =>
+            FOR VAR i := 1 TO 200
+                block := MCompile(expression)
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF MExec(block) != expected
+                THROW Exception{"Unexpected result for " + expression}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  200 compilations median {elapsed:F3} ms")
+    } AS Action<STRING, USUAL>
+    measure("MOD(-5,3)", 1)
+    measure("TRANSFORM(1,'99')", Transform(1,"99"))
+    measure("XSharp.Core.Functions.MOD(-5,3)", -2)
+    RETURN
+
+INTERNAL DELEGATE ProbePredicate(area AS XSharp.RDD.IRdd, expression AS XSharp.Parsers.SqlExpressionContext, ;
+    rows OUT RecordBitmap) AS LOGIC
+INTERNAL DELEGATE BindPredicate(expression AS XSharp.Parsers.SqlExpressionContext, area AS XSharp.RDD.IRdd) AS XSharp.Parsers.SqlExpressionContext
+
+STATIC FUNCTION MeasureDbEval(predicate AS CODEBLOCK, expected AS INT, warmups AS INT, iterations AS INT, ;
+    writeMatches := FALSE AS LOGIC) AS VOID
+    Console.WriteLine("  DbEval " + predicate:ToString() + IIF(writeMatches, " edit all matches", " order " + OrdName()))
+    FOREACH VAR disabled IN <LOGIC>{TRUE, FALSE}
+        VAR count := 0
+        LOCAL action := {|| count += 1} AS CODEBLOCK
+        IF writeMatches
+            action := {|| count += 1, FieldPut(2, 3 - (INT)FieldGet(2))}
+        ENDIF
+        VAR elapsed := MeasureStatement({ =>
+            count := 0
+            DbEval(action, predicate, NIL, NIL, NIL, FALSE, disabled)
+        }, NULL, warmups, iterations, disabled, { =>
+            IF count != expected .OR. RuntimeState.Tally != expected .OR. !Eof()
+                THROW Exception{"Incorrect DbEval result"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  DbEval median {elapsed:F3} ms")
+    NEXT
+    RETURN
+
+STATIC FUNCTION XBaseLogicalBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR previousDelta := RuntimeState.FloatDelta
+    VAR deletedSetting := SetDeleted(FALSE)
+    TRY
+        RuntimeState.FloatDelta := 0
+        MeasureXBaseLogical("DBFVFP", "I", 4, warmups, iterations)
+        MeasureXBaseLogical("DBFCDX", "N", 9, warmups, iterations)
+    FINALLY
+        RuntimeState.FloatDelta := previousDelta
+        SetDeleted(deletedSetting)
+    END TRY
+    RETURN
+
+STATIC FUNCTION MeasureXBaseLogical(driver AS STRING, kind AS STRING, width AS INT, warmups AS INT, iterations AS INT) AS VOID
+    Console.WriteLine("  " + driver)
+    VAR path := System.IO.Path.Combine(SetDefault(), driver + ".dbf")
+    IF !DbCreate(path, {{"id", kind, width, 0}, {"grp", kind, width, 0}}, driver, TRUE, "items")
+        THROW Exception{"Cannot create predicate table"}
+    ENDIF
+    FOR VAR i := 1 TO 4096
+        DbAppend()
+        FieldPut(1, i % 64)
+        FieldPut(2, i % 4)
+    NEXT
+    IF !OrdCreate(path + ".cdx", "byid", "id", {|| FieldGet(1)}, FALSE) .OR. ;
+       !OrdCreate(path + ".cdx", "bygrp", "grp", {|| FieldGet(2)}, FALSE)
+        THROW Exception{"Cannot create predicate tags"}
+    ENDIF
+    OrdSetFocus(0)
+    // Keep reflection outside all measurements.
+    VAR assembly := TYPEOF(RecordBitmap):Assembly
+    VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+    VAR binder := assembly:GetType("XSharp.Data.Query.XBasePredicateBinder", TRUE):GetMethod("Bind", flags)
+    VAR bind := (BindPredicate)binder:CreateDelegate(TYPEOF(BindPredicate))
+    VAR methodInfo := assembly:GetType("XSharp.Data.Query.XBasePredicateOptimizer", TRUE):GetMethod("TryGetCandidates", flags)
+    VAR probe := (ProbePredicate)methodInfo:CreateDelegate(TYPEOF(ProbePredicate))
+    VAR area := RuntimeState.DataSession:CurrentWorkarea
+    LOCAL measure := { source, expected =>
+        Console.WriteLine("  " + source)
+        LOCAL tree AS XSharp.Parsers.SqlExpressionContext
+        VAR parseTime := MeasureStatement({ =>
+            FOR VAR n := 1 TO 1000
+                XSharp.Parsers.ExpressionParser.TryParse(source, OUT tree)
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF tree == NULL
+                THROW Exception{"Expression parse failed"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  1000 parses median {parseTime:F3} ms")
+        LOCAL bound AS XSharp.Parsers.SqlExpressionContext
+        VAR bindTime := MeasureStatement({ =>
+            FOR VAR n := 1 TO 1000
+                bound := bind(tree, area)
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF bound == NULL
+                THROW Exception{"Predicate binding declined"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  1000 bindings median {bindTime:F3} ms")
+        LOCAL bitmap AS RecordBitmap
+        VAR elapsed := MeasureStatement({ =>
+            FOR VAR n := 1 TO 20
+                IF !probe(area, tree, OUT bitmap)
+                    THROW Exception{"Predicate probe declined"}
+                ENDIF
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF bitmap:CountMatches() != expected
+                THROW Exception{"Incorrect predicate count"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  20 probes median {elapsed:F3} ms")
+    } AS Action<STRING, INT>
+    VAR previous := RuntimeState.Optimize
+    VAR implicitFields := RuntimeState.XBaseOptimizeImplicitFields
+    TRY
+        RuntimeState.Optimize := TRUE
+        measure("items->id=5", 64)
+        RuntimeState.XBaseOptimizeImplicitFields := TRUE
+        measure("id=5", 64)
+        measure("items.id=5", 64)
+        measure("id>=5 .AND. items.id<8", 192)
+        measure("items->id=(-5)", 0)
+        measure(".NOT..N. .AND. items->id=5 .OR. .F.", 64)
+        measure("items->id=5 .AND. .F.", 0)
+        measure("items->id=5 .XOR. items->grp=1", 960)
+        measure("id <> 5", 4032)
+        MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)
+        VAR threshold := 5
+        MeasureDbEval({|| items->id = threshold}, 64, warmups, iterations)
+        MeasureDbEval({|| items->id >= 5 .AND. items->id < 8}, 192, warmups, iterations)
+        MeasureDbEval({|| items->id <> 5}, 4032, warmups, iterations)
+        MeasureDbEval({|| items->id = 5 .AND. FieldGet(1) > 0}, 64, warmups, iterations)
+        MeasureDbEval({|| FieldGet(1) = 5}, 64, warmups, iterations)
+        DbSetFilter({|| items->id = 5}, "id = 5")
+        TRY
+            MeasureDbEval({|| TRUE}, 64, warmups, iterations)
+        FINALLY
+            DbClearFilter()
+        END TRY
+        OrdSetFocus("bygrp")
+        MeasureDbEval({|| items->id = 5}, 64, warmups, iterations)
+        OrdSetFocus(0)
+        MeasureDbEval({|| items->id = 5}, 64, warmups, iterations, TRUE)
+
+        // Keep the original record width and tag count for the integer workloads.
+        IF !OrdCreate(path + ".cdx", "product", "id * grp", {|| FieldGet(1) * FieldGet(2)}, FALSE)
+            THROW Exception{"Cannot create product tag"}
+        ENDIF
+        MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
+        OrdSetFocus(0)
+        MeasureDbEval({|| items->id * items->grp > 180}, 64, warmups, iterations)
+        DbCloseArea("items")
+        path := System.IO.Path.Combine(SetDefault(), driver + "_typed.dbf")
+        IF !DbCreate(path, {{"qty", "N", 12, 2}, {"dayval", "D", 8, 0}, ;
+                {"active", "L", 1, 0}, {"code", "C", 4, 0}}, driver, TRUE, "items")
+            THROW Exception{"Cannot create typed predicate table"}
+        ENDIF
+        area := RuntimeState.DataSession:CurrentWorkarea
+        FOR VAR i := 1 TO 4096
+            DbAppend()
+            FieldPut(1, (i % 64) + 0.25)
+            FieldPut(2, DATE{2024, 1, 1} + i % 64)
+            FieldPut(3, i % 64 == 5)
+            FieldPut(4, IIF(i % 64 == 5, "abcd", "xyz"))
+        NEXT
+        IF !OrdCreate(path + ".cdx", "byqty", "qty", {|| FieldGet(1)}, FALSE) .OR. ;
+           !OrdCreate(path + ".cdx", "byday", "dayval", {|| FieldGet(2)}, FALSE) .OR. ;
+           !OrdCreate(path + ".cdx", "byactive", "active", {|| FieldGet(3)}, FALSE) .OR. ;
+           !OrdCreate(path + ".cdx", "bycode", "code", {|| FieldGet(4)}, FALSE)
+            THROW Exception{"Cannot create typed predicate tags"}
+        ENDIF
+        OrdSetFocus(0)
+        measure("qty >= 5.25 AND qty < 8.25", 192)
+        measure("dayval = {^2024-02-29}", 64)
+        measure("active", 64)
+        measure("code == 'abcd'", 64)
+        IF !OrdCreate(path + ".cdx", "byupper", "UPPER(code)", {|| Upper((STRING)FieldGet(4))}, FALSE)
+            THROW Exception{"Cannot create expression tag"}
+        ENDIF
+        OrdSetFocus(0)
+        VAR oldCollation := SetCollation("ORDINAL")
+        TRY
+            MeasureDbEval({|| Upper(items->code) == "ABCD"}, 64, warmups, iterations)
+        FINALLY
+            SetCollation(oldCollation)
+        END TRY
+    FINALLY
+        RuntimeState.XBaseOptimizeImplicitFields := implicitFields
+        RuntimeState.Optimize := previous
+        IF Used("items")
+            DbCloseArea("items")
+        ENDIF
+    END TRY
+    RETURN
+
+STATIC FUNCTION BitmapAccessPrimitivesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR pct IN <INT>{1, 90, 100}
+        VAR bitmap := RecordBitmap{}
+        bitmap:Length := 1000003
+        VAR matches := 0
+        LOCAL expected := 0 AS INT64
+        FOR VAR n := 1 TO bitmap:Length
+            IF n * 37 % 100 < pct
+                bitmap:SetMatchState(n, RecordBitmap.RecordMatchState.Match)
+                expected += n
+                matches++
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  {pct}% matches, " + bitmap:Length:ToString() + " bits")
+        VAR count := 0
+        VAR allMatched := FALSE
+        VAR elapsed := MeasureStatement({ =>
+            count := bitmap:CountMatches()
+            allMatched := bitmap:IsAllMatch()
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF count != matches .OR. allMatched != (pct == 100)
+                THROW Exception{"Unexpected bitmap count"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  CountMatches and IsAllMatch median {elapsed:F3} ms")
+        LOCAL checksum := 0 AS INT64
+        elapsed := MeasureStatement({ =>
+            checksum := 0
+            VAR n := bitmap:NextMatch(1)
+            DO WHILE n > 0
+                checksum += n
+                n := bitmap:NextMatch(n + 1)
+            ENDDO
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF checksum != expected
+                THROW Exception{"Unexpected bitmap traversal checksum"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  NextMatch median {elapsed:F3} ms")
+    NEXT
+    RETURN
+
+STATIC FUNCTION BitmapDensityBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR physical IN <LOGIC>{FALSE, TRUE}
+        SET DELETED OFF
+        IF physical
+            CREATE TABLE density FREE (id I)
+        ELSE
+            CREATE CURSOR density (id I)
+        ENDIF
+        VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+        FOR VAR n := 1 TO 10000
+            DbAppend()
+            FieldPut(1, n)
+            IF n % 13 == 0 .AND. !rdd:Delete()
+                THROW Exception{"Cannot mark density row deleted"}
+            ENDIF
+        NEXT
+        FOREACH VAR hideDeleted IN <LOGIC>{FALSE, TRUE}
+            SetDeleted(hideDeleted)
+            FOREACH VAR clustered IN <LOGIC>{FALSE, TRUE}
+                VAR storage := IIF(physical, "DBF", "Memory")
+                VAR layout := IIF(clustered, "Clustered", "Interleaved")
+                Console.WriteLine(i"  {storage} {layout}, SET DELETED {hideDeleted}")
+                FOREACH VAR pct IN <INT>{1, 25, 50, 75, 90, 100}
+                    VAR bitmap := RecordBitmap{}
+                    bitmap:Length := 10000
+                    VAR matches := 0
+                    VAR expected := 0
+                    FOR VAR n := 1 TO bitmap:Length
+                        IF IIF(clustered, n <= pct * 100, n * 37 % 100 < pct)
+                            bitmap:SetMatchState(n, RecordBitmap.RecordMatchState.Match)
+                            IF !hideDeleted .OR. n % 13 != 0
+                                matches++
+                                expected += n
+                            ENDIF
+                        ENDIF
+                    NEXT
+                    VAR direct := TimeBitmapWalk(rdd, bitmap, TRUE, matches, expected, warmups, iterations)
+                    VAR scanTime := TimeBitmapWalk(rdd, bitmap, FALSE, matches, expected, warmups, iterations)
+                    Console.WriteLine(i"  {pct}% median GoTo {direct:F3} ms, Skip {scanTime:F3} ms")
+                NEXT
+            NEXT
+        NEXT
+        DbCloseArea("density")
+    NEXT
+    RETURN
+
+STATIC FUNCTION TimeBitmapWalk(rdd AS XSharp.RDD.IRdd, bitmap AS RecordBitmap, direct AS LOGIC, ;
+        matches AS INT, expected AS INT, warmups AS INT, iterations AS INT) AS REAL8
+    VAR samples := List<REAL8>{iterations}
+    VAR timer := Stopwatch{}
+    VAR hideDeleted := SetDeleted()
+    FOR VAR sample := -warmups TO iterations - 1
+        VAR count := 0
+        VAR checksum := 0
+        timer:Restart()
+        IF direct
+            VAR n := bitmap:NextMatch(1)
+            DO WHILE n > 0
+                IF !rdd:GoTo((DWORD)n) .OR. rdd:EoF
+                    THROW Exception{"Density GoTo failed"}
+                ENDIF
+                IF !hideDeleted .OR. !rdd:Deleted
+                    count++
+                    checksum += (INT)rdd:GetValue(1)
+                ENDIF
+                n := bitmap:NextMatch(n + 1)
+            ENDDO
+        ELSE
+            IF !rdd:GoTop()
+                THROW Exception{"Density GoTop failed"}
+            ENDIF
+            DO WHILE !rdd:EoF
+                IF bitmap:GetMatchState((INT)rdd:RecNo) == RecordBitmap.RecordMatchState.Match
+                    count++
+                    checksum += (INT)rdd:GetValue(1)
+                ENDIF
+                IF !rdd:Skip(1)
+                    THROW Exception{"Density Skip failed"}
+                ENDIF
+            ENDDO
+        ENDIF
+        timer:Stop()
+        IF count != matches .OR. checksum != expected
+            THROW Exception{"Unexpected density traversal count or checksum"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    RETURN SampleMedian(samples)
+
+STATIC FUNCTION TemporaryMemoReplacementsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR memo_writer (Notes M)
+    VAR first := STRING{c'x', 4096}
+    VAR second := STRING{c'y', 4096}
+    INSERT INTO memo_writer VALUES (second)
+    VAR value := second
+    VAR writer := RuntimeState.Workareas:CurrentWorkarea
+    VAR stream := (System.IO.FileStream)writer:Info(DBI_MEMOSTREAM, NULL)
+    VAR allocated := AllocationCounter()
+    VAR timer := Stopwatch{}
+    FOREACH VAR attached IN <LOGIC>{FALSE, TRUE}
+        IF attached .AND. !CoreDb.UseCursorAgain(TRUE, writer, "memo_reader")
+            THROW InvalidOperationException{"Could not attach a memo reader"}
+        ENDIF
+        VAR reader := RuntimeState.Workareas:CurrentWorkarea
+        VAR samples := List<REAL8>{iterations}
+        VAR growth := List<REAL8>{iterations}
+        VAR allocations := List<REAL8>{iterations}
+        FOR VAR sample := -warmups TO iterations - 1
+            VAR length := stream:Length
+            VAR before := IIF(allocated == NULL, 0L, allocated())
+            timer:Restart()
+            // An odd number of replacements changes the expected value between samples.
+            FOR VAR n := 1 TO 101
+                value := IIF(Object.ReferenceEquals(value, first), second, first)
+                IF !writer:PutValue(1, value) .OR. !writer:GoCold()
+                    THROW InvalidOperationException{"Memo replacement failed"}
+                ENDIF
+            NEXT
+            timer:Stop()
+            IF sample >= 0
+                IF allocated != NULL
+                    allocations:Add((REAL8)(allocated() - before))
+                ENDIF
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+                growth:Add((REAL8)(stream:Length - length))
+            ENDIF
+            IF (STRING)reader:GetValue(1) != value
+                THROW Exception{"Unexpected memo after replacement"}
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  101 replacements, reader attached = {attached}, median {SampleMedian(samples):F3} ms, FPT growth {SampleMedian(growth):F0} bytes")
+        IF allocations:Count > 0
+            Console.WriteLine(i"  Median {SampleMedian(allocations):F0} allocated bytes")
+        ENDIF
+    NEXT
+    RETURN
 
 FUNCTION DmlFailureBenchmark(warmups AS INT, iterations AS INT) AS VOID
     VAR path := System.IO.Path.Combine(SetDefault(), "dml_failure.dbc")
@@ -335,7 +853,11 @@ FUNCTION SparseDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 IF sample >= 0
                     samples:Add(timer:Elapsed:TotalMilliseconds)
                 ENDIF
-                IF RecNo() != 17000 .OR. !Deleted()
+                IF RecNo() != IIF(indexed, 17000, 20000)
+                    THROW Exception{"Unexpected final DELETE position"}
+                ENDIF
+                DbGoTo(17000)
+                IF !Deleted()
                     THROW Exception{"DELETE changed an unexpected record"}
                 ENDIF
                 RECALL
@@ -345,6 +867,40 @@ FUNCTION SparseDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
         NEXT
     FINALLY
         RuntimeState.Optimize := previousOptimize
+    END TRY
+    RETURN
+
+STATIC FUNCTION TemporaryDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR saved := RuntimeState.SqlOptimizeTemporaryIndexes
+    CREATE CURSOR ti_target (Id I, Hi I, Qty I)
+    CREATE CURSOR ti_source (Id I)
+    TRY
+        FOR VAR i := 1 TO 512
+            INSERT INTO ti_source VALUES (i)
+            IF i <= 128
+                INSERT INTO ti_target VALUES (i, i + 2, 0)
+            ENDIF
+        NEXT
+        FOREACH VAR enabled IN <LOGIC>{FALSE, TRUE}
+            RuntimeState.SqlOptimizeTemporaryIndexes := enabled
+            VAR elapsed := MeasureStatement({ =>
+                UPDATE ti_target SET Qty = s.Id FROM ti_source s WHERE s.Id >= ti_target.Id AND s.Id < ti_target.Hi
+            }, NULL, warmups, iterations, FALSE, { =>
+                IF _TALLY != 128
+                    THROW Exception{"Unexpected temporary UPDATE tally"}
+                ENDIF
+                DbSelectArea("ti_target")
+                DbGoTo(128)
+                IF (INT)FieldGet(3) != 128
+                    THROW Exception{"Unexpected temporary UPDATE match"}
+                ENDIF
+            }, NULL)
+            Console.WriteLine(i"  SqlOptimizeTemporaryIndexes = {enabled}, median {elapsed:F3} ms")
+        NEXT
+    FINALLY
+        RuntimeState.SqlOptimizeTemporaryIndexes := saved
+        USE IN ti_target
+        USE IN ti_source
     END TRY
     RETURN
 
@@ -383,6 +939,55 @@ FUNCTION SparseUpdateFromBenchmark(warmups AS INT, iterations AS INT) AS VOID
         VAR label := IIF(useHash, "Hash join", "Nested scan")
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
     NEXT
+    RETURN
+
+FUNCTION UpdateFromTargetIndexBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR previousOptimize := RuntimeState.Optimize
+    TRY
+        SET OPTIMIZE ON
+        CREATE CURSOR sparse_source (Id I, Delta I)
+        INSERT INTO sparse_source VALUES (17000, 5)
+        INSERT INTO sparse_source VALUES (17001, 9)
+        CREATE CURSOR sparse_target (Id I, Qty I)
+        FOR VAR n := 1 TO 20000
+            DbAppend()
+            FieldPut(1, n)
+        NEXT
+        FOREACH VAR indexed IN <LOGIC>{FALSE, TRUE}
+            IF indexed
+                INDEX ON Id TAG sparse_id
+                OrdSetFocus(0)
+            ENDIF
+            VAR samples := List<REAL8>{iterations}
+            VAR timer := Stopwatch{}
+            FOR VAR sample := -warmups TO iterations - 1
+                DbGoTop()
+                VAR seeks := QueryOptimizerIndexSeekCount()
+                VAR hashes := SqlOptimizationCount("HashJoins")
+                timer:Restart()
+                UPDATE sparse_target SET Qty = s.Delta FROM sparse_source s ;
+                    WHERE sparse_target.Id = s.Id AND sparse_target.Id = 17000
+                timer:Stop()
+                // One indexed target and two source rows stay below the hash threshold.
+                IF (SqlOptimizationCount("HashJoins") > hashes) == indexed
+                    THROW Exception{"Unexpected UPDATE FROM join strategy"}
+                ENDIF
+                VerifyRushmoreSeeks(seeks, IIF(indexed, 1, 0))
+                DbGoTo(17000)
+                IF _TALLY != 1 .OR. (INT)FieldGet(2) != 5
+                    THROW Exception{"Unexpected indexed UPDATE FROM result"}
+                ENDIF
+                FieldPut(2, 0)
+                IF sample >= 0
+                    samples:Add(timer:Elapsed:TotalMilliseconds)
+                ENDIF
+            NEXT
+            VAR label := IIF(indexed, "Indexed target", "Target scan")
+            Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms")
+        NEXT
+    FINALLY
+        RuntimeState.Optimize := previousOptimize
+    END TRY
     RETURN
 
 FUNCTION CorrelatedDeleteBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -462,6 +1067,36 @@ FUNCTION VerifyExistsBenchmarkDiagnostics(disabled AS LOGIC, plans AS INT, execu
     IF SqlOptimizationCount("ExistsExecutions") - executions != IIF(disabled, 50, 0)
         THROW Exception{"Unexpected number of per-row EXISTS executions"}
     ENDIF
+    RETURN
+
+FUNCTION JoinedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_je_outer (Bucket I)
+    CREATE CURSOR bench_je_left (Id I, Bucket I)
+    CREATE CURSOR bench_je_right (Early I, Late I, Absent I, Bucket I)
+    FOR VAR n := 1 TO 8
+        INSERT INTO bench_je_outer VALUES (n % 2)
+    NEXT
+    INSERT INTO bench_je_outer VALUES (2)
+    FOR VAR n := 1 TO 32
+        INSERT INTO bench_je_left VALUES (n, n % 2)
+        INSERT INTO bench_je_right VALUES (n - 1, 63 - n, 64 - n, n % 2)
+    NEXT
+
+    // The inequality first succeeds on pair 1, pair 1024 or no pair.
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM bench_je_outer o WHERE EXISTS " + ;
+        "(SELECT 1 FROM bench_je_left l INNER JOIN bench_je_right r ON "
+    FOREACH VAR boundary IN <STRING>{"Early", "Late", "Absent"}
+        Console.WriteLine("  " + boundary)
+        VAR expected := IIF(boundary == "Absent", 0, 9)
+        ReportBenchmark(query + "l.Id > r." + boundary + ") INTO CURSOR bench_je_result", ;
+            "bench_je_result", warmups, iterations, { => VerifyResultCount(expected) }, TRUE, ;
+            { disabled => CheckOptimizerCounter("JoinedExistsExecutions") })
+    NEXT
+    Console.WriteLine("  Correlated, 256 matches per matching key")
+    ReportBenchmark(query + "l.Bucket = r.Bucket WHERE l.Bucket = o.Bucket) INTO CURSOR bench_je_result", ;
+        "bench_je_result", warmups, iterations, { => VerifyResultCount(8) }, TRUE, ;
+        { disabled => CheckOptimizerCounter("JoinedExistsExecutions") })
     RETURN
 
 FUNCTION CompoundCorrelatedExistsBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -585,7 +1220,57 @@ FUNCTION LeftJoinIndexLookupBenchmark(warmups AS INT, iterations AS INT) AS VOID
         { disabled => CheckOptimizerCounter("IndexJoins") })
     RETURN
 
-FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
+FUNCTION HashKeyBenchmark(warmups AS INT, iterations AS INT, keyCount AS INT, composite := FALSE AS LOGIC) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_hj_l (Id I, Bucket I)
+    CREATE CURSOR bench_hj_r (Id I, Bucket I)
+    // Each right row has one matching probe. Vary only the number and width of stored keys.
+    FOR LOCAL i := 0 AS INT TO 4095
+        LOCAL bucket := (INT)(i / keyCount) AS INT
+        INSERT INTO bench_hj_l VALUES (IIF(composite, i % keyCount, i), bucket)
+        IF i < 2048
+            INSERT INTO bench_hj_r VALUES (i % keyCount, bucket % 4)
+        ENDIF
+    NEXT
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM bench_hj_l l JOIN bench_hj_r r ON l.Id = r.Id" + ;
+        IIF(composite, " AND l.Bucket = r.Bucket", "") + " INTO CURSOR bench_hj_result"
+    ReportBenchmark(query, "bench_hj_result", warmups, iterations, { => VerifyResultCount(2048) }, ;
+        FALSE, { disabled => CheckOptimizerCounter("HashJoins") })
+    RETURN
+
+FUNCTION JoinFanOutBenchmark(warmups AS INT, iterations AS INT, kind AS STRING, indexed AS LOGIC) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR bench_lj_left (Id I)
+    CREATE CURSOR bench_lj_right (LeftId I)
+    FOR LOCAL i := 0 AS INT TO 399
+        INSERT INTO bench_lj_left VALUES (i % 200)
+    NEXT
+    FOR LOCAL i := 0 AS INT TO 4999
+        INSERT INTO bench_lj_right VALUES (i % 100)
+    NEXT
+    VAR leftOnly := IIF(kind == "RIGHT", 0, 200)
+    VAR rightOnly := IIF(kind == "LEFT", 0, 100)
+    FOR LOCAL i := 1 AS INT TO rightOnly
+        INSERT INTO bench_lj_right VALUES (199 + i)
+    NEXT
+    IF indexed
+        SELECT bench_lj_right
+        INDEX ON LeftId TAG lj_lid
+        OrdSetFocus(0)
+    ENDIF
+
+    VAR query := "SELECT COUNT(*) AS RowCount, COUNT(r.LeftId) AS RightRows" + ;
+        IIF(rightOnly > 0, ", COUNT(l.Id) AS LeftRows", "") + " FROM bench_lj_left l " + ;
+        kind + " JOIN bench_lj_right r ON l.Id = r.LeftId INTO CURSOR bench_lj_result"
+    ReportBenchmark(query, "bench_lj_result", warmups, iterations, { =>
+        VerifyResultCount(10000 + leftOnly + rightOnly)
+        IF (INT)FieldGet(2) != 10000 + rightOnly .OR. (rightOnly > 0 .AND. (INT)FieldGet(3) != 10000 + leftOnly)
+            THROW Exception{"Unexpected unmatched rows in " + kind + " JOIN"}
+        ENDIF
+    }, FALSE, { disabled => CheckOptimizerCounter(IIF(indexed, "IndexJoins", "HashJoins")) })
+    RETURN
+
+FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT, scan := FALSE AS LOGIC) AS VOID
     SET OPTIMIZE ON
     CREATE CURSOR bench_gj_l (Id I)
     CREATE CURSOR bench_gj_m (Id I)
@@ -598,11 +1283,248 @@ FUNCTION GroupedJoinHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
         INSERT INTO bench_gj_r VALUES (i)
     NEXT
 
-    ReportBenchmark("SELECT COUNT(*) AS MatchCount FROM bench_gj_l l " + ;
-        "LEFT JOIN (bench_gj_m m RIGHT JOIN bench_gj_r r ON m.Id = r.Id) ON l.Id = r.Id " + ;
-        "INTO CURSOR bench_gj_result", ;
-        "bench_gj_result", warmups, iterations, { => VerifyResultCount(200) }, TRUE, ;
+    // The non-equality join accepts 45 out of 40,000 candidate pairs.
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM bench_gj_l l " + IIF(scan, "JOIN", "LEFT JOIN") + ;
+        " (bench_gj_m m RIGHT JOIN bench_gj_r r ON m.Id = r.Id) ON " + ;
+        IIF(scan, "l.Id > r.Id + 190", "l.Id = r.Id") + " INTO CURSOR bench_gj_result"
+    ReportBenchmark(query, "bench_gj_result", warmups, iterations, { => VerifyResultCount(IIF(scan, 45, 200)) }, !scan, ;
         { disabled => CheckOptimizerCounter("HashJoins") })
+    RETURN
+
+FUNCTION JoinStreamBenchmark(warmups AS INT, iterations AS INT, kind AS STRING) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR bench_js_l (Id I)
+    CREATE CURSOR bench_js_m (Id I, Bucket I)
+    CREATE CURSOR bench_js_r (Id I)
+    VAR indexed := kind == "Indexed"
+    VAR rightRows := IIF(indexed, 4000, IIF(kind == "Filtered", 16, 400))
+    // Joining by bucket produces 10,000 pairs. Joining by Id leaves 400 probes for the last index.
+    FOR LOCAL i := 0 AS INT TO 4999
+        IF i < 400
+            INSERT INTO bench_js_l VALUES (i % 200)
+        ENDIF
+        INSERT INTO bench_js_m VALUES (i, i % 100)
+        IF i < rightRows
+            INSERT INTO bench_js_r VALUES (i % 200)
+        ENDIF
+    NEXT
+
+    LOCAL joins AS STRING
+    LOCAL expected AS INT
+    SWITCH kind
+    CASE "Outer"
+        joins := "LEFT JOIN bench_js_m m ON l.Id = m.Bucket FULL JOIN bench_js_r r ON m.Bucket = r.Id"
+        expected := 20000 + 200 + 200
+    CASE "Selective"
+    CASE "Filtered"
+        IF kind == "Filtered"
+            SELECT bench_js_m
+            INDEX ON Id TAG js_mid
+            OrdSetFocus(0)
+        ENDIF
+        joins := "JOIN bench_js_m m ON l.Id = m.Bucket JOIN bench_js_r r ON m.Id = r.Id"
+        expected := 2 * rightRows
+    CASE "Grouped"
+        joins := "LEFT JOIN (bench_js_m m JOIN bench_js_r r ON m.Bucket = r.Id) ON l.Id = m.Bucket"
+        expected := 20000 + 200
+    CASE "Indexed"
+        SELECT bench_js_r
+        INDEX ON Id TAG js_id
+        OrdSetFocus(0)
+        joins := "JOIN bench_js_m m ON l.Id = m.Id JOIN bench_js_r r ON m.Bucket = r.Id"
+        expected := 8000
+    OTHERWISE
+        joins := "JOIN bench_js_m m ON l.Id = m.Bucket JOIN bench_js_r r ON m.Bucket = r.Id"
+        expected := 20000
+    END SWITCH
+    ReportBenchmark("SELECT COUNT(*) AS RowCount FROM bench_js_l l " + joins + " INTO CURSOR bench_js_result", ;
+        "bench_js_result", warmups, iterations, { => VerifyResultCount(expected) }, FALSE, ;
+        { disabled => CheckOptimizerCounter(IIF(indexed, "IndexJoins", "HashJoins")) })
+    RETURN
+
+FUNCTION MaterializeDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR mat_target (Id I, Qty I)
+    CREATE CURSOR mat_keys (Id I)
+    FOR VAR n := 1 TO 128
+        INSERT INTO mat_keys VALUES (n)
+        IF n <= 64
+            INSERT INTO mat_target VALUES (n, 0)
+        ENDIF
+    NEXT
+    CREATE CURSOR mat_source (Id I, Qty I)
+    // Each target has 16 matches. The first 64 source rows match none.
+    FOR VAR n := 1 TO 2048
+        DbAppend()
+        FieldPut(1, (n + 63) % 128 + 1)
+        FieldPut(2, n)
+    NEXT
+    DbSelectArea("mat_target")
+    ReportMaterializeDml(warmups, iterations, "Single source UPDATE", ;
+        { => __SqlUpdate("UPDATE mat_target SET Qty = s.Qty FROM mat_source s WHERE mat_target.Id = s.Id") })
+    ReportMaterializeDml(warmups, iterations, "Single source DELETE", ;
+        { => __SqlDelete("DELETE mat_target FROM mat_source s WHERE mat_target.Id = s.Id") }, TRUE)
+    ReportMaterializeDml(warmups, iterations, "Target in FROM", ;
+        { => __SqlUpdate("UPDATE t SET Qty = s.Qty FROM mat_keys k JOIN mat_target t ON k.Id = t.Id " + ;
+            "JOIN mat_source s ON t.Id = s.Id") })
+    ReportMaterializeDml(warmups, iterations, "External target with joined sources", ;
+        { => __SqlUpdate("UPDATE mat_target SET Qty = s.Qty FROM mat_source s JOIN mat_keys k ON s.Id = k.Id " + ;
+            "WHERE mat_target.Id = s.Id") })
+    RETURN
+
+STATIC FUNCTION ReportMaterializeDml(warmups AS INT, iterations AS INT, label AS STRING, execute AS Action, ;
+    deleting := FALSE AS LOGIC) AS VOID
+    Console.WriteLine("  " + label)
+    VAR elapsed := MeasureStatement(execute, NULL, warmups, iterations, FALSE, { =>
+        IF _TALLY != 64
+            THROW Exception{"Unexpected DML tally"}
+        ENDIF
+        FOR VAR n := 1 TO 64
+            DbGoTo(n)
+            IF Deleted() != deleting .OR. (!deleting .AND. (INT)FieldGet(2) != n + 64)
+                THROW Exception{"Expected the first matching source row"}
+            ENDIF
+        NEXT
+        IF deleting
+            RECALL ALL
+        ELSE
+            UPDATE mat_target SET Qty = 0
+        ENDIF
+    }, NULL)
+    Console.WriteLine(i"  Median {elapsed:F3} ms")
+    RETURN
+
+FUNCTION ReportCandidateDml(warmups AS INT, iterations AS INT, predicate AS STRING, expected AS INT[], ;
+    deleting AS LOGIC) AS VOID
+    VAR sql := IIF(deleting, "DELETE FROM exact_rows WHERE ", "UPDATE exact_rows SET bucket = 9 WHERE ") + predicate
+    ReportDmlChanges(warmups, iterations, sql, expected, deleting, 0)
+    RETURN
+
+FUNCTION ReportJoinedDml(warmups AS INT, iterations AS INT, sources AS STRING, expected AS INT[], ;
+    lastRecord AS INT, target := "exact_rows" AS STRING) AS VOID
+    FOREACH VAR deleting IN <LOGIC>{FALSE, TRUE}
+        VAR sql := IIF(deleting, "DELETE " + target, "UPDATE " + target + " SET bucket = s.Delta") + " FROM " + sources
+        ReportDmlChanges(warmups, iterations, sql, expected, deleting, lastRecord)
+    NEXT
+    RETURN
+
+STATIC FUNCTION ReportDmlChanges(warmups AS INT, iterations AS INT, sql AS STRING, expected AS INT[], ;
+    deleting AS LOGIC, lastRecord AS INT) AS VOID
+    Console.WriteLine("  " + sql)
+    DbGoTop()
+    VAR elapsed := MeasureStatement(CandidateStatement(sql, deleting), NULL, warmups, iterations, FALSE, { =>
+        IF _TALLY != expected:Length .OR. (lastRecord > 0 .AND. RecNo() != lastRecord)
+            THROW Exception{"Unexpected DML tally or target position"}
+        ENDIF
+        FOREACH VAR id IN expected
+            DbGoTo(id)
+            IF Deleted() != deleting .OR. (!deleting .AND. (INT)FieldGet(4) != 9)
+                THROW Exception{"Unexpected DML candidates"}
+            ENDIF
+            IF deleting
+                RECALL
+            ELSE
+                FieldPut(4, id % 2)
+            ENDIF
+        NEXT
+        DbGoTop()
+    }, NULL)
+    Console.WriteLine(i"  Median {elapsed:F3} ms")
+    RETURN
+
+STATIC FUNCTION CandidateStatement(sql AS STRING, deleting AS LOGIC) AS Action
+    IF deleting
+        RETURN { => __SqlDelete(sql) }
+    ENDIF
+    RETURN { => __SqlUpdate(sql) }
+
+FUNCTION DmlExecutionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    SET DELETED OFF
+    CREATE CURSOR dml_keys (grp I)
+    FOR VAR n := 0 TO 99
+        DbAppend()
+        FieldPut(1, n)
+    NEXT
+    CREATE CURSOR dml_rows (id I, grp I, qty I, active L)
+    FOR VAR n := 1 TO 20000
+        DbAppend()
+        FieldPut(1, n)
+        FieldPut(2, n % 100)
+        FieldPut(4, n % 100 < 50)
+    NEXT
+    DbGoTop()
+    LOCAL measure := { sql, pct, deleting =>
+        Console.WriteLine("  " + sql)
+        VAR elapsed := MeasureStatement(CandidateStatement(sql, deleting), NULL, warmups, iterations, FALSE, { =>
+            IF _TALLY != pct * 200 .OR. RecNo() != 20000
+                THROW Exception{"Unexpected DML tally or target position"}
+            ENDIF
+            FOR VAR n := 1 TO 20000
+                DbGoTo(n)
+                VAR matched := n % 100 < pct
+                IF Deleted() != (deleting .AND. matched) .OR. (INT)FieldGet(3) != IIF(!deleting .AND. matched, n, 0)
+                    THROW Exception{i"Unexpected DML result at row {n}"}
+                ENDIF
+                IF matched
+                    IF deleting
+                        RECALL
+                    ELSE
+                        FieldPut(3, 0)
+                    ENDIF
+                ENDIF
+            NEXT
+            DbGoTop()
+        }, NULL)
+        Console.WriteLine(i"  Median {elapsed:F3} ms")
+    } AS Action<STRING, INT, LOGIC>
+    measure("UPDATE dml_rows SET qty = id", 100, FALSE)
+    measure("UPDATE dml_rows SET qty = id WHERE active", 50, FALSE)
+    measure("DELETE FROM dml_rows WHERE grp < 1", 1, TRUE)
+    FOREACH VAR pct IN <INT>{1, 90}
+        VAR hashes := SqlOptimizationCount("HashJoins")
+        measure(i"DELETE dml_rows FROM dml_keys k WHERE dml_rows.grp = k.grp AND k.grp < {pct}", pct, TRUE)
+        VerifySqlOptimization("HashJoins", hashes)
+    NEXT
+    RETURN
+
+FUNCTION MaterializeSubqueriesBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    SET OPTIMIZE ON
+    CREATE CURSOR mat_probe (Id I)
+    CREATE CURSOR mat_l (Id I)
+    CREATE CURSOR mat_r (Id I)
+    CREATE CURSOR mat_tail (Id I)
+    FOR VAR n := 1 TO 512
+        INSERT INTO mat_l VALUES (n)
+        INSERT INTO mat_r VALUES (n)
+        IF n < 512
+            INSERT INTO mat_tail VALUES (n)
+        ENDIF
+    NEXT
+    FOREACH VAR probeId IN <INT>{1, 256, 512, 513}
+        INSERT INTO mat_probe VALUES (probeId)
+    NEXT
+
+    VAR query := "SELECT COUNT(*) AS MatchCount FROM mat_probe p WHERE "
+    VAR pair := "SELECT r.Id FROM mat_l l JOIN mat_r r ON l.Id = r.Id"
+    VAR target := ") INTO CURSOR mat_result"
+    Console.WriteLine("  Joined scalar")
+    ReportBenchmark(query + "p.Id = (" + pair + " WHERE l.Id = 512" + target, ;
+        "mat_result", warmups, iterations, { => VerifyResultCount(1) }, FALSE)
+    Console.WriteLine("  Joined IN")
+    ReportBenchmark(query + "p.Id IN (" + pair + target, ;
+        "mat_result", warmups, iterations, { => VerifyResultCount(3) }, FALSE)
+
+    // The final left row has no matching tail.
+    VAR probe := query + "EXISTS (" + pair + " LEFT JOIN mat_tail x ON r.Id = x.Id WHERE x.Id "
+    FOREACH VAR condition IN <STRING>{"= 1", "IS NULL", "= 512"}
+        Console.WriteLine("  Joined EXISTS WHERE x.Id " + condition)
+        VAR expected := IIF(condition == "= 512", 0, 4)
+        ReportBenchmark(probe + condition + target, "mat_result", warmups, iterations, ;
+            { => VerifyResultCount(expected) }, FALSE)
+    NEXT
     RETURN
 
 FUNCTION DeleteMultiSourceHashBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -848,29 +1770,97 @@ FUNCTION RestrictInsertBenchmark(parentRows AS INT, warmups AS INT, iterations A
     RETURN
 
 FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
-    CREATE TABLE lock_rows FREE (id I)
-    INSERT INTO lock_rows VALUES (1)
+    CREATE TABLE lock_rows FREE (id I, qty I NULL, note M)
+    FOR VAR row := 1 TO 5000
+        DbAppend()
+        FieldPut(1, row)
+        IF row % 2 == 0
+            FieldPut(2, row)
+        ENDIF
+        FieldPut(3, "memo")
+    NEXT
+    INDEX ON id TAG byid
     VAR path := (STRING)DbInfo(DBI_FULLPATH)
     DbCloseArea()
-    IF !DbUseArea(TRUE, "DBFVFP", path, "lock_rows", TRUE, FALSE) .OR. !MakeTransactable()
-        THROW InvalidOperationException{"Cannot open shared benchmark table"}
+    MeasureReadOperations(path, FALSE, warmups, iterations)
+    MeasureReadOperations(path, TRUE, warmups, iterations)
+    RETURN
+
+STATIC FUNCTION MeasureReadOperations(path AS STRING, shared AS LOGIC, warmups AS INT, iterations AS INT) AS VOID
+    IF !DbUseArea(TRUE, "DBFVFP", path, "lock_rows", shared, FALSE) .OR. !MakeTransactable()
+        THROW InvalidOperationException{"Cannot open benchmark table"}
     ENDIF
-    FOREACH VAR operation IN <STRING>{"record", "file", "append", "transaction"}
+    IF OrdNumber("byid") == 0
+        DbSetIndex(System.IO.Path.ChangeExtension(path, ".cdx"))
+    ENDIF
+    VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+    VAR mode := IIF(shared, "Shared", "Exclusive")
+    FOREACH VAR operation IN <STRING>{"read", "direct", "fields", "memo", "goto", "skip", "active", "seek", "miss", ;
+            "scan", "indexed", "join", "subquery", "concurrent", "record", "file", "append", "transaction"}
+        IF !shared .AND. operation == "concurrent"
+            EXIT
+        ENDIF
         VAR samples := List<REAL8>{}
         FOR VAR run := 1 TO warmups + iterations
+            OrdSetFocus("byid")
+            DbGoTo(1)
             VAR timer := Stopwatch.StartNew()
             IF operation == "transaction"
                 BEGIN TRANSACTION
             ENDIF
-            FOR VAR n := 1 TO 500
-                IF operation == "record" .OR. operation == "file"
-                    IF !IIF(operation == "record", DbRLock(1), Flock()) .OR. !DbUnlock()
-                        THROW InvalidOperationException{"Shared lock failed"}
+            IF operation == "concurrent"
+                VAR first := System.Threading.Tasks.Task.Run({ => SharedReadBatch(path) })
+                VAR second := System.Threading.Tasks.Task.Run({ => SharedReadBatch(path) })
+                System.Threading.Tasks.Task.WaitAll(first, second)
+            ELSEIF operation == "scan"
+                SELECT id FROM lock_rows WHERE id > 3 INTO CURSOR measured
+                DbCloseArea()
+            ELSEIF operation == "indexed"
+                SELECT id FROM lock_rows WHERE id = 2500 INTO CURSOR measured
+                DbCloseArea()
+            ELSEIF operation == "join"
+                SELECT a.id FROM lock_rows a JOIN lock_rows b ON a.id = b.id WHERE a.id < 8 INTO CURSOR measured
+                DbCloseArea()
+            ELSEIF operation == "subquery"
+                SELECT a.id FROM lock_rows a WHERE a.id < 8 AND EXISTS (SELECT b.id FROM lock_rows b WHERE b.id = a.id) INTO CURSOR measured
+                DbCloseArea()
+            ELSE
+                FOR VAR n := 1 TO 500
+                    IF operation == "read"
+                        FieldGet(1)
+                    ELSEIF operation == "direct"
+                        rdd:GetValue(1)
+                    ELSEIF operation == "fields"
+                        FieldGet(1)
+                        FieldGet(2)
+                    ELSEIF operation == "memo"
+                        FieldGet(3)
+                    ELSEIF operation == "goto"
+                        DbGoTo(n)
+                    ELSEIF operation == "skip"
+                        DbSkip()
+                    ELSEIF operation == "active"
+                        IF !DbSeek(n)
+                            THROW InvalidOperationException{"Missing active key"}
+                        ENDIF
+                    ELSEIF operation == "miss"
+                        IF Seek(-n, "lock_rows", "byid")
+                            THROW InvalidOperationException{"Unexpected key"}
+                        ENDIF
+                    ELSEIF operation == "seek"
+                        IF !Seek(n, "lock_rows", "byid")
+                            THROW InvalidOperationException{"Missing benchmark key"}
+                        ENDIF
+                    ELSEIF operation == "record" .OR. operation == "file"
+                        IF !IIF(operation == "record", DbRLock(1), Flock()) .OR. !DbUnlock()
+                            THROW InvalidOperationException{"Shared lock failed"}
+                        ENDIF
+                    ELSE
+                        INSERT INTO lock_rows (id) VALUES (n)
                     ENDIF
-                ELSE
-                    INSERT INTO lock_rows VALUES (n)
-                ENDIF
-            NEXT
+                NEXT
+            ENDIF
+            DbSelectArea("lock_rows")
             IF operation == "transaction"
                 END TRANSACTION
             ENDIF
@@ -879,8 +1869,195 @@ FUNCTION VfpSharedLocksBenchmark(warmups AS INT, iterations AS INT) AS VOID
                 samples:Add(timer:Elapsed.TotalMilliseconds)
             ENDIF
         NEXT
-        Console.WriteLine(i"  500 shared {operation} operations, median {SampleMedian(samples):F3} ms")
+        Console.WriteLine(i"  {mode} {operation} operations, median {SampleMedian(samples):F3} ms")
     NEXT
+    DbCloseArea()
+    RETURN
+
+STATIC FUNCTION SharedReadBatch(fileName AS STRING) AS VOID
+    VAR previous := RuntimeState.SetDataSession(XSharp.RDD.DataSession{"shared benchmark reader"})
+    TRY
+        IF !DbUseArea(TRUE, "DBFVFP", fileName, "shared_reader", TRUE, TRUE)
+            THROW InvalidOperationException{"Cannot open shared reader"}
+        ENDIF
+        TRY
+            DbGoTo(1)
+            FOR VAR n := 1 TO 500
+                IF (INT)FieldGet(1) != 1
+                    THROW InvalidOperationException{"Unexpected record"}
+                ENDIF
+            NEXT
+        FINALLY
+            DbCloseArea()
+        END TRY
+    FINALLY
+        RuntimeState.SetDataSession(previous)
+    END TRY
+    RETURN
+
+FUNCTION DurablePlacementBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE durable_a FREE (id I)
+    INSERT INTO durable_a VALUES (1)
+    CREATE TABLE durable_b FREE (id I)
+    INSERT INTO durable_b VALUES (1)
+    CLOSE TABLES
+    VAR first := System.IO.Path.GetFullPath("durable_a.dbf")
+    VAR second := System.IO.Path.GetFullPath("durable_b.dbf")
+    FOREACH VAR mode IN <STRING>{"Independent publishers", "Same directory", "Separate directories"}
+        IF mode == "Separate directories"
+            VAR folder := System.IO.Directory.CreateDirectory("peer"):FullName
+            VAR dest := System.IO.Path.Combine(folder, "durable_b.dbf")
+            System.IO.File.Move(second, dest)
+            second := dest
+        ENDIF
+        VAR samples := List<REAL8>{}
+        FOR VAR run := 1 TO warmups + iterations
+            VAR timer := Stopwatch.StartNew()
+            IF mode == "Independent publishers"
+                System.Threading.Tasks.Parallel.Invoke(<Action>{{ => DurableWrite(first, NULL) }, { => DurableWrite(second, NULL) }})
+            ELSE
+                DurableWrite(first, second)
+            ENDIF
+            timer:Stop()
+            IF run > warmups
+                samples:Add(timer:Elapsed:TotalMilliseconds)
+            ENDIF
+        NEXT
+        Console.WriteLine(i"  {mode} median {SampleMedian(samples):F3} ms including open and close")
+    NEXT
+    RETURN
+
+STATIC FUNCTION DurableWrite(first AS STRING, second AS STRING) AS VOID
+    VAR previous := RuntimeState.SetDataSession(XSharp.RDD.DataSession{"durable benchmark writer"})
+    TRY
+        XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
+        FOREACH VAR fileName IN <STRING>{first, second}
+            IF fileName != NULL
+                IF !DbUseArea(TRUE, "DBFVFP", fileName, System.IO.Path.GetFileNameWithoutExtension(fileName), TRUE, FALSE) .OR. !MakeTransactable()
+                    THROW InvalidOperationException{"Cannot open " + fileName}
+                ENDIF
+            ENDIF
+        NEXT
+        BEGIN TRANSACTION
+        FOREACH VAR fileName IN <STRING>{first, second}
+            IF fileName != NULL
+                DbSelectArea(System.IO.Path.GetFileNameWithoutExtension(fileName))
+                DbGoTop()
+                IF !RLock()
+                    THROW InvalidOperationException{"Cannot lock " + fileName}
+                ENDIF
+                FieldPut(1, (INT)FieldGet(1) + 1)
+            ENDIF
+        NEXT
+        END TRANSACTION
+    FINALLY
+        XSharp.RDD.DbTransactionManager.RollbackAll()
+        DbCloseAll()
+        RuntimeState.SetDataSession(previous)
+    END TRY
+    RETURN
+
+FUNCTION DurableRecoveryBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE first_rows FREE (id I, note M)
+    INDEX ON id TAG byid CANDIDATE
+    INSERT INTO first_rows VALUES (1, "original")
+    CREATE TABLE second_rows FREE (id I)
+    INSERT INTO second_rows VALUES (1)
+    CLOSE TABLES
+    VAR folder := Environment.CurrentDirectory
+    XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
+    TRY
+        FOREACH VAR role IN <STRING>{"crash-prepare.1", "crash-cdx.flush"}
+            VAR preparing := role == "crash-prepare.1"
+            VAR samples := List<REAL8>{}
+            VAR sizes := List<REAL8>{}
+            FOR VAR run := 1 TO warmups + iterations
+                VAR signal := Guid.NewGuid():ToString("N")
+                USING VAR resume := System.Threading.EventWaitHandle{FALSE, System.Threading.EventResetMode.ManualReset, signal + "go"}
+                USING VAR child := XSharp.TestSupport.TransactionWorker{role, signal}
+                IF child:Finish() != 73
+                    THROW InvalidOperationException{"Could not interrupt transaction publication"}
+                ENDIF
+                VAR bytes := System.IO.FileInfo{System.IO.Path.Combine(folder, "first_rows.dbf" + IIF(preparing, ".xs-preparing", ".xs-pending"))}:Length
+                VAR timer := Stopwatch.StartNew()
+                XSharp.RDD.DbTransactionManager.RecoverTable(IIF(preparing, "first_rows.dbf", "second_rows.dbf"))
+                timer:Stop()
+                IF run > warmups
+                    samples:Add(timer:Elapsed:TotalMilliseconds)
+                    sizes:Add((REAL8)bytes)
+                ENDIF
+                USE first_rows EXCLUSIVE
+                IF !Seek(1, "first_rows", "byid") .OR. (STRING)FieldGet(2) != "original"
+                    THROW InvalidOperationException{"Recovery failed"}
+                ENDIF
+                CLOSE TABLES
+            NEXT
+            Console.WriteLine(i"  {role} recovery median {SampleMedian(samples):F3} ms, journal {SampleMedian(sizes)} bytes")
+        NEXT
+    FINALLY
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
+    END TRY
+    RETURN
+
+FUNCTION BufferingBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE CURSOR buf_rows (id I, qty I)
+    FOR VAR number := 1 TO 500
+        INSERT INTO buf_rows VALUES (number, 0)
+    NEXT
+    SET MULTILOCKS ON
+    IF !MakeTransactable() .OR. !CursorSetProp("Buffering", 5)
+        THROW InvalidOperationException{"Could not enable table buffering"}
+    ENDIF
+    VAR samples := List<REAL8>{iterations}
+    FOR VAR sample := -warmups TO iterations - 1
+        VAR timer := Stopwatch.StartNew()
+        FOR VAR number := 1 TO 500
+            DbGoTo(number)
+            FieldPut(2, number)
+        NEXT
+        BEGIN TRANSACTION
+            IF !TableUpdate(1)
+                THROW InvalidOperationException{"Could not submit edited rows"}
+            ENDIF
+        ROLLBACK
+        timer:Stop()
+        IF TableRevert(TRUE) != 500 .OR. (INT)FieldGet(2) != 0
+            THROW InvalidOperationException{"Incorrect buffer restoration"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Edit, submit and roll back 500 rows median {SampleMedian(samples):F3} ms")
+
+    CursorSetProp("Buffering", 1)
+    INDEX ON id TAG byid UNIQUE
+    CursorSetProp("Buffering", 5)
+    samples:Clear()
+    FOR VAR sample := -warmups TO iterations - 1
+        VAR timer := Stopwatch.StartNew()
+        FOR VAR number := 1 TO 20
+            DbGoTo(number)
+            FieldPut(1, 500)
+        NEXT
+        IF !DbSeek(500) .OR. FoxRecNo() != 500 .OR. DbSeek(1)
+            THROW InvalidOperationException{"Incorrect buffered UNIQUE owner"}
+        ENDIF
+        DbGoTop()
+        LOCAL count := 0 AS INT
+        DO WHILE !Eof()
+            count++
+            DbSkip()
+        ENDDO
+        timer:Stop()
+        IF count != 480 .OR. TableRevert(TRUE) != 20
+            THROW InvalidOperationException{"Incorrect buffered UNIQUE traversal"}
+        ENDIF
+        IF sample >= 0
+            samples:Add(timer:Elapsed:TotalMilliseconds)
+        ENDIF
+    NEXT
+    Console.WriteLine(i"  Seek and scan a UNIQUE tag with 20 pending duplicates median {SampleMedian(samples):F3} ms")
     RETURN
 
 FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS VOID
@@ -891,8 +2068,11 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
     XSharp.RDD.Dbc.Select("txn_commit_bench")
     CREATE TABLE txn_bench_tbl (id I PRIMARY KEY, grp I, txt C(24))
     INDEX ON grp TAG grp
-    FOR LOCAL mode := 0 AS INT TO 1
-        VAR useTransaction := mode == 1
+    FOR LOCAL mode := 0 AS INT TO 2
+        VAR useTransaction := mode != 0
+        IF mode == 2
+            XSharp.RDD.DbTransactionManager.TransactionDurability := TRUE
+        ENDIF
         VAR samples := List<REAL8>{iterations}
         VAR timer := Stopwatch{}
         VAR commitSamples := List<REAL8>{iterations}
@@ -924,10 +2104,18 @@ FUNCTION TransactionBatchCommitBenchmark(warmups AS INT, iterations AS INT) AS V
                 samples:Add(timer:Elapsed:TotalMilliseconds)
             ENDIF
         NEXT
-        VAR label := IIF(useTransaction, "Inside transaction", "Unbatched")
+        VAR label := IIF(mode == 2, "Durable", IIF(useTransaction, "Inside transaction", "Unbatched"))
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
         Console.WriteLine(i"  {label} median {SampleMedian(samples):F3} ms (500 inserts + indexed update)")
         IF useTransaction
             Console.WriteLine(i"  END TRANSACTION median {SampleMedian(commitSamples):F3} ms")
+            IF mode == 2
+                VAR journal := TYPEOF(XSharp.RDD.DbTransactionManager):Assembly:GetType("XSharp.RDD.DurableUndo", TRUE)
+                VAR flags := System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static
+                VAR flushes := journal:GetField("FlushCount", flags):GetValue(NULL)
+                VAR size := journal:GetField("JournalBytes", flags):GetValue(NULL)
+                Console.WriteLine(i"  Last durable batch journal {size} bytes, {flushes} forced flushes by coordinator")
+            ENDIF
         ENDIF
     NEXT
     RETURN
@@ -1234,9 +2422,12 @@ FUNCTION DuplicateSourceDmlBenchmark(warmups AS INT, iterations AS INT) AS VOID
         INSERT INTO duplicate_source VALUES (n, 2)
     NEXT
     MeasureDmlPair(warmups, iterations, TRUE)
+    SELECT Id AS TargetId, Qty FROM duplicate_source INTO CURSOR duplicate_keys READWRITE
+    Console.WriteLine("  Unqualified join keys")
+    MeasureDmlPair(warmups, iterations, TRUE, TRUE)
     RETURN
 
-STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC) AS VOID
+STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC, unqualified := FALSE AS LOGIC) AS VOID
     LOCAL count := IIF(multi, 200, 2000) AS INT
     VAR timer := Stopwatch{}
     FOREACH VAR disabled IN <LOGIC>{FALSE, TRUE}
@@ -1246,7 +2437,9 @@ STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC
         FOR VAR sample := -warmups TO iterations - 1
             DbSelectArea("dense_rows")
             timer:Restart()
-            IF multi
+            IF unqualified
+                UPDATE dense_rows SET Qty = duplicate_keys.Qty FROM duplicate_keys WHERE Id = TargetId
+            ELSEIF multi
                 UPDATE dense_rows SET Qty = duplicate_source.Qty FROM duplicate_source ;
                     WHERE dense_rows.Id = duplicate_source.Id
             ELSE
@@ -1264,7 +2457,9 @@ STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC
                 THROW Exception{"Expected the first matching value"}
             ENDIF
             timer:Restart()
-            IF multi
+            IF unqualified
+                DELETE dense_rows FROM duplicate_keys WHERE Id = TargetId
+            ELSEIF multi
                 DELETE dense_rows FROM duplicate_source WHERE dense_rows.Id = duplicate_source.Id
             ELSE
                 DELETE FROM dense_rows WHERE Qty = 1
@@ -1282,4 +2477,93 @@ STATIC FUNCTION MeasureDmlPair(warmups AS INT, iterations AS INT, multi AS LOGIC
         VAR label := IIF(disabled, "Baseline", "Optimized")
         Console.WriteLine(i"  {label} UPDATE {SampleMedian(updates):F3} ms, DELETE {SampleMedian(deletes):F3} ms")
     NEXT
+    RETURN
+
+FUNCTION DurableSchemaBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR database := System.IO.Path.Combine(SetDefault(), "ddlbench.dbc")
+    IF !XSharp.RDD.Dbc.Create(database) .OR. !XSharp.RDD.Dbc.Open(database, FALSE, FALSE, FALSE)
+        THROW InvalidOperationException{"Cannot create catalog"}
+    ENDIF
+    XSharp.RDD.Dbc.Select("ddlbench")
+    TRY
+        FOREACH VAR durable IN <LOGIC>{FALSE, TRUE}
+            XSharp.RDD.DbTransactionManager.TransactionDurability := durable
+            FOREACH VAR count IN <INT>{10, 5000}
+                VAR creation := List<REAL8>{}
+                VAR alteration := List<REAL8>{}
+                VAR selection := List<REAL8>{}
+                VAR removal := List<REAL8>{}
+                FOR VAR run := 1 TO warmups + iterations
+                    VAR timer := Stopwatch.StartNew()
+                    CREATE TABLE benchrows (id I PRIMARY KEY, note M)
+                    IF run > warmups
+                        creation:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                    FOR VAR row := 1 TO count
+                        INSERT INTO benchrows VALUES (row, "payload")
+                    NEXT
+                    timer:Restart()
+                    ALTER TABLE benchrows ADD COLUMN quantity I
+                    IF run > warmups
+                        alteration:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                    timer:Restart()
+                    SELECT id FROM benchrows INTO TABLE benchcopy
+                    IF run > warmups
+                        selection:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                    IF RecCount("benchcopy") != count
+                        THROW InvalidOperationException{"Incomplete SELECT destination"}
+                    ENDIF
+                    DROP TABLE benchcopy
+                    timer:Restart()
+                    DROP TABLE benchrows
+                    IF run > warmups
+                        removal:Add(timer:Elapsed:TotalMilliseconds)
+                    ENDIF
+                NEXT
+                Console.WriteLine(i"  Durable {durable}, {count} rows, median ms CREATE {SampleMedian(creation):F2}, ALTER {SampleMedian(alteration):F2}, SELECT {SampleMedian(selection):F2}, DROP {SampleMedian(removal):F2}")
+            NEXT
+        NEXT
+    FINALLY
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
+    END TRY
+    RETURN
+
+FUNCTION DurableOpenBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE openbench FREE (id I)
+    CLOSE TABLES
+    VAR allocated := AllocationCounter()
+    TRY
+        FOREACH VAR durable IN <LOGIC>{FALSE, TRUE}
+            XSharp.RDD.DbTransactionManager.TransactionDurability := durable
+            FOR VAR mode := 0 TO 2
+                VAR samples := List<REAL8>{}
+                VAR allocations := List<REAL8>{}
+                FOR VAR run := 1 TO warmups + iterations
+                    VAR before := IIF(allocated == NULL, 0L, allocated())
+                    VAR timer := Stopwatch.StartNew()
+                    FOR VAR n := 1 TO 100
+                        IF !DbUseArea(TRUE, "DBFVFP", "openbench.dbf", "openbench", mode != 0, mode == 2)
+                            THROW System.IO.IOException{"Open failed"}
+                        ENDIF
+                        DbCloseArea()
+                    NEXT
+                    IF run > warmups
+                        samples:Add(timer:Elapsed:TotalMilliseconds)
+                        IF allocated != NULL
+                            allocations:Add((REAL8)(allocated() - before))
+                        ENDIF
+                    ENDIF
+                NEXT
+                VAR label := IIF(mode == 0, "exclusive", IIF(mode == 1, "shared", "read-only"))
+                Console.WriteLine(i"  Durable {durable}, {label}, 100 opens {SampleMedian(samples):F3} ms")
+                IF allocations:Count != 0
+                    Console.WriteLine(i"  Median {SampleMedian(allocations):F0} allocated bytes")
+                ENDIF
+            NEXT
+        NEXT
+    FINALLY
+        XSharp.RDD.DbTransactionManager.TransactionDurability := FALSE
+    END TRY
     RETURN

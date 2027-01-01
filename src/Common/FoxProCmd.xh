@@ -25,6 +25,9 @@
 
 
 #xcommand STORE <value> TO ARRAY <VAR> => __FoxFillArray( <VAR>, <value> )
+// STORE <value> TO (<cName>): a name expression, evaluated at run time like in VFP
+// ("THIS."+cProp, "loObj.cProp", a variable name)
+#xcommand STORE <value> TO ( <name> ) => __FoxStoreTo( <name>, <value> )
 
 // FoxPro specific TEXT rules
 // These rules store the settings in the runtime state and __TextEnd is responsible
@@ -42,16 +45,17 @@
       #endif ;;
       #text __TextOutLine, __TextOutEnd
 
-#xcommand  TEXT TO <varname> [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
-      =>  __TextInit( iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
-      #if <.tm.> .and. ! __MEMVAR__  ;;
+// TEXT .. TO <varname> [ADDITIVE]: the TEXTMERGE, NOSHOW, FLAGS and PRETEXT clauses may come before or after TO <varname>
+#xcommand  TEXT [<tm1:TEXTMERGE>] [<noshow1:NOSHOW>] [FLAGS <flags1>] [PRETEXT <expression1>] TO <varname> [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
+      =>  __TextInit( iif(<.tm1.> .or. <.tm.>,TRUE, SetTextMerge()), <.noshow1.> .or. <.noshow.>, iif(<.flags1.>, <!flags1!>, iif(<.flags.>, <!flags!>, 0)), iif(<.expression1.>, <!expression1!>, <!expression!>)  ) ;;
+      #if (<.tm1.> .or. <.tm.>) .and. ! __MEMVAR__  ;;
       #error TEXTMERGE support requires the /memvar compiler option ;;
       #endif ;;
       #text := <varname>,  ,__TextLine , __TextEnd
 
-#xcommand  TEXT TO <varname> ADDITIVE [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]   ;
-      =>  __TextInit(iif(<.tm.>,TRUE, SetTextMerge()), <.noshow.>, iif(<.flags.>, <!flags!>, 0), <!expression!>  ) ;;
-      #if <.tm.> .and. ! __MEMVAR__  ;;
+#xcommand  TEXT [<tm1:TEXTMERGE>] [<noshow1:NOSHOW>] [FLAGS <flags1>] [PRETEXT <expression1>] TO <varname> ADDITIVE [<tm:TEXTMERGE>] [<noshow:NOSHOW>] [FLAGS <flags>] [PRETEXT <expression> ]      ;
+      =>  __TextInit( iif(<.tm1.> .or. <.tm.>,TRUE, SetTextMerge()), <.noshow1.> .or. <.noshow.>, iif(<.flags1.>, <!flags1!>, iif(<.flags.>, <!flags!>, 0)), iif(<.expression1.>, <!expression1!>, <!expression!>)  ) ;;
+      #if (<.tm1.> .or. <.tm.>) .and. ! __MEMVAR__  ;;
       #error TEXTMERGE support requires the /memvar compiler option ;;
       #endif ;;
       #text += <varname>, ,__TextLine  , __TextEnd
@@ -151,12 +155,12 @@
              [<ro: NOUPDATE>]                                           ;
              [CONNSTRING <connection> ]                                 ;
              =>                                                         ;
-      ;  DbUseAreaFox( <(area)>, <(db)>, <(ALIAS)>, iif(<.sh.> .or. <.ex.>, !<.ex.>, NIL), <.ro.>, ;
-               <.on.>, <.ad.>, <.ag.>, <.nd.>, <.nr.>, <nSession>, <connection>) ;
-      [; DbSetIndex( <(index1)> )] [; DbSetIndex( <(indexn)> )]           ;
-      [; IIF( <.ord.>,  OrdSetFocus( <(ordername)>, <(bagname)>) , NIL )] ;
-      [; IIF( <.desc.>, OrdDescend(<(ordername)>, <(bagname)>, <.desc.>) , NIL )]  ;
-      [; IIF( <.asc.> , OrdDescend(<(ordername)>, <(bagname)>, <.desc.>) , NIL )]
+         __VfpUseArea( <(area)>, <(db)>, <(ALIAS)>, iif(<.sh.> .or. <.ex.>, !<.ex.>, NIL), <.ro.>, ;
+               <.on.>, <.ad.>, <.ag.>, <.nd.>, <.nr.>, <nSession>, <connection>, ;
+               IIF(<.index1.>, \<CODEBLOCK\>{ [{|| <(index1)> }] [, {|| <(indexn)> }] }, NIL), ;
+               IIF(<.ord.> .OR. <.desc.> .OR. <.asc.>, ;
+                   {|| IIF(<.ord.>, OrdSetFocus(<(ordername)>, <(bagname)>), NIL), ;
+                       IIF(<.desc.> .OR. <.asc.>, OrdDescend(<(ordername)>, <(bagname)>, <.desc.>), NIL) }, NIL))
 
 
 #command INDEX ON <(key)>         										;
@@ -184,6 +188,32 @@
           [<.lCur.>], [<.lCus.>], [<.lNop.>] ,      			;
           [<.bin.>], [<"coll">], [<.cand.>], [<.cmp.>] ) ;; ;
        OrdCreate(<(file)>,<(ORDER)>,<(key)>,,IIF(<.u.>,.T., NIL))
+
+// BROWSE: a window with a grid on the current work area.
+// The clauses in the second group only change the look of the VFP window: they are accepted and ignored.
+// KEY, VALID, WHEN, COLOR and IN are not supported (compiler error).
+// The rule without NAME is the last one because it must be tried first: otherwise the field in
+// "BROWSE FIELDS id, name NOWAIT" is seen as the NAME clause. "FIELDS id, city NAME oGrid" is solved in
+// __FoxBrowse(). A field with the name of another clause (TITLE, LOCK..) needs its alias: FIELDS id, cust.title
+#command BROWSE [TITLE <title>] [FIELDS <flds,...>] [FOR <for>] [TIMEOUT <timeout>]                      ;
+     [<noedit:NOEDIT>] [<nomodify:NOMODIFY>] [<noappend:NOAPPEND>] [<nodelete:NODELETE>] [<nowait:NOWAIT>] ;
+     [<x01:LAST>] [<x02:NOMENU>] [<x03:NORMAL>] [<x04:NOLINK>] [<x05:NOLGRID>] [<x06:NORGRID>]             ;
+     [<x07:NOCLEAR>] [<x08:NOOPTIMIZE>] [<x09:SAVE>] [<x10:LEDIT>] [<x11:REDIT>] [<x12:LPARTITION>]        ;
+     [<x13:NOCAPTIONS>] [<x14:NOREFRESH>] [<x15:REST>]                                                     ;
+     [PREFERENCE <pref>] [PARTITION <part>] [LOCK <lock>] [FREEZE <freeze>] [WIDTH <width>]                ;
+     [WINDOW <win>] [FONT <font> [, <fsize>]] [STYLE <style>] [NAME <name>] ;
+     => [<name> := ] __FoxBrowse( <title>, {<"flds">}, <{for}>, <.noedit.> .OR. <.nomodify.>, <.noappend.>,  ;
+        <.nodelete.>, <.nowait.>, <timeout> )
+
+#command BROWSE [TITLE <title>] [FIELDS <flds,...>] [FOR <for>] [TIMEOUT <timeout>]                      ;
+     [<noedit:NOEDIT>] [<nomodify:NOMODIFY>] [<noappend:NOAPPEND>] [<nodelete:NODELETE>] [<nowait:NOWAIT>] ;
+     [<x01:LAST>] [<x02:NOMENU>] [<x03:NORMAL>] [<x04:NOLINK>] [<x05:NOLGRID>] [<x06:NORGRID>]             ;
+     [<x07:NOCLEAR>] [<x08:NOOPTIMIZE>] [<x09:SAVE>] [<x10:LEDIT>] [<x11:REDIT>] [<x12:LPARTITION>]        ;
+     [<x13:NOCAPTIONS>] [<x14:NOREFRESH>] [<x15:REST>]                                                     ;
+     [PREFERENCE <pref>] [PARTITION <part>] [LOCK <lock>] [FREEZE <freeze>] [WIDTH <width>]                ;
+     [WINDOW <win>] [FONT <font> [, <fsize>]] [STYLE <style>] ;
+     => __FoxBrowse( <title>, {<"flds">}, <{for}>, <.noedit.> .OR. <.nomodify.>, <.noappend.>,  ;
+        <.nodelete.>, <.nowait.>, <timeout> )
 
 #command DIR <*any*>       => __VfpDir( <"any"> )
 #command DIRECTORY <*any*> => __VfpDir( <"any"> )
@@ -337,9 +367,16 @@
 // Commands with IN clause, commands without are defined in DBCMD.XH
 #command APPEND BLANK => __VfpAppendBlank()
 
+// INSERT [BEFORE] BLANK: inserts a blank record after (before) the current record; the following records move
+// down one place (#xcommand, so that it wins over the generic SQL INSERT rule of FoxProSql.xh)
+#xcommand INSERT BLANK            => __VfpInsertBlank(FALSE)
+#xcommand INSERT BEFORE BLANK     => __VfpInsertBlank(TRUE)
+
 #command REINDEX           IN <(a)>          => (<(a)>) -> (OrdListRebuild())
 #command SET ORDER TO <n>  IN <(a)>          => (<(a)>) -> (DbSetOrder( <n> ))  // No overload with area param
 #command SET ORDER TO      IN <(a)>          => (<(a)>) -> (DbSetOrder(0))      // No overload with area param
+#command SET ORDER TO <%tag%>                => OrdSetFocus(<"tag">)
+#command SET ORDER TO TAG <(tag)> [IN <(file)>] => OrdSetFocus(<(tag)> [, <(file)>])
 #command APPEND BLANK      IN  <(a)>              => (<(a)>) -> (DbAppend())
 #command PACK              IN  <(a)>                      => (<(a)>) -> (DbPack())
 #command ZAP               IN  <(a)>                      => (<(a)>) -> (DbZap())
@@ -369,6 +406,12 @@
 
 // Multiple record operations with IN Clause. Commands without are defined in DBCMD.XH
 
+// REPLACE <field> WITH <value> ADDITIVE: ADDITIVE may follow the value of each field,
+// REPLACE f1 WITH x ADDITIVE, f2 WITH y. The preprocessor cannot have an optional
+// ADDITIVE inside the repeated clause of a rule, so the value is marked here, before the
+// REPLACE rules are tried, and __VfpFieldSet appends it to a memo field.
+#translate WITH <value> ADDITIVE => WITH __VfpAdditive(<value>)
+
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                  ;
          [FOR <lfor>]                                                   ;
          [WHILE <lwhile>]                                               ;
@@ -393,9 +436,7 @@
 #command COPY MEMO <field> TO <(file)> [<add:ADDITIVE>] AS <nCP>  ;
         => DbCopyMemo( <"field">, <(file)>, <.add.>, <nCP> )
 
-// Scoped REPLACE — without IN clause
-// Note: no nested optional ADDITIVE inside the repeated clause: the preprocessor
-// drops the whole output repetition when the nested marker has no matches
+// Scoped REPLACE — without IN clause (ADDITIVE: see the #translate above)
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
            [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
            [<REST:REST>] [<noopt:NOOPTIMIZE>] [all]                           ;
@@ -404,24 +445,9 @@
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              ); _TALLY := RuntimeState.Tally
 
-// Scoped REPLACE, single field with ADDITIVE — without IN clause
-#command REPLACE <(f1)> WITH <x1> ADDITIVE                                    ;
-           [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
-           [<REST:REST>] [<noopt:NOOPTIMIZE>] [ALL]                           ;
-        => DbEval(                                                             ;
-               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
-               <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
-             ); _TALLY := RuntimeState.Tally
-
 // Single record REPLACE — no scope clauses: current record only (VFP default)
-// Note: no nested optional ADDITIVE inside the repeated clause: the preprocessor
-// drops the whole output repetition when the nested marker has no matches
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>]                     ;
-      => __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]}); _TALLY := 1
-
-// Single record, single field with ADDITIVE — current record only
-#command REPLACE <(f1)> WITH <v1> ADDITIVE                                 ;
-      => __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)}); _TALLY := 1
+      => _TALLY := IIF(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]}), 1, 0)
 
 // Scoped REPLACE IN workarea
 #command REPLACE <(f1)> WITH <x1> [, <(fn)> WITH <xn>]                        ;
@@ -429,15 +455,6 @@
            [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [ALL]                ;
         => (<(a)>)->(DbEval(                                              ;
                {|| __VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <x1>) [, __VfpFieldSet(<(fn)>, <xn>)] }) }, ;
-               <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
-             )); _TALLY := RuntimeState.Tally
-
-// Scoped REPLACE, single field with ADDITIVE, IN workarea
-#command REPLACE <(f1)> WITH <x1> ADDITIVE                                    ;
-           [FOR <lfor>] [WHILE <lwhile>] [NEXT <nnext>] [RECORD <rec>]        ;
-           [<REST:REST>] IN <(a)> [<noopt:NOOPTIMIZE>] [all]                ;
-        => (<(a)>)->(DbEval(                                              ;
-               {|| __VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <x1>) }) }, ;
                <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.>     ;
              )); _TALLY := RuntimeState.Tally
 
@@ -531,15 +548,11 @@
 // Single record operations with IN Clause
 #command REPLACE <(f1)> WITH <v1> [, <(fN)> WITH <vN> ]                 ;
           IN  <(a)>                                             ;
-         => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<v1>) [, __VfpFieldSet(<(fn)>,<vN>)]})); _TALLY := 1
+         => _TALLY := IIF((<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>,<v1>) [, __VfpFieldSet(<(fn)>,<vN>)]})), 1, 0)
 
 // Single record REPLACE IN workarea — current record only (VFP default)
 #command REPLACE <(f1)> WITH <v1> [, <(fn)> WITH <vN>] IN <(a)>            ;
-      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]})); _TALLY := 1
-
-// Single record, single field with ADDITIVE, IN workarea — current record only
-#command REPLACE <(f1)> WITH <v1> ADDITIVE IN <(a)>                        ;
-      => (<(a)>)->(__VfpReplaceRow({|| __VfpFieldSetAdd(<(f1)>, <v1>)})); _TALLY := 1
+      => _TALLY := IIF((<(a)>)->(__VfpReplaceRow({|| __VfpFieldSet(<(f1)>, <v1>) [, __VfpFieldSet(<(fn)>, <vN>)]})), 1, 0)
 
 #command DELETE IN <(a)> => (<(a)>)->(__VfpDeleteRecord())
 #command DELETE => __VfpDeleteRecord()
@@ -826,7 +839,7 @@
 
 
 
-#command APPEND FROM ARRAY <arrayName> [_DBFIELDLIST_ <fldlist>]        ;
+#command APPEND FROM ARRAY <arrayName> [__FOXLIST__ <fldlist>]          ;
          [__FOXWILD__ <fldwild> ]                                   ;
          [FOR <lfor>]                                                    ;
                                                                         ;
@@ -903,13 +916,6 @@
 #command RD <(dir)>    => _cmdDirRemove (<(dir)>)
 #command RMDIR <(dir)> => _cmdDirRemove (<(dir)>)
 
-// CAST AS Expression  -->  CAST( eExpr AS cType [(nWidth[,nPrec])] [NULL | NOT NULL] )
-// cType: single-letter code, full type name, or a parenthesized expression that yields the type
-#translate CAST ( <expression> AS <type:W,BLOB,C,CHAR,CHARACTER,Y,CURRENCY,D,DATE,T,DATETIME,B,DOUBLE,F,FLOAT,G,GENERAL,I,INT,INTEGER,L,LOGICAL,M,MEMO,N,NUM,NUMERIC,Q,VARBINARY,V,VARCHAR> ( <width> , <dec> ) [NOT] [NULL] )  => __FoxCast( <expression>, <(type)>, <width>, <dec> )
-#translate CAST ( <expression> AS <type:W,BLOB,C,CHAR,CHARACTER,Y,CURRENCY,D,DATE,T,DATETIME,B,DOUBLE,F,FLOAT,G,GENERAL,I,INT,INTEGER,L,LOGICAL,M,MEMO,N,NUM,NUMERIC,Q,VARBINARY,V,VARCHAR> ( <width> ) [NOT] [NULL] )         => __FoxCast( <expression>, <(type)>, <width>, -1 )
-#translate CAST ( <expression> AS <type:W,BLOB,C,CHAR,CHARACTER,Y,CURRENCY,D,DATE,T,DATETIME,B,DOUBLE,F,FLOAT,G,GENERAL,I,INT,INTEGER,L,LOGICAL,M,MEMO,N,NUM,NUMERIC,Q,VARBINARY,V,VARCHAR> [NOT] [NULL] )                       => __FoxCast( <expression>, <(type)>, -1, -1 )
-#translate CAST ( <expression> AS ( <typeExpr> ) [NOT] [NULL] )                                                                                                                                                              => __FoxCast( <expression>, <typeExpr>, -1, -1 )
-
 #command LABEL <*any*> => __VfpUnsupported(<"udc">)
 
 #command CREATE <cmd:CLASS, CLASSLIB, COLOR, CONNECTION, FORM, LABEL, MENU, PROJECT, QUERY, REPORT, SCREEN, STRUCTURE, TRIGGER>  <*any*> ;
@@ -928,9 +934,6 @@
 #command ASSERT <expression> [MESSAGE <cMessageText>]  ;
         => __FoxAssert( <expression> , <"expression">, <cMessageText> )
 #endif
-
-#translate VARTYPE(<v>)      => __VfpVarType( {|| <v> } )
-#translate VARTYPE(<v>,<1>)  => __VfpVarType( {|| <v> }, <1> )
 
 #include "FoxProSql.xh"
 

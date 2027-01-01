@@ -24,7 +24,6 @@ BEGIN NAMESPACE XSharp.RDD
 [DebuggerDisplay("{Driver,q} ({Alias,nq})")];
 CLASS DBFBLOB INHERIT Workarea
     INTERNAL _area              as FlexArea
-    INTERNAL _oStream           AS FileStream
 
     STATIC PROPERTY DefExt AS STRING AUTO
     STATIC CONSTRUCTOR
@@ -47,8 +46,7 @@ CLASS DBFBLOB INHERIT Workarea
 
         SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode)
         IF SELF:IsOpen
-            SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
-            isOk := _area:Open(_oStream, _hFile)
+            isOk := _area:Open(XSharp.IO.DbStream{SELF:_hFile})
         ELSE
             SELF:Error( FException(),ERDD.OPEN_FILE, XSharp.Gencode.EG_OPEN ,"DBFBLOB.Open")
             isOk := FALSE
@@ -60,9 +58,8 @@ CLASS DBFBLOB INHERIT Workarea
         local isOk := FALSE as LOGIC
         IF SELF:IsOpen
             isOk := SUPER:Close()
-            FClose( SELF:_hFile )
+            isOk := _area:Close() .AND. isOk
             SELF:_hFile := F_ERROR
-            SELF:_oStream := NULL
         ENDIF
         RETURN isOk
 
@@ -71,9 +68,9 @@ CLASS DBFBLOB INHERIT Workarea
         SELF:SetOpenInfo( info, DefExt, TRUE)
         SELF:_hFile    := FCreate2( SELF:_FileName, FO_EXCLUSIVE | FO_UNBUFFERED)
         IF SELF:IsOpen
-            SELF:_oStream    := (FileStream) FGetStream(SELF:_hFile)
-            SELF:_FileName   := _oStream:Name
-            isOk := _area:Create(_oStream,_hFile, 1)
+            VAR stream := XSharp.IO.DbStream{SELF:_hFile}
+            SELF:_FileName := stream:FileName
+            isOk := _area:Create(stream, 1)
         ELSE
             SELF:Error( FException(), ERDD.CREATE_FILE, XSharp.Gencode.EG_CREATE, "DBFBLOB.Create")
         ENDIF

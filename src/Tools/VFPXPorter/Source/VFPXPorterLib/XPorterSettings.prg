@@ -61,6 +61,21 @@ ENUM XSharpReferenceMode
 END ENUM
 
 /// <summary>
+/// Platform target of the generated projects (PlatformTarget). The names are written as-is.
+/// </summary>
+ENUM TargetPlatform
+    /// <summary>
+    /// AnyCPU: the program runs as a 64-bit process on 64-bit Windows.
+    /// </summary>
+    MEMBER AnyCPU := 0
+    /// <summary>
+    /// x86: the program runs as a 32-bit process, like VFP. Needed by VFP code that reads memory
+    /// with 4-byte addresses or fixed structure offsets (SYS(2600), DECLARE ... IN), or loads 32-bit DLLs.
+    /// </summary>
+    MEMBER x86 := 1
+END ENUM
+
+/// <summary>
 /// Format of the generated solution file. Sln or Slnx ?
 /// </summary>
 ENUM SolutionFormat
@@ -131,6 +146,16 @@ CLASS XPorterSettings
 	/// converter emits `alias->field` instead of `alias.field` to force alias-field resolution.
 	/// </summary>
 	PUBLIC STATIC PROPERTY AliasTypeCollisionsFile AS STRING GET XPorterSettings.DataFolder + "\\AliasTypeCollisions.json"
+
+	/// <summary>
+	/// The names of the VFP functions, used to expand the abbreviated function names of VFP code (TRANS() for TRANSFORM()).
+	/// </summary>
+	PUBLIC STATIC PROPERTY VfpFunctionsFile AS STRING GET XPorterSettings.DataFolder + "\\VFPFunctions.json"
+
+	/// <summary>
+	/// The names of the types X# can see in exported code (Type, Double, Label...), used by PrefixTypeNameFields.
+	/// </summary>
+	PUBLIC STATIC PROPERTY FieldTypeNamesFile AS STRING GET XPorterSettings.DataFolder + "\\FieldTypeNames.json"
 
     /// <summary>
     /// The name of the file used as the main entry point of the generated project, containing the Main method that initializes and runs the application.
@@ -223,6 +248,11 @@ CLASS XPorterSettings
     /// </summary>
     PROPERTY SolutionFormat AS SolutionFormat AUTO
 
+    /// <summary>
+    /// Platform target of the generated projects. x86 by default: VFP programs are 32-bit.
+    /// </summary>
+    PROPERTY TargetPlatform AS TargetPlatform AUTO
+
 	CONSTRUCTOR()
 
 		SELF:OutputPath := ""
@@ -253,6 +283,10 @@ CLASS XPorterSettings
         SELF:ExpandWithEndWith := FALSE
         SELF:ExpandElif := TRUE // X# has no #ELIF
         SELF:DisableFunctionIf := TRUE // X# #IF cannot call functions
+        SELF:ExpandAbbreviations := TRUE // VFP accepts TRANS() for TRANSFORM(), X# does not
+        SELF:HoistLocals := TRUE // VFP LOCALs are procedure-wide, X# LOCALs belong to their block
+        SELF:PrefixTypeNameFields := TRUE // LOCATE FOR Type = 1: X# would bind System.Type
+        SELF:FoxArraySupport := TRUE // /fox2: arr = value fills the array, as in VFP
         SELF:SolutionName := ""
         SELF:ProjectFormat := ProjectFormat.Classic
         SELF:TargetFramework := XPorterSettings.DefaultTargetFramework
@@ -260,6 +294,7 @@ CLASS XPorterSettings
         SELF:XSharpReferences := XSharpReferenceMode.NuGet
         SELF:XSharpPackageVersion := ""
         SELF:SolutionFormat := SolutionFormat.Sln
+        SELF:TargetPlatform := TargetPlatform.x86 // VFP programs are 32-bit
 		RETURN
 
     /// <summary>Default <see cref="TargetFramework" /> of SDK-style projects.</summary>
@@ -515,6 +550,26 @@ CLASS XPorterSettings
 	/// A #IF whose condition calls a function (VFP evaluates it when compiling, e.g. #IF "4" $ OS()) becomes #IF .F.
 	/// </summary>
 	PROPERTY DisableFunctionIf AS LOGIC AUTO
+	/// <summary>
+	/// A call to an abbreviated VFP function name (4 letters or more, e.g. TRANS() or EVAL()) is changed to the full
+	/// name (TRANSFORM(), EVALUATE()) when only one VFP function starts with it.
+	/// </summary>
+	PROPERTY ExpandAbbreviations AS LOGIC AUTO
+	/// <summary>
+	/// VFP LOCALs belong to the whole procedure: a LOCAL written in a block (IF, FOR, DO WHILE...) is declared at the
+	/// start of the procedure, and a name a LOCAL repeats is removed from it.
+	/// </summary>
+	PROPERTY HoistLocals AS LOGIC AUTO
+	/// <summary>
+	/// A field whose name is also the name of a type (Type, Double, Label...) used in the FOR or WHILE clause of a
+	/// command gets _FIELD-> (X# would bind the type). Data\FieldTypeNames.json lists the names.
+	/// </summary>
+	PROPERTY PrefixTypeNameFields AS LOGIC AUTO
+	/// <summary>
+	/// Exported projects are compiled with /fox2 (FoxPro compatible arrays): arr = value fills the array, and
+	/// Name(1,2) can be an array access, as in VFP. Costs some extra code at run time.
+	/// </summary>
+	PROPERTY FoxArraySupport AS LOGIC AUTO
 
 	PRIVATE STATIC _ClassNamePrefix := String.Empty AS STRING
 	/// <summary>

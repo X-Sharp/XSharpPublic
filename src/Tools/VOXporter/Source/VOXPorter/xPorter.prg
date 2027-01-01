@@ -59,6 +59,8 @@ FUNCTION Start(asParams AS STRING[]) AS INT
     oOptions:CheckForIVarAndPropertyConflicts := FALSE
     oOptions:IgnoreCodeInside_ifdef_endif := TRUE
     oOptions:RemoveONLYEARLYpragmas := TRUE
+    oOptions:ConvertSquareBracketDelimeters := FALSE
+
 	xPorter.Options := oOptions
 
 	Application.EnableVisualStyles()
@@ -371,6 +373,9 @@ STRUCTURE xPorterOptions
 
 	[Documentation("Removes ~ONLYEARLY~ pragms found in the VO code")];
     EXPORT RemoveONLYEARLYpragmas AS LOGIC
+
+	[Documentation("Converts square bracket delimited string literals to double quote delimited")];
+    EXPORT ConvertSquareBracketDelimeters AS LOGIC
 END STRUCTURE
 
 INTERFACE IProgressBar
@@ -2513,6 +2518,8 @@ CLASS EntityDescriptor
 			LOCAL cCallBack := NULL AS STRING
 			LOCAL lAddEndif := FALSE AS LOGIC
 			LOCAL cLine AS STRING
+			
+			SELF:ProcessVOXPTags(oLine)
 
 			IF xPorter.Options:IgnoreCodeInside_ifdef_endif .and. .not. (oLine:lInAmpersand .or. oLine:lInBlockComment)
 				LOCAL lDoIgnore := FALSE AS LOGIC
@@ -2598,11 +2605,13 @@ CLASS EntityDescriptor
 							nIndex := cUpper:IndexOf("METHOD INIT")
 							IF nIndex != -1
 								cLine := cLine:Substring(0 , nIndex) + "CONSTRUCTOR" + cLine:Substring(nIndex + 11)
+								cLine := StripLifecycleReturnType(cLine)
 							END IF
 						ELSE
 							nIndex := cUpper:IndexOf("METHOD AXIT")
 							IF nIndex != -1
 								cLine := cLine:Substring(0 , nIndex) + "DESTRUCTOR" + cLine:Substring(nIndex + 11)
+								cLine := StripLifecycleReturnType(cLine)
 							END IF
 						END IF
 					END IF
@@ -2628,6 +2637,70 @@ CLASS EntityDescriptor
 
 	RETURN oCode
 
+	STATIC METHOD StripLifecycleReturnType(cLine AS STRING) AS STRING
+		LOCAL nDepth := 0 AS INT
+		LOCAL nStart := -1 AS INT
+		LOCAL nEnd := -1 AS INT
+		LOCAL nOffset := 0 AS INT
+		FOREACH oWord AS WordObject IN VOBuffer.ParseLine(cLine)
+			LOCAL nWordStart := nOffset AS INT
+			nOffset += oWord:cWord:Length
+			IF oWord:eStatus == WordStatus.Comment
+				EXIT
+			ENDIF
+			IF oWord:eStatus != WordStatus.Text .OR. oWord:IsWhiteSpace
+				LOOP
+			ENDIF
+			LOCAL cWord := oWord:cWord:ToUpperInvariant() AS STRING
+			IF nStart >= 0
+				IF cWord == "CLASS" .OR. cWord == "EXPORT" .OR. cWord == "LOCAL" .OR. ;
+					cWord == "PASCAL" .OR. cWord == "STRICT" .OR. cWord == ";"
+					EXIT
+				ENDIF
+				nEnd := nOffset
+			ELSEIF cWord == "("
+				nDepth++
+			ELSEIF cWord == ")"
+				nDepth--
+			ELSEIF nDepth == 0 .AND. cWord == "AS"
+				nStart := nWordStart
+			ENDIF
+		NEXT
+		IF nEnd >= 0
+			RETURN cLine:Substring(0, nStart):TrimEnd() + cLine:Substring(nEnd)
+		ENDIF
+		RETURN cLine
+
+	PROTECTED METHOD ProcessVOXPTags(oLine AS LineObject) AS VOID
+		LOCAL cLine AS STRING
+		cLine := oLine:LineText
+		IF cLine:Contains("{VOXP:")
+			LOCAL nCommentMarker := -1 AS INT
+			DO CASE
+			CASE cLine:Contains("{VOXP:COM}")
+				nCommentMarker := cLine:LastIndexOf("//")
+				IF nCommentMarker != - 1
+					cLine := cLine:Substring(0 , nCommentMarker):TrimEnd()
+				ENDIF
+				cLine := "// " + cLine
+				oLine:LineText := cLine
+			CASE cLine:Contains("{VOXP:UNC}")
+				nCommentMarker := cLine:IndexOf("//")
+				IF nCommentMarker != - 1
+					cLine := cLine:Substring(nCommentMarker + 2):TrimStart()
+					nCommentMarker := cLine:LastIndexOf("//")
+					IF nCommentMarker != - 1
+						cLine := cLine:Substring(0 , nCommentMarker):TrimEnd()
+					ENDIF
+				END IF
+				oLine:LineText := cLine
+			CASE cLine:Contains("{VOXP:DEL}") .or. cLine:Contains("{VOXP:REM}")
+				cLine := ""
+				oLine:LineText := cLine
+			END CASE
+		END IF
+	RETURN
+
 	PROTECTED METHOD ConvertLine(oLine AS LineObject , cCallBack REF STRING) AS STRING
 		LOCAL aWords AS List<WordObject>
 		LOCAL cLine , cLineUpper AS STRING
@@ -2639,32 +2712,6 @@ CLASS EntityDescriptor
 
 		cLine := oLine:LineText
 		cLineUpper := cLine:ToUpper():Trim()
-
-		IF cLine:Contains("{VOXP:")
-			LOCAL nCommentMarker := -1 AS INT
-			DO CASE
-			CASE cLine:Contains("{VOXP:COM}")
-				nCommentMarker := cLine:LastIndexOf("//")
-				IF nCommentMarker != - 1
-					cLine := cLine:Substring(0 , nCommentMarker):TrimEnd()
-				ENDIF
-				cLine := "// " + cLine
-				RETURN cLine
-			CASE cLine:Contains("{VOXP:UNC}")
-				nCommentMarker := cLine:IndexOf("//")
-				IF nCommentMarker != - 1
-					cLine := cLine:Substring(nCommentMarker + 2):TrimStart()
-					nCommentMarker := cLine:LastIndexOf("//")
-					IF nCommentMarker != - 1
-						cLine := cLine:Substring(0 , nCommentMarker):TrimEnd()
-					ENDIF
-				END IF
-				RETURN cLine
-			CASE cLine:Contains("{VOXP:DEL}") .or. cLine:Contains("{VOXP:REM}")
-				cLine := ""
-				RETURN cLine
-			END CASE
-		END IF
 
 		IF cLineUpper:StartsWith("VTRACE") .OR. cLineUpper:StartsWith("VMETHOD")
 			cLine := "// " + cLine
@@ -2803,7 +2850,7 @@ CLASS EntityDescriptor
 						END IF
 					END IF
 				ELSE
-					IF cWord == "["
+					IF cWord == "[" .and. xPorter.Options:ConvertSquareBracketDelimeters
 						IF oPrevWord == NULL .OR. oPrevWord:eStatus != WordStatus.Literal
 							lInBracketString := TRUE
 							cWord := e"e\""

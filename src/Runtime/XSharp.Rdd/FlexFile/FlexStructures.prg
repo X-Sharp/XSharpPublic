@@ -15,10 +15,10 @@ USING STATIC XSharp.Conversions
 BEGIN NAMESPACE XSharp.RDD.FlexFile
     INTERNAL STRUCTURE FlexMemoToken
         INTERNAL _Buffer AS BYTE[]
-        INTERNAL _Stream as FileStream
+        INTERNAL _Stream as XSharp.IO.DbStream
         INTERNAL CONST TokenLength := 8 AS LONG
 
-        INTERNAL CONSTRUCTOR(buffer as BYTE[], oStream as FileStream)
+        INTERNAL CONSTRUCTOR(buffer as BYTE[], oStream as XSharp.IO.DbStream)
             _Stream := oStream
             if (buffer == NULL)
                 buffer := BYTE[]{TokenLength}

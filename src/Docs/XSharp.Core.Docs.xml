@@ -4268,6 +4268,32 @@
       <remarks>Clients can refresh cached information by registering to this event</remarks>
       <seealso cref="CollationMode"/>
     </RuntimeState.OnCollationChanged>
+    <RuntimeState.SqlOptimizeTemporaryIndexes>
+        <summary>Allow embedded SQL to build statement-local sorted indexes on this thread. Defaults to TRUE.</summary>
+        <remarks>SET OPTIMIZE must be enabled. Opaque keys also require SqlOptimizeExpressionIndexes and SqlTrustExpressionIndexes.</remarks>
+    </RuntimeState.SqlOptimizeTemporaryIndexes>
+    <RuntimeState.SqlOptimizeTemporaryDiskIndexes>
+        <summary>Allow embedded SQL to spill hashes, associated rows and temporary sorted indexes to disk on this thread. Defaults to TRUE.</summary>
+        <remarks>Only sorted indexes require SqlOptimizeTemporaryIndexes. Private scratch files can contain source data.</remarks>
+    </RuntimeState.SqlOptimizeTemporaryDiskIndexes>
+    <RuntimeState.SqlTemporaryIndexMemoryLimit>
+        <summary>Estimated temporary index memory budget per statement in bytes. Defaults to 16 MiB. Zero disables temporary sorted indexes and hash spilling.</summary>
+    </RuntimeState.SqlTemporaryIndexMemoryLimit>
+    <RuntimeState.SqlTemporaryIndexDiskLimit>
+        <summary>Scratch file budget per statement in bytes. Defaults to 1 GiB. Zero disables disk indexes.</summary>
+    </RuntimeState.SqlTemporaryIndexDiskLimit>
+    <RuntimeState.SqlOptimizeExpressionIndexes>
+        <summary>Allow SQL and DbEval to use matching complex expression indexes on the current thread. Defaults to true.</summary>
+        <remarks>Only verified expressions qualify unless SqlTrustExpressionIndexes is also enabled.</remarks>
+    </RuntimeState.SqlOptimizeExpressionIndexes>
+    <RuntimeState.SqlTrustExpressionIndexes>
+        <summary>Allow SQL and DbEval to trust application functions in index keys on the current thread. Defaults to false.</summary>
+        <remarks>Requires SqlOptimizeExpressionIndexes. Only enable for deterministic, side-effect-free keys that agree with the predicate. Calls may be skipped, reordered or repeated.</remarks>
+    </RuntimeState.SqlTrustExpressionIndexes>
+    <RuntimeState.XBaseOptimizeImplicitFields>
+        <summary>Allow the standalone optimizer to treat bare and current-alias dotted names as fields on this thread. Defaults to false.</summary>
+        <remarks>Enable only when names such as id and items.id refer to fields. A captured variable or object member with the same name can cause DbEval to skip matching rows. Explicit arrow references and SQL binding are unaffected.</remarks>
+    </RuntimeState.XBaseOptimizeImplicitFields>
     <RuntimeState.Optimize>
       <summary>RDD Optimize Flag  </summary>
       <include file="CoreComments.xml" path="Comments/PerThread/*"/>

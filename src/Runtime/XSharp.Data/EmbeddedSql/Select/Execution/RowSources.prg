@@ -1,0 +1,269 @@
+﻿//
+// Copyright (c) XSharp B.V. All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+//
+
+USING System
+USING System.Collections.Generic
+USING System.Globalization
+USING XSharp.Data.Query
+USING XSharp.Internal
+USING XSharp.Parsers
+USING XSharp.RDD
+USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
+
+BEGIN NAMESPACE XSharp.Data.Sql
+
+// A successful MoveNext leaves every source positioned on one row combination.
+INTERNAL INTERFACE ISqlSelectRowSource
+    METHOD MoveNext() AS LOGIC
+END INTERFACE
+
+INTERNAL CLASS SqlSelectOrRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _source AS ISqlSelectRowSource
+    PRIVATE _tableRdd AS IRdd
+    PRIVATE _trueRows AS RecordBitmap
+    PRIVATE _residual AS SqlExpressionPlan
+
+    INTERNAL CONSTRUCTOR(source AS ISqlSelectRowSource, tableName AS STRING, trueRows AS RecordBitmap, residual AS SqlExpressionPlan)
+        SELF:_source := source
+        SELF:_tableRdd := SqlWorkarea.GetRddRequired(tableName, "OR row source")
+        SELF:_trueRows := trueRows
+        SELF:_residual := residual
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        DO WHILE SELF:_source:MoveNext()
+            IF SELF:_trueRows:GetMatchState((LONG)SELF:_tableRdd:RecNo) == RecordBitmap.RecordMatchState.Match
+                RETURN TRUE
+            ENDIF
+            System.Threading.Interlocked.Increment(REF SqlOptimizationDiagnostics.IndexedOrResidualEvaluations)
+            IF SELF:_residual:Evaluate() == SqlTriState.True
+                RETURN TRUE
+            ENDIF
+        ENDDO
+        RETURN FALSE
+END CLASS
+
+INTERNAL CLASS SqlSelectScanRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE _tableRdds AS IRdd[]
+    PRIVATE _tableCandidates AS IReadOnlyList<LONG>[]
+    PRIVATE _positions AS INT[]
+    PRIVATE _advanceFrom AS INT
+    PRIVATE _predicateBitmap AS RecordBitmap
+    PRIVATE _useDirectBitmapSkip AS LOGIC
+    PRIVATE _nextBitmapRecNo AS LONG
+    PRIVATE _respectDeleted AS LOGIC
+    PRIVATE _started AS LOGIC
+    PRIVATE _finished AS LOGIC
+
+    INTERNAL CONSTRUCTOR(tables AS IList<STRING>, candidates AS Dictionary<STRING,List<LONG>>, ;
+        predicateBitmap AS RecordBitmap, singleSource := NULL AS IReadOnlyList<LONG>)
+        LOCAL tableCount := tables:Count AS INT
+        SELF:_tableRdds := IRdd[]{tableCount}
+        SELF:_tableCandidates := IReadOnlyList<LONG>[]{tableCount}
+        SELF:_positions := INT[]{tableCount}
+        SELF:_advanceFrom := tableCount
+        FOR LOCAL i := 1 AS INT TO tableCount
+            VAR tableName := tables[(INT)i - 1]
+            SELF:_tableRdds[i] := SqlWorkarea.GetRddRequired(tableName, "SELECT scan source")
+            IF candidates != NULL .AND. candidates:TryGetValue(tableName, OUT VAR tableCandidateList)
+                SELF:_tableCandidates[i] := tableCandidateList
+            ENDIF
+        NEXT
+        IF singleSource != NULL
+            SELF:_tableCandidates[1] := singleSource
+        ENDIF
+        SELF:_predicateBitmap := predicateBitmap
+        SELF:_nextBitmapRecNo := 1
+        SELF:_respectDeleted := SetDeleted()
+        RETURN
+
+    INTERNAL STATIC METHOD PositionFirst(rdd AS IRdd, candidates AS IReadOnlyList<LONG>) AS VOID
+        IF candidates == NULL
+            SqlWorkarea.GoTopChecked(rdd)
+        ELSEIF candidates:Count > 0
+            SqlWorkarea.GoToChecked(rdd, (DWORD)candidates[0])
+        ENDIF
+        RETURN
+
+    INTERNAL STATIC METHOD HasRows(rdd AS IRdd, candidates AS IReadOnlyList<LONG>) AS LOGIC
+        RETURN IIF(candidates == NULL, !rdd:EoF, candidates:Count > 0)
+
+    // A failed inner ON cannot match any suffix of this prefix. Only skip
+    // untouched sources, already at the start of their next scan.
+    INTERNAL METHOD RejectPrefix(count AS INT) AS VOID
+        FOR LOCAL i := count + 1 AS INT TO SELF:_tableRdds:Length
+            IF SELF:_positions[i] != 1 .OR. !(SELF:_tableRdds[i] IS Workarea VAR area) .OR. ;
+               area:HasActiveFilter .OR. area:HasRelations
+                RETURN
+            ENDIF
+        NEXT
+        SELF:_advanceFrom := count
+        RETURN
+
+    PRIVATE METHOD AdvanceDirectBitmap(tableRdd AS IRdd) AS LOGIC
+        DO WHILE TRUE
+            LOCAL recNo := SELF:_predicateBitmap:NextMatch(SELF:_nextBitmapRecNo) AS LONG
+            IF recNo <= 0
+                SqlWorkarea.GoTopChecked(tableRdd)
+                SELF:_finished := TRUE
+                RETURN FALSE
+            ENDIF
+            SELF:_nextBitmapRecNo := recNo + 1
+            IF SqlWorkarea.PositionVisibleRecord(tableRdd, recNo, SELF:_respectDeleted)
+                RETURN TRUE
+            ENDIF
+        ENDDO
+
+    // Ordered and filtered scans must follow the RDD's logical sequence.
+    PRIVATE METHOD SeekBitmapMatch(tableRdd AS IRdd) AS LOGIC
+        DO WHILE !tableRdd:EoF
+            IF SELF:_predicateBitmap:GetMatchState((LONG)tableRdd:RecNo) == RecordBitmap.RecordMatchState.Match
+                RETURN TRUE
+            ENDIF
+            SqlWorkarea.SkipChecked(tableRdd, 1)
+        ENDDO
+        SqlWorkarea.GoTopChecked(tableRdd)
+        SELF:_finished := TRUE
+        RETURN FALSE
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        IF SELF:_finished
+            RETURN FALSE
+        ENDIF
+        LOCAL tableCount := SELF:_tableRdds:Length AS INT
+        IF !SELF:_started
+            SELF:_started := TRUE
+            IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
+                VAR firstRdd := SELF:_tableRdds[1]
+                IF SqlWorkarea.IsWorkareaUnfilteredUnordered(firstRdd)
+                    SELF:_useDirectBitmapSkip := TRUE
+                    RETURN SELF:AdvanceDirectBitmap(firstRdd)
+                ENDIF
+                SqlWorkarea.GoTopChecked(firstRdd)
+                IF SELF:_predicateBitmap:NextMatch(1) == 0
+                    SELF:_finished := TRUE
+                    RETURN FALSE
+                ENDIF
+                RETURN SELF:SeekBitmapMatch(firstRdd)
+            ENDIF
+
+            FOR LOCAL i := 1 AS INT TO tableCount
+                SELF:_positions[i] := 1
+                PositionFirst(SELF:_tableRdds[i], SELF:_tableCandidates[i])
+            NEXT
+            FOR LOCAL i := 1 AS INT TO tableCount
+                IF !HasRows(SELF:_tableRdds[i], SELF:_tableCandidates[i])
+                    SELF:_finished := TRUE
+                    RETURN FALSE
+                ENDIF
+            NEXT
+            RETURN TRUE
+        ENDIF
+
+        IF SELF:_predicateBitmap != NULL .AND. tableCount == 1
+            VAR firstRdd := SELF:_tableRdds[1]
+            IF SELF:_useDirectBitmapSkip
+                RETURN SELF:AdvanceDirectBitmap(firstRdd)
+            ENDIF
+            SqlWorkarea.SkipChecked(firstRdd, 1)
+            RETURN SELF:SeekBitmapMatch(firstRdd)
+        ENDIF
+
+        LOCAL position := SELF:_advanceFrom AS INT
+        SELF:_advanceFrom := tableCount
+        DO WHILE position >= 1
+            VAR tableRdd := SELF:_tableRdds[position]
+            VAR candidates := SELF:_tableCandidates[position]
+            IF candidates != NULL
+                SELF:_positions[position]++
+                IF SELF:_positions[position] <= candidates:Count
+                    SqlWorkarea.GoToChecked(tableRdd, (DWORD)candidates[SELF:_positions[position] - 1])
+                ELSE
+                    SqlWorkarea.GoBottomChecked(tableRdd)
+                    SqlWorkarea.SkipChecked(tableRdd, 1)
+                ENDIF
+            ELSE
+                SqlWorkarea.SkipChecked(tableRdd, 1)
+                SELF:_positions[position]++
+            ENDIF
+            IF !tableRdd:EoF
+                RETURN TRUE
+            ENDIF
+            SELF:_positions[position] := 1
+            PositionFirst(tableRdd, candidates)
+            position--
+        ENDDO
+        SELF:_finished := TRUE
+        RETURN FALSE
+END CLASS
+
+INTERNAL CLASS SqlSelectIndependentOrRows IMPLEMENTS ISqlSelectRowSource
+    PRIVATE INITONLY _left AS IRdd
+    PRIVATE INITONLY _right AS IRdd
+    PRIVATE INITONLY _leftCandidates AS RecordBitmap
+    PRIVATE INITONLY _rightCandidates AS List<LONG>
+    PRIVATE INITONLY _leftRows AS List<LONG>
+    PRIVATE INITONLY _rightRows AS List<LONG>
+    PRIVATE _currentRight AS List<LONG>
+    PRIVATE _finished AS LOGIC
+    PRIVATE _leftPosition AS INT
+    PRIVATE _rightPosition AS INT
+
+    INTERNAL CONSTRUCTOR(leftRdd AS IRdd, rightRdd AS IRdd, leftCandidates AS RecordBitmap, rightCandidates AS List<LONG>, ;
+        leftRows AS List<LONG>, rightRows AS List<LONG>)
+        SELF:_left := leftRdd
+        SELF:_right := rightRdd
+        SELF:_leftCandidates := leftCandidates
+        SELF:_rightCandidates := rightCandidates
+        SELF:_leftRows := leftRows
+        SELF:_rightRows := rightRows
+        RETURN
+
+    PRIVATE STATIC METHOD Advance(rdd AS IRdd, rows AS List<LONG>, position REF INT) AS LOGIC
+        IF rows != NULL
+            IF position >= rows:Count
+                RETURN FALSE
+            ENDIF
+            SqlWorkarea.GoToChecked(rdd, (DWORD)rows[position])
+            position++
+            RETURN TRUE
+        ENDIF
+        IF position == 0
+            SqlWorkarea.GoTopChecked(rdd)
+            position := 1
+        ELSE
+            SqlWorkarea.SkipChecked(rdd, 1)
+        ENDIF
+        RETURN !rdd:EoF
+
+    PUBLIC METHOD MoveNext() AS LOGIC
+        IF SELF:_finished
+            RETURN FALSE
+        ENDIF
+        IF SELF:_leftPosition == 0 .AND. SELF:_rightRows == NULL
+            SqlWorkarea.GoTopChecked(SELF:_right)
+            IF SELF:_right:EoF
+                SELF:_finished := TRUE
+                RETURN FALSE
+            ENDIF
+        ELSEIF SELF:_leftPosition > 0 .AND. Advance(SELF:_right, SELF:_currentRight, REF SELF:_rightPosition)
+            RETURN TRUE
+        ENDIF
+
+        DO WHILE Advance(SELF:_left, SELF:_leftRows, REF SELF:_leftPosition)
+            VAR matched := SELF:_leftCandidates:GetMatchState((LONG)SELF:_left:RecNo) == RecordBitmap.RecordMatchState.Match
+            SELF:_currentRight := IIF(matched, SELF:_rightRows, SELF:_rightCandidates)
+            SELF:_rightPosition := 0
+            IF Advance(SELF:_right, SELF:_currentRight, REF SELF:_rightPosition)
+                RETURN TRUE
+            ENDIF
+        ENDDO
+        SqlWorkarea.GoTopChecked(SELF:_left)
+        SqlWorkarea.GoTopChecked(SELF:_right)
+        SELF:_finished := TRUE
+        RETURN FALSE
+END CLASS
+END NAMESPACE

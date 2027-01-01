@@ -426,7 +426,7 @@ FUNCTION DbAppendFromArray(aValues, aFieldList, cbForCondition) AS LOGIC CLIPPER
     LOCAL source := (ARRAY)aValues AS ARRAY
     VAR buffer := __PrepareAppendFrom()
     IF buffer != NULL
-        RETURN _DbThrowErrorOnFailure(__FUNCTION__, buffer:AppendArrayRows({ edits => __AppendArrayRows(source, aFields, oForCondition, edits) }))
+        RETURN _DbThrowErrorOnFailure(__FUNCTION__, buffer:AppendProvisionalRows({ edits => __AppendArrayRows(source, aFields, oForCondition, edits) }))
     ENDIF
     RETURN __AppendArrayRows(source, aFields, oForCondition, NULL)
 
@@ -568,7 +568,15 @@ FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition,
     RuntimeState.Tally := _TALLY
     TRY
         VAR buffer := __PrepareAppendFrom()
-        SWITCH cInPutType:ToLower()
+        VAR format := cInPutType:ToLower()
+        IF buffer != NULL .AND. (format == "dbf" .OR. format == "csv") .AND. !IsNil(cbForCondition)
+            // VFP checks FOR against the current destination before opening the input.
+            VAR condition := (OBJECT)cbForCondition ASTYPE ICodeblock
+            IF condition != NULL
+                _DbThrowErrorOnFailure(__FUNCTION__, DbTransInfo.TestImportFilter(RuntimeState.Workareas:CurrentWorkarea, condition, OUT VAR _))
+            ENDIF
+        ENDIF
+        SWITCH format
         CASE "dbf"
             LOCAL convertValue := NULL AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
             IF buffer != NULL

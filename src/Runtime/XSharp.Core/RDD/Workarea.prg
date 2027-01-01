@@ -1030,7 +1030,7 @@ BEGIN NAMESPACE XSharp.RDD
 
             /// <inheritdoc />
             VIRTUAL METHOD Trans(info AS DbTransInfo) AS LOGIC
-                LOCAL cbFor     := info:Scope:ForBlock AS ICodeblock
+                LOCAL cbFor     := IIF(info:CsvFilter == NULL, info:Scope:ForBlock, NULL) AS ICodeblock
                 LOCAL cbWhile   := info:Scope:WhileBlock AS ICodeblock
                 LOCAL result    := TRUE AS LOGIC
                 LOCAL lQualified:= TRUE AS LOGIC
@@ -1062,16 +1062,21 @@ BEGIN NAMESPACE XSharp.RDD
                             EXIT
                         ENDIF
                     ENDIF
-                    IF cbFor != NULL
+                    IF cbFor != NULL .AND. info:ConvertValue != NULL
+                        result := DbTransInfo.TestImportFilter(SELF, cbFor, OUT lQualified)
+                        IF !result
+                            EXIT
+                        ENDIF
+                    ELSEIF cbFor != NULL
                         lQualified := (LOGIC) SELF:EvalBlock(cbFor)
-                    ELSE
-                        lQualified := TRUE
                     ENDIF
-                    IF result .AND. lQualified
+                    IF lQualified
                         result := SELF:TransRec(info)
-                        IF result
+                        IF result .AND. !info:Skipped
                             transferred++
                         ENDIF
+                    ELSEIF info:ConvertValue != NULL .AND. info:Destination IS IVfpBufferedDml VAR edits
+                        result := edits:SkipImportRow()
                     ENDIF
                     IF lLimit
                         nRecno -= 1
@@ -1084,6 +1089,11 @@ BEGIN NAMESPACE XSharp.RDD
                         result := SELF:Skip(1) .OR. SELF:EoF
                     ENDIF
                 ENDDO
+                // An empty import or a rejected final CSV row leaves the destination on its last record.
+                IF result .AND. (info:Skipped .OR. (transferred == 0 .AND. (info:Csv .OR. info:ConvertValue != NULL)))
+                    VAR last := info:Destination:RecCount
+                    result := last == 0 .OR. info:Destination:GoTo(last)
+                ENDIF
                 IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (result .OR. transferred > 0 .OR. info:SourceFields != NULL)
                     RuntimeState.Tally := transferred
                 ENDIF

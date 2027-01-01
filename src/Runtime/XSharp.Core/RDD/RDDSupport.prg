@@ -433,8 +433,22 @@ END STRUCTURE
 CLASS DbTransInfo
     INTERNAL SourceFields AS INT[]
     INTERNAL Csv AS LOGIC
+    INTERNAL CsvFilter AS ICodeblock
+    INTERNAL Skipped AS LOGIC
     INTERNAL SuppliedColumns := Int32.MaxValue AS INT
     INTERNAL ConvertValue AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
+
+    INTERNAL STATIC METHOD TestImportFilter(area AS IRdd, condition AS ICodeblock, accepted OUT LOGIC) AS LOGIC
+        VAR value := area:EvalBlock(condition)
+        IF value IS LOGIC VAR result
+            accepted := result
+            RETURN TRUE
+        ENDIF
+        accepted := FALSE
+        IF value != NULL .OR. RuntimeState.LastRddError == NULL
+            RuntimeState.LastRddError := DbTransactionManager.CreateError(1127u, "A FOR or WHILE condition must be logical.")
+        ENDIF
+        RETURN FALSE
 
     INTERNAL METHOD MapFields(csv AS LOGIC) AS VOID
         SELF:Csv := csv

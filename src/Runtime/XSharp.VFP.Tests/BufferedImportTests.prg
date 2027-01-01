@@ -280,7 +280,8 @@ CLASS BufferedImportTests
             CheckRow(5, "x")
         }, FALSE)
 
-    [Theory, InlineData(3, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    [Theory, InlineData(1, FALSE), InlineData(1, TRUE), InlineData(3, FALSE), ;
+        InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
     METHOD AppendFromStopsAtDuplicate(mode AS INT, lastRow AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
             SET MULTILOCKS ON
@@ -306,13 +307,170 @@ CLASS BufferedImportTests
             Check.Equal(3, FoxRecNo())
             GO 1
             CheckRow(4, "pending")
-            Check.Equal(IIF(mode >= 4, "112", "111"), (STRING)GetFldState(-1))
-            Check.True(TableUpdate(1))
-            USE
-            USE sink EXCLUSIVE
+            IF mode > 1
+                Check.Equal(IIF(mode >= 4, "112", "111"), (STRING)GetFldState(-1))
+            ENDIF
+            ReopenSink(mode)
             Check.Equal(2, (INT)RecCount())
             GO 2
             CheckRow(2, "def")
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD CsvFilterUsesDestination(mode AS INT) AS VOID
+        FIELD id, qty
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            System.IO.File.WriteAllText(Path.Combine(SetDefault(), "feeder.csv"), e"id,qty\r\n1,11\r\n2,22\r\n3,33\r\n")
+            CREATE TABLE sink FREE (id I AUTOINC NEXTVALUE 40 STEP 2, qty I)
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND FROM feeder FOR (id >= 42 .AND. qty < 33 .AND. CursorGetProp("Buffering") == mode) TYPE CSV
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(IIF(mode >= 4, -1, 1), FoxRecNo())
+            Check.Equal(42, (INT)FieldGet(1))
+            Check.Equal(22, (INT)FieldGet(2))
+            APPEND FROM feeder FOR .F. TYPE CSV
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(IIF(mode >= 4, -1, 1), FoxRecNo())
+            Check.Equal(42, (INT)FieldGet(1))
+            ReopenSink(mode)
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(42, (INT)FieldGet(1))
+            APPEND BLANK
+            Check.Equal(52, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD CsvRejectedRecordsReusePosition(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            System.IO.File.WriteAllText(Path.Combine(SetDefault(), "feeder.csv"), e"id\r\n1\r\n2\r\n")
+            CREATE CURSOR edits (id I)
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND FROM feeder FOR FoxRecNo() > 1 TYPE CSV
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(0, (INT)RecCount())
+            Check.True(Eof())
+            Check.False(Bof())
+            APPEND BLANK
+            Check.Equal(IIF(mode >= 4, -1, 1), FoxRecNo())
+            IF mode > 1
+                Check.Equal(1, TableRevert(TRUE))
+            ENDIF
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD DbfFilterReservesGeneratedKeys(mode AS INT) AS VOID
+        FIELD qty
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE feeder FREE (id I, qty I)
+            INSERT INTO feeder VALUES (1, 11)
+            INSERT INTO feeder VALUES (2, 22)
+            INSERT INTO feeder VALUES (3, 33)
+            USE
+            CREATE TABLE sink FREE (id I AUTOINC NEXTVALUE 40 STEP 2, qty I)
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND FROM feeder FIELDS qty FOR qty <> 22
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(44, (INT)FieldGet(1))
+            Check.Equal(33, (INT)FieldGet(2))
+            APPEND FROM feeder FIELDS qty FOR .F.
+            Check.Equal(0, (INT)_TALLY)
+            ReopenSink(mode)
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(40, (INT)FieldGet(1))
+            GO 2
+            Check.Equal(44, (INT)FieldGet(1))
+            APPEND BLANK
+            Check.Equal(52, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(1, FALSE), InlineData(1, TRUE), InlineData(3, FALSE), ;
+        InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD InvalidImportRowLeavesEof(mode AS INT, csv AS LOGIC) AS VOID
+        FIELD qty
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            IF csv
+                System.IO.File.WriteAllText(Path.Combine(SetDefault(), "feeder.csv"), e"id,qty\r\n1,11\r\n2,-5\r\n3,33\r\n")
+            ELSE
+                CREATE TABLE feeder FREE (id I, qty I)
+                INSERT INTO feeder VALUES (1, 11)
+                INSERT INTO feeder VALUES (2, -5)
+                INSERT INTO feeder VALUES (3, 33)
+                USE
+            ENDIF
+            CREATE CURSOR edits (id I, qty I CHECK qty > 0)
+            INSERT INTO edits VALUES (9, 10)
+            Check.True(CursorSetProp("Buffering", mode))
+            _TALLY := 8
+            Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ =>
+                IF csv
+                    APPEND FROM feeder FOR qty > 0 TYPE CSV
+                ELSE
+                    APPEND FROM feeder
+                ENDIF
+            }):SubCode)
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(3, FoxRecNo())
+            Check.True(Eof())
+            Check.Equal("EDITS", Upper(Alias()))
+            GO 2
+            Check.Equal(11, (INT)FieldGet(2))
+            IF mode > 1
+                Check.Equal(IIF(mode >= 4, 1, 0), TableRevert(TRUE))
+            ENDIF
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD FileFilterPreflightAndPosition(mode AS INT) AS VOID
+        FIELD id, qty
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE feeder FREE (id I, qty I)
+            INSERT INTO feeder VALUES (1, 11)
+            INSERT INTO feeder VALUES (2, 22)
+            USE
+            System.IO.File.WriteAllText(Path.Combine(SetDefault(), "feeder.csv"), e"id,qty\r\n1,11\r\n2,22\r\n")
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (2, 222)
+            INSERT INTO edits VALUES (4, 444)
+            INDEX ON id TAG idx CANDIDATE
+            Check.True(CursorSetProp("Buffering", mode))
+            GO TOP
+            _TALLY := 8
+            Check.Equal(1127u, Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM missing FOR qty
+            }):SubCode)
+            Check.Equal(1127u, Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM feeder FOR qty TYPE CSV
+            }):SubCode)
+            Check.Equal(8, (INT)_TALLY)
+            Check.Equal(1, FoxRecNo())
+            APPEND FROM feeder FOR .F.
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            GO TOP
+            APPEND FROM feeder FOR .F. TYPE CSV
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(2, FoxRecNo())
+            GO TOP
+            Check.Equal(1127u, Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM feeder FOR IIF(id == 2, .T., 22) TYPE CSV
+            }):SubCode)
+            Check.True(Eof())
+            Check.Equal(0, (INT)_TALLY)
+            Check.Equal(2, (INT)RecCount())
+            APPEND FROM feeder FOR id <> 2 TYPE CSV
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(1, (INT)FieldGet(1))
+            Check.Equal(3, (INT)RecCount())
+            IF mode > 1
+                Check.True(TableUpdate(1))
+            ENDIF
         }, FALSE)
 
     [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];

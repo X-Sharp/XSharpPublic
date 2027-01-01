@@ -51,8 +51,9 @@ BEGIN NAMESPACE XSharp.RDD
         METHOD UnlockShared(record AS OBJECT) AS LOGIC
         METHOD PromoteLock(record AS DWORD) AS VOID
         METHOD PrepareBufferedWrite() AS LOGIC
+        METHOD SkipImportRow() AS LOGIC
         METHOD AppendTransfer(source AS IRdd, info AS DbTransInfo) AS LOGIC
-        METHOD AppendArrayRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
+        METHOD AppendProvisionalRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
         METHOD ReplaceRow(assignments AS Action) AS LOGIC
         METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
         PROPERTY HasCurrentOrder AS LOGIC GET

@@ -197,6 +197,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:ResolveBufferRelation()
         RETURN SELF:FinishAppendUnlock() .AND. SELF:LeaveBufferRow(FALSE)
 
+    METHOD IVfpBufferedDml.SkipImportRow() AS LOGIC
+        // A DBF predicate reads the source, but each rejected row consumes a destination key.
+        SELF:_SetBOF(FALSE)
+        RETURN SELF:_SuppliedAutoIncrement({ pos => TRUE }) == NULL .OR. ;
+            (SELF:_CheckReadOnlyWrite() .AND. SELF:ReserveBufferedCounters((BYTE[])SELF:_BlankBuffer:Clone()))
+
     // Copy the deletion flag into the initial image so rules and filtered indexes
     // see the same row that will be written, even without buffering.
     METHOD IVfpBufferedDml.AppendTransfer(source AS IRdd, info AS DbTransInfo) AS LOGIC
@@ -204,11 +210,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             info:MapFields(FALSE)
         ENDIF
         VAR fields := info:SourceFields
+        info:Skipped := FALSE
         IF !SELF:AppendValidatedValues({ pos => fields[pos] != 0 .AND. fields[pos] <= info:SuppliedColumns }, ;
                 { pos => IIF(info:ConvertValue == NULL, source:GetValue(fields[pos]), ;
                     info:ConvertValue(SELF:GetField(pos), source:GetValue(fields[pos]), source:GetField(fields[pos]))) }, source:Deleted, info:Csv)
             // A rejected value can fail before the driver creates a provisional row.
-            IF info:ConvertValue != NULL .AND. RuntimeState.LastRddError IS Error VAR error .AND. error:SubCode == 1581u
+            IF (info:ConvertValue != NULL .OR. info:Csv) .AND. RuntimeState.LastRddError IS Error VAR error .AND. ;
+                    (error:SubCode == 1581u .OR. error:SubCode == 1582u .OR. error:SubCode == 1583u .OR. ;
+                     error:SubCode == 1884u .OR. error:SubCode == 1886u) .AND. !error:Data:Contains("DBFVFP.AppendedRecord")
                 SELF:GoTo(0)
                 RuntimeState.LastRddError := error
             ENDIF
@@ -219,6 +228,16 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         LOCAL accepted := FALSE AS LOGIC
         TRY
+            IF info:CsvFilter != NULL
+                // CSV predicates see converted fields and generated values on the proposed row.
+                IF !DbTransInfo.TestImportFilter(SELF, info:CsvFilter, OUT VAR match)
+                    RETURN FALSE
+                ENDIF
+                IF !match
+                    info:Skipped := TRUE
+                    RETURN TRUE
+                ENDIF
+            ENDIF
             accepted := SELF:PrepareBufferedWrite()
             RETURN accepted
         FINALLY
@@ -229,9 +248,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             ENDIF
         END TRY
 
-    // An unbuffered DBF reserves physical space on APPEND. Evaluate ARRAY FOR
+    // An unbuffered DBF reserves physical space on APPEND. Evaluate ARRAY and CSV FOR
     // on a provisional row so rejected records never extend the file.
-    METHOD IVfpBufferedDml.AppendArrayRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
+    METHOD IVfpBufferedDml.AppendProvisionalRows(appendRows AS Func<IVfpBufferedDml, LOGIC>) AS LOGIC
         IF SELF:_edits != NULL
             RETURN appendRows(SELF)
         ENDIF

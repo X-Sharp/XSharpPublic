@@ -290,9 +290,17 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:_txtError(NULL, Gencode.EG_ARG, 47u, "APPEND FROM", "No fields found to process.", XSharp.Severity.ES_ERROR)
             RETURN FALSE
         ENDIF
-        IF SELF:_csvReader != NULL .AND. info:Destination IS IVfpBufferedDml
+        IF SELF:_csvReader != NULL .AND. info:Destination IS IVfpBufferedDml VAR edits
             // Consume the input column, letting the destination generate its own key.
             info:MapFields(TRUE)
+            IF info:Scope:ForBlock != NULL
+                RETURN edits:AppendProvisionalRows({ buffer =>
+                    IF buffer != NULL
+                        info:CsvFilter := info:Scope:ForBlock
+                    ENDIF
+                    RETURN SUPER:Trans(info)
+                })
+            ENDIF
         ENDIF
         RETURN SUPER:Trans(info)
 

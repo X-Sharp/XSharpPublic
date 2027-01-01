@@ -669,6 +669,7 @@
                  , Iif(<.asc.> .or. <.desc.>, <.desc.>, Nil),           ;
                    Iif( <.fldlist.>, <!fldlist!>, <!fldwild!>) )
 
+// The CONTINUE is part of the UNTIL condition, because LOOP jumps to that condition
 #command SCAN              ;
          [FOR <lfor>]       ;
          [WHILE <lwhile>]   ;
@@ -680,10 +681,10 @@
                            ;
       => IIF( <.lfor.>, DbLocate( <{lfor}>, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.> ), ;
 	                    DbLocate( {||TRUE}, <{lwhile}>, <nnext>, <rec>, <.rest.>, <.noopt.> ) ); ;
-						DO WHILE found()
+						IF Found(); REPEAT
 
-#command END SCAN => DbContinue(); ENDDO
-#command ENDSCAN => DbContinue(); ENDDO
+#command END SCAN => UNTIL ! DbContinue() .OR. ! Found(); ENDIF
+#command ENDSCAN => UNTIL ! DbContinue() .OR. ! Found(); ENDIF
 
 // FOR EACH .. FOXOBJECT: in VFP the clause makes the loop variable a VFP object instead of a COM object;
 // it has no meaning in X#, so it is dropped. FOR EACH m.<var>: the m. prefix is dropped (the loop

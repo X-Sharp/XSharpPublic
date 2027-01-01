@@ -79,13 +79,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         edits:Frames[index] ??= VfpEditFrame{}{Appended := edits:Appended, NextId := edits:NextId}
         RETURN edits:Frames[index]
 
-    // A dirty entry row is restored even if the transaction only moved the pointer.
+    // Only an unvalidated entry edit takes the cursor back to that row.
     // Otherwise rollback keeps the current position, bounded by the restored EOF.
     PUBLIC METHOD BeginBufferLevel(level AS INT) AS VOID
         IF SELF:SharedBufferArea
             SELF:BeginLockLevel(level)
         ENDIF
-        IF SELF:_edits != NULL .AND. !SELF:_EoF .AND. SELF:_edits:Rows:ContainsKey(SELF:_RecNo)
+        IF SELF:_edits != NULL .AND. !SELF:_EoF .AND. SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. !row:Validated
             SELF:BufferFrame(level - 1):Position := SELF:_RecNo
         ENDIF
         RETURN
@@ -500,8 +500,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:_imageMemos := NULL
             SELF:_NullColumn?:GetValue(SELF:_RecordBuffer)
         END TRY
-        edits:NextId--
-        row:Identity := IIF(edits:Mode >= 4, edits:NextId, (INT)number)
+        IF edits:Mode >= 4
+            edits:NextId--
+            row:Identity := edits:NextId
+        ELSE
+            row:Identity := (INT)number
+        ENDIF
         edits:Rows:Add(number, row)
         IF edits:Appended == 0
             edits:FirstAppend := number
@@ -1098,12 +1102,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF allRows
             SELF:_edits:Rows:Clear()
             SELF:_edits:Appended := 0
+            SELF:_edits:NextId := 0
         ELSEIF SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row)
             SELF:_edits:Rows:Remove(SELF:_RecNo)
             IF row:Original == NULL
                 SELF:_edits:FirstAppend := 0
                 SELF:_edits:Appended--
-                IF row:Identity == SELF:_edits:NextId
+                // Once listed, the ID may be held by a GETNEXTMODIFIED caller.
+                IF !row:Listed .AND. row:Identity == SELF:_edits:NextId
                     SELF:_edits:NextId++
                 ENDIF
             ENDIF
@@ -1116,9 +1122,6 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
     PRIVATE METHOD RefreshBufferCount(physical AS DWORD, revertingAppend := FALSE AS LOGIC) AS VOID
         SELF:_edits:Position := NULL
         SELF:_edits:Keys := NULL
-        IF SELF:_edits:Appended == 0
-            SELF:_edits:NextId := 0
-        ENDIF
         SELF:_RecCount := physical
         VAR visible := SELF:NavigationCount
         IF SELF:_RecNo > visible
@@ -1140,7 +1143,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
     PUBLIC METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
         SELF:ResolveBufferRelation()
         SELF:_edits:Baseline := NULL
-        RETURN (rows == 0 .AND. SELF:EoF) .OR. SELF:SubmitBufferRows(rows, force, failures)
+        VAR ok := (rows == 0 .AND. SELF:EoF) .OR. SELF:SubmitBufferRows(rows, force, failures)
+        IF ok .AND. SELF:_edits:Rows:Count == 0
+            SELF:_edits:NextId := 0
+        ENDIF
+        RETURN ok
 
     PRIVATE METHOD SubmitBufferRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
         VAR edits := SELF:_edits

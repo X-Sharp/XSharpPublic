@@ -889,6 +889,75 @@ CLASS BufferingTests
             NEXT
         }, FALSE)
 
+    [Theory, InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingRetiredAppend(mode AS INT, keepFirst AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (9)
+            Check.True(CursorSetProp("Buffering", mode))
+            IF keepFirst
+                INSERT INTO edits VALUES (1)
+            ENDIF
+            INSERT INTO edits VALUES (2)
+            VAR tail := IIF(keepFirst, -2, -1)
+            Check.Equal(tail, FoxRecNo())
+            Check.Equal(1, TableRevert())
+            INSERT INTO edits VALUES (3)
+            Check.Equal(tail, FoxRecNo())
+            Check.Equal(-1, (INT)GetNextModified(0))
+            // A second edit invalidates the image, but the ID is already visible.
+            FieldPut(1, 4)
+            Check.Equal(1, TableRevert())
+            INSERT INTO edits VALUES (5)
+            Check.Equal(tail - 1, FoxRecNo())
+            Check.Equal(tail - 1, (INT)GetNextModified(tail))
+            Check.Equal(5u, Check.ThrowsAny<Error>((Action){ => DbGoTo(tail) }):SubCode)
+            Check.Equal(-tail, TableRevert(TRUE))
+            INSERT INTO edits VALUES (6)
+            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, (INT)GetNextModified(0))
+            Check.Equal(1, TableRevert())
+            Check.True(TableUpdate(1))
+            INSERT INTO edits VALUES (7)
+            Check.Equal(-1, FoxRecNo())
+        }, FALSE)
+
+    [Theory, InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD BufferingRollbackValidatedEntry(mode AS INT, appended AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", mode))
+            IF appended
+                INSERT INTO edits VALUES (3, 17)
+            ELSE
+                GO 1
+                FieldPut(2, 17)
+            ENDIF
+            VAR first := FoxRecNo()
+            Check.Equal(first, (INT)GetNextModified(0))
+            BEGIN TRANSACTION
+                GO 2
+            ROLLBACK
+            Check.Equal(2, FoxRecNo())
+            FieldPut(2, 25)
+            DbGoTo(first)
+            Check.Equal(17, (INT)FieldGet(2))
+            FieldPut(2, 19)
+            BEGIN TRANSACTION
+                GO 2
+            ROLLBACK
+            Check.Equal(first, FoxRecNo())
+            Check.Equal(19, (INT)FieldGet(2))
+            GO 2
+            Check.Equal(25, (INT)FieldGet(2))
+            Check.Equal(2, TableRevert(TRUE))
+        }, FALSE)
+
     [Fact];
     METHOD BufferingRollbackDirtyEntry() AS VOID
         RunInEmbeddedSqlScope({ =>

@@ -24,6 +24,7 @@ INTERNAL ENUM SqlErrorCode AS DWORD
     MEMBER PowerDomain := 78
     MEMBER TooFewInsertValues := 94
     MEMBER OperatorOperandMismatch := 107
+    MEMBER TableReadOnly := 111
     MEMBER RecordInUse := 130
     MEMBER TooFewArguments := 1229
     MEMBER TooManyArguments := 1230

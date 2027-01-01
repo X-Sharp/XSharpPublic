@@ -34,6 +34,10 @@ INTERNAL STATIC CLASS SqlWriteTarget
             IF (LOGIC)target:Info(DBI_ISREADONLY, NULL)
                 THROW Error{"Read-only SQL target: " + name}
             ENDIF
+        ELSEIF target IS Workarea VAR area .AND. area:ReadOnly .AND. area:Driver == SqlDatabaseAdapter.VfpDriver
+            VAR failure := SqlErrors.Create(SqlErrorCode.TableReadOnly, "Cannot update the cursor " + target:Alias + ", since it is read-only.")
+            failure:Gencode := Gencode.EG_READONLY
+            THROW failure
         ENDIF
         // VFP checks the preceding edit before binding columns or reading sources.
         // Its failure must not trigger cleanup for a rejected INSERT.

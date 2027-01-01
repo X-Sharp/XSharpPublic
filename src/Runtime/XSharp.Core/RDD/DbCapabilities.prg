@@ -46,6 +46,7 @@ BEGIN NAMESPACE XSharp.RDD
     END INTERFACE
 
     INTERNAL INTERFACE IVfpBufferedDml INHERIT IVfpBuffering
+        PROPERTY OpenSequence AS INT64 GET
         PROPERTY HasCurrentLock AS LOGIC GET
         METHOD HasSiblingLock(record AS DWORD, fileLock AS LOGIC) AS LOGIC
         METHOD UnlockShared(record AS OBJECT) AS LOGIC

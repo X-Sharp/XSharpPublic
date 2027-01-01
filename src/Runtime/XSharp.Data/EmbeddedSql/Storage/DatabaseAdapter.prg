@@ -164,6 +164,23 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         ENDIF
         RETURN
 
+    // A FoxPro write by file name uses the last alias opened for that file,
+    // including NOUPDATE aliases. Work area numbers do not reflect open order.
+    PRIVATE STATIC METHOD FindWriteArea(openPath AS STRING) AS IRdd
+        VAR fileName := IIF(Path.HasExtension(openPath), openPath, openPath + ".DBF")
+        VAR path := Path.GetFullPath(IIF(File(fileName), FPathName(), SqlTableFiles.ResolveTablePath(openPath)))
+        LOCAL latest := NULL AS Workarea
+        LOCAL latestSequence := 0 AS INT64
+        FOREACH VAR item IN RuntimeState.DataSession:OpenRDDs
+            IF item:Value IS Workarea VAR area .AND. area IS IVfpBufferedDml VAR fox .AND. ;
+                fox:OpenSequence > latestSequence .AND. area:Driver == VfpDriver .AND. ;
+                String.Equals(area:FileName, path, StringComparison.OrdinalIgnoreCase)
+                latest := area
+                latestSequence := fox:OpenSequence
+            ENDIF
+        NEXT
+        RETURN latest
+
     // SQL opens bypass the USE buffering default but retain DbUseArea's retry handling.
     INTERNAL STATIC METHOD OpenArea(driver AS STRING, path AS STRING, aliasName AS STRING, shared AS LOGIC, ;
         readOnly AS LOGIC, restoreSchema := NULL AS System.Action<IRdd>) AS LOGIC
@@ -208,9 +225,13 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             RETURN FALSE
         ENDIF
 
-        IF Used(targetAlias)
+        LOCAL existing := NULL AS IRdd
+        IF !SqlCommandPolicy.IsCommon .AND. operation != SqlRddCapabilities.None
+            existing := FindWriteArea(openPath)
+        ENDIF
+        IF existing == NULL .AND. Used(targetAlias)
             VAR path := SqlTableFiles.ResolveTablePath(openPath)
-            VAR existing := MatchingArea(targetAlias, path)
+            existing := MatchingArea(targetAlias, path)
             IF existing == NULL
                 IF !IsFilePathSpec(tableSpec) .AND. !tableSpec:Contains("!")
                     RETURN FALSE
@@ -218,12 +239,14 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
                 // Repeated writes must reuse the alias chosen on the first collision.
                 existing := DbTableFileSwap.FindOpenTable(Path.GetFullPath(path))
             ENDIF
-            IF existing != NULL
-                resolvedAlias := existing:Alias
-                SqlWorkarea.SelectAreaFast(existing:Area)
-                RETURN TRUE
+            IF existing == NULL
+                targetAlias := SqlTemporaryNames.NewAlias("SQLSRC")
             ENDIF
-            targetAlias := SqlTemporaryNames.NewAlias("SQLSRC")
+        ENDIF
+        IF existing != NULL
+            resolvedAlias := existing:Alias
+            SqlWorkarea.SelectAreaFast(existing:Area)
+            RETURN TRUE
         ENDIF
 
         resolvedAlias := targetAlias

@@ -75,7 +75,7 @@
 [P2][BUFFERING] Verify raw record writes against VFP while maintaining the DBFVFP buffer safeguards.
 [P2][BUFFERING] Support APPEND MEMO FROM on buffered tables. VFP appends text and marks the field changed. X# BLOBImport rejects buffered writes with 1593.
 [P2][VFP] Reject USE of the same shared table in another area without AGAIN (3). Keep explicit AGAIN and native DbUseArea behavior.
-[P2][VFP] Match error 111 on REPLACE and SQL UPDATE through a NOUPDATE alias. X# rejects both writes with RDD error 1125.
+[P2][VFP] Match error 111 on REPLACE through a NOUPDATE alias. X# rejects the write with RDD error 1125.
 [P2][VFP] Report error 12 when APPEND FROM checks a FOR expression referencing a source-only field on the destination. X# reports 1022.
 [P2][VFP] Leave the target at EOF when a DBF APPEND FROM predicate becomes nonlogical during the scan (1127).
 [P2][VFP] Map missing APPEND FROM files to VFP error 1 in the FoxPro command. Preserve the native DBF open error 1101 for other callers.

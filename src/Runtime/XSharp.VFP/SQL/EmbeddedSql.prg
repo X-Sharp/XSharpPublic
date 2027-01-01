@@ -24,7 +24,7 @@ FUNCTION __SqlResolveName(nameSource AS STRING) AS STRING
 FUNCTION __SqlResolveDbcInsertTarget(databaseName AS STRING, tableName AS STRING) AS STRING
     USING VAR areaScope := SqlWorkAreaScope.Capture()
     USING VAR previousTally := SqlDmlTally.Capture()
-    IF !SqlDatabaseAdapter.OpenTable(databaseName + "!" + tableName, FALSE, OUT VAR resolved)
+    IF !SqlDatabaseAdapter.OpenTable(databaseName + "!" + tableName, FALSE, OUT VAR resolved, OUT VAR _, FALSE, SqlRddCapabilities.Insert)
         THROW Error{"Could not open INSERT target table: " + tableName}
     ENDIF
     RETURN resolved

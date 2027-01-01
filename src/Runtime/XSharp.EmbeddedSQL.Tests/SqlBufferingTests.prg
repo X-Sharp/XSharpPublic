@@ -56,6 +56,156 @@ CLASS SqlBufferingTests
         }, disabled)
 
     [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD PhysicalWriteTarget(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            INSERT INTO edits VALUES (2, 22)
+            DbCloseArea()
+            USE edits SHARED ALIAS writer
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(2, 99)
+            CREATE CURSOR caller (id I)
+            UPDATE edits SET qty = qty + 1 WHERE edits.id = 1
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal("CALLER", Alias())
+            INSERT INTO edits VALUES (3, 33)
+            Check.Equal("CALLER", Alias())
+            DELETE FROM edits WHERE id = 2
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal("CALLER", Alias())
+            Check.False(Used("edits"))
+            DbSelectArea("writer")
+            GO 2
+            Check.True(Deleted())
+
+            // Reads by file name still see submitted rows, even with SQLBUFFERING ON.
+            SET SQLBUFFERING ON
+            SELECT qty FROM edits WHERE id = 1 INTO CURSOR diskrows NOFILTER
+            Check.Equal(11, (INT)FieldGet(1))
+            SELECT qty FROM writer WHERE id = 1 INTO CURSOR staged NOFILTER
+            Check.Equal(100, (INT)FieldGet(1))
+            Check.Equal(3, TableRevert(TRUE, "writer"))
+            DbCloseArea("writer")
+            USE edits EXCLUSIVE
+            Check.Equal(2, (INT)RecCount())
+            Check.Equal(11, (INT)FieldGet(2))
+            GO 2
+            Check.False(Deleted())
+        }, disabled)
+
+    [Theory, InlineData(2, 8), InlineData(8, 2)];
+    METHOD PhysicalWriteOrder(firstArea AS INT, lastArea AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            DbCloseArea()
+            CREATE CURSOR caller (id I)
+            USE edits IN (firstArea) SHARED ALIAS writer
+            USE edits AGAIN IN (lastArea) SHARED ALIAS other
+            Check.True(CursorSetProp("Buffering", 5, "writer"))
+            Check.True(CursorSetProp("Buffering", 5, "other"))
+            DbSelectArea("writer")
+            UPDATE edits SET qty = 22 WHERE id = 1
+            Check.Equal("WRITER", Alias())
+            Check.Equal(0, TableRevert(TRUE, "writer"))
+            Check.Equal(1, TableRevert(TRUE, "other"))
+            DbCloseArea("other")
+            UPDATE edits SET qty = 33 WHERE id = 1
+            Check.Equal(1, TableRevert(TRUE, "writer"))
+            Check.False(Used("edits"))
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD PhysicalReadOnlyTarget(exactAlias AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            DbCloseArea()
+            IF exactAlias
+                USE edits SHARED
+            ELSE
+                USE edits SHARED ALIAS writer
+            ENDIF
+            Check.True(CursorSetProp("Buffering", 5))
+            VAR original := Alias()
+            USE edits AGAIN IN 0 SHARED ALIAS reader NOUPDATE
+            IF exactAlias
+                UPDATE edits SET qty = 33 WHERE id = 1
+                Check.Equal(33, (INT)FieldGet(2))
+                Check.Equal(1, TableRevert(TRUE))
+            ELSE
+                Check.Equal(111u, Check.ThrowsAny<Error>((System.Action){ =>
+                    UPDATE edits SET qty = 33 WHERE id = 1
+                }):SubCode)
+            ENDIF
+            Check.Equal(111u, Check.ThrowsAny<Error>((System.Action){ =>
+                UPDATE 'edits.dbf' SET qty = 44 WHERE id = 9
+            }):SubCode)
+            Check.Equal(111u, Check.ThrowsAny<Error>((System.Action){ =>
+                INSERT INTO (DBF()) VALUES (2, 22)
+            }):SubCode)
+            Check.Equal(111u, Check.ThrowsAny<Error>((System.Action){ =>
+                DELETE FROM reader WHERE id = 9
+            }):SubCode)
+            Check.Equal(original, Alias())
+            Check.Equal(2, RuntimeState.Workareas:OpenAliases:Count)
+            Check.Equal(0, TableRevert(TRUE))
+            DbCloseArea("reader")
+            DbCloseArea()
+            USE edits EXCLUSIVE
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(11, (INT)FieldGet(2))
+            Check.False(Deleted())
+        }, FALSE)
+
+    [Fact];
+    METHOD PhysicalWritePaths() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            VAR folder := System.IO.Path.Combine(SetDefault(), "second")
+            System.IO.Directory.CreateDirectory(folder)
+            PRIVATE targetPath := System.IO.Path.Combine(folder, "edits.dbf")
+            CREATE TABLE (targetPath) FREE (id I)
+            INSERT INTO edits VALUES (1)
+            DbCloseArea()
+            USE (targetPath) SHARED ALIAS writer
+            Check.True(CursorSetProp("Buffering", 5))
+            SetPath(folder)
+            UPDATE edits SET id = 2 WHERE id = 1
+            Check.Equal(2, (INT)FieldGet(1))
+            Check.Equal(1, TableRevert(TRUE))
+            SetPath("")
+            CREATE TABLE edits FREE (id I)
+            INSERT INTO edits VALUES (7)
+            UPDATE (targetPath) SET id = 3 WHERE id = 1
+            Check.Equal(7, (INT)FieldGet(1))
+            Check.Equal(1, TableRevert(TRUE, "writer"))
+        }, FALSE)
+
+    [Fact];
+    METHOD PhysicalWriteCatalog() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CreateRiCatalog()
+            CREATE TABLE edits (id I)
+            INSERT INTO edits VALUES (1)
+            VAR tablePath := DBF()
+            DbCloseArea()
+            Check.True(__VFPRenameTable("edits", "inventory"))
+            USE (tablePath) SHARED ALIAS writer
+            Check.True(CursorSetProp("Buffering", 5))
+            UPDATE inventory SET id = 2 WHERE id = 1
+            INSERT INTO cascade_catalog!inventory (id) VALUES (3)
+            Check.False(Used("inventory"))
+            Check.Equal("WRITER", Alias())
+            Check.Equal(2, TableRevert(TRUE))
+        }, FALSE)
+
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
     METHOD BufferingSessionRead(disabled AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
             SET MULTILOCKS ON

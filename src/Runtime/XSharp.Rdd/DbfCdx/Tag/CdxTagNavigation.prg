@@ -217,9 +217,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
 
         // Local edits cannot be written into a transaction's shared CDX pages.
         // Reuse the tag encoder, scope comparison and record-number tie breaker.
-        INTERNAL METHOD BufferedKeys(omit AS DWORD) AS List<RddKeyData>
+        INTERNAL METHOD BufferedKeys(count AS DWORD, omit AS DWORD) AS List<RddKeyData>
             VAR keys := List<RddKeyData>{}
-            VAR count := SELF:_oRdd:RecCount
             FOR LOCAL record := 1 AS DWORD TO count
                 IF record == omit
                     LOOP

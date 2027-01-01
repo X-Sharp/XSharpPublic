@@ -684,6 +684,10 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     INTERNAL METHOD _CaptureReplaySnapshot() AS VfpReplayRecordSnapshot
         VAR snap := VfpReplayRecordSnapshot{}
         snap:RecNo := SELF:_RecNo
+        IF !SELF:_EoF .AND. SELF:_edits != NULL .AND. SELF:_edits:Appended > 0 .AND. ;
+                SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. row:Identity < 0
+            snap:PendingId := row:Identity
+        ENDIF
         snap:BufferValid := SELF:_BufferValid
         snap:EoF := SELF:EoF
         snap:BoF := SELF:BoF
@@ -695,7 +699,15 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         IF snap == NULL
             RETURN
         ENDIF
-        SELF:_RecNo := snap:RecNo
+        SELF:_RecNo := IIF(snap:PendingId < 0, SELF:PendingSlot(snap:PendingId, snap:RecNo), snap:RecNo)
+        IF snap:PendingId < 0 .AND. SELF:_RecNo == 0
+            // Never restore a vanished edit onto the physical row that reused its slot.
+            SELF:_RecNo := SELF:NavigationCount + 1
+            SELF:_BufferValid := FALSE
+            SELF:_SetEOF(TRUE)
+            SELF:_SetBOF(FALSE)
+            RETURN
+        ENDIF
         Array.Copy(snap:RecordBuffer, SELF:_RecordBuffer, SELF:_RecordLength)
         SELF:_BufferValid := snap:BufferValid
         SELF:_SetEOF(snap:EoF)
@@ -1420,6 +1432,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
                 edits:Baseline := original
             END TRY
         ENDIF
+        SELF:SyncSharedAppends()
         RETURN SUPER:SkipRaw(count)
 
     OVERRIDE METHOD OrderInfo(ordinal AS DWORD, info AS DbOrderInfo) AS OBJECT
@@ -1457,6 +1470,7 @@ END CLASS
 
 INTERNAL SEALED CLASS VfpReplayRecordSnapshot
     INTERNAL RecNo AS DWORD
+    INTERNAL PendingId AS INT
     INTERNAL BufferValid AS LOGIC
     INTERNAL EoF AS LOGIC
     INTERNAL BoF AS LOGIC

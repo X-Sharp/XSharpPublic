@@ -156,19 +156,36 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF SELF:_edits != NULL .AND. identity IS IConvertible .AND. !(identity IS STRING)
             VAR number := Convert.ToInt64(identity)
             IF number < 0
-                IF SELF:Shared
-                    SELF:VisibleCount(SUPER:RecCount)
+                SELF:SyncSharedAppends()
+                VAR slot := SELF:PendingSlot(number)
+                IF slot != 0
+                    RETURN SELF:GoTo(slot)
                 ENDIF
-                FOREACH VAR item IN SELF:_edits:Rows
-                    IF item:Value:Identity == number
-                        RETURN SELF:GoTo(item:Key)
-                    ENDIF
-                NEXT
                 SELF:_dbfError(5u, Gencode.EG_ARG, "GO", FALSE)
                 RETURN FALSE
             ENDIF
         ENDIF
         RETURN SUPER:GoToId(identity)
+
+    PRIVATE METHOD SyncSharedAppends() AS VOID
+        IF SELF:Shared .AND. SELF:_edits != NULL .AND. SELF:_edits:Appended > 0
+            SELF:VisibleCount(SUPER:RecCount)
+        ENDIF
+        RETURN
+
+    PRIVATE METHOD PendingSlot(identity AS INT64, hint := 0u AS DWORD) AS DWORD
+        VAR edits := SELF:_edits
+        IF edits != NULL .AND. edits:Appended > 0
+            IF hint != 0 .AND. edits:Rows:TryGetValue(hint, OUT VAR row) .AND. row:Identity == identity
+                RETURN hint
+            ENDIF
+            FOREACH VAR item IN edits:Rows
+                IF item:Value:Identity == identity
+                    RETURN item:Key
+                ENDIF
+            NEXT
+        ENDIF
+        RETURN 0
 
     // Keep virtual rows contiguous after a partial update or an external append.
     PRIVATE METHOD AdjustAppends(count AS DWORD) AS DWORD
@@ -286,6 +303,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             RETURN TRUE
         ENDIF
         SELF:ResolveBufferRelation()
+        SELF:SyncSharedAppends()
         VAR saved := SELF:_CaptureReplaySnapshot()
         VAR edits := SELF:_edits
         VAR found := SELF:_Found
@@ -332,6 +350,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         RETURN
 
     PRIVATE _probingIndex AS LOGIC
+    PRIVATE _probeKey AS RddKeyData
 
     // INDEXSEEK(.F.) sees the last validated version, including memo-backed keys.
     // On the first edit fall through to the submitted record, independently of OLDVAL.
@@ -364,14 +383,19 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF keyMatch .AND. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
+        SELF:SyncSharedAppends()
         VAR saved := SELF:_CaptureReplaySnapshot()
         VAR matching := SELF:MatchingKey
         LOCAL target := NULL AS OBJECT
         VAR probing := SELF:_probingIndex
+        VAR previousKey := SELF:_probeKey
+        LOCAL matched := NULL AS RddKeyData
+        VAR order := SELF:CurrentOrder
         VAR evaluating := SELF:EvalProbe
         VAR found := SELF:_Found
         VAR valid := SELF:_isValid
         TRY
+            SELF:_probeKey := NULL
             SELF:_probingIndex := TRUE
             SELF:EvalProbe := TRUE
             SELF:MatchingKey := keyMatch
@@ -380,6 +404,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 found := hit
                 IF hit .AND. move
                     target := SELF:RecId
+                    IF SELF:BufferMode >= 4 .AND. IIF(saved:PendingId < 0, Object.Equals(target, saved:PendingId), SELF:_RecNo == saved:RecNo)
+                        matched := SELF:_probeKey
+                    ENDIF
                 ENDIF
             ENDIF
         FINALLY
@@ -396,6 +423,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:MatchingKey := matching
             SELF:EvalProbe := evaluating
             SELF:_probingIndex := probing
+            SELF:_probeKey := previousKey
             SELF:_RestoreRecordBufferAfterReplay(saved)
             SELF:_isValid := valid
             IF !keyMatch
@@ -408,6 +436,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF target != NULL
             IF !SELF:GoToId(target)
                 RETURN FALSE
+            ENDIF
+            IF matched != NULL .AND. SELF:CurrentOrder == order .AND. matched:Recno == SELF:_RecNo
+                // Resume SKIP at the key found before validation changed the row.
+                SELF:_edits:Tag := order
+                SELF:_edits:Position := matched
             ENDIF
             SELF:Found := TRUE
         ENDIF
@@ -758,9 +791,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
     PRIVATE METHOD MoveBuffered(move AS INT, edge AS LOGIC, seek AS DbSeekInfo) AS LOGIC
         VAR edits := SELF:_edits
         VAR tag := SELF:CurrentOrder
-        VAR start := SELF:_RecNo
         VAR keys := edits:Keys
-        IF keys == NULL .OR. edits:Tag != tag .OR. SELF:Shared .OR. edge
+        VAR rebuild := keys == NULL .OR. edits:Tag != tag .OR. SELF:Shared .OR. edge
+        // Refresh before capturing the starting slot, omitted row or UNIQUE owners.
+        VAR count := IIF(rebuild, SELF:RecCount, 0u)
+        VAR start := SELF:_RecNo
+        IF rebuild
             LOCAL omit := 0 AS DWORD
             IF SELF:_probingIndex .AND. edits:Rows:TryGetValue(start, OUT VAR row) .AND. ;
                     !row:Validated .AND. row:Original == NULL .AND. row:ProbeRow == NULL
@@ -778,7 +814,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                     NEXT
                     keys := tag:BufferedUniqueKeys(changes)
                 ELSE
-                    keys := tag:BufferedKeys(omit)
+                    keys := tag:BufferedKeys(count, omit)
                 ENDIF
             FINALLY
                 SELF:_RestoreRecordBufferAfterReplay(saved)
@@ -815,7 +851,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF !SUPER:GoTo(IIF((edge .AND. index < 0) .OR. cursor >= keys:Count, 0u, keys[cursor]:Recno))
             RETURN FALSE
         ENDIF
-        IF !SELF:_probingIndex
+        IF SELF:_probingIndex
+            SELF:_probeKey := IIF(found, keys[cursor], NULL)
+        ELSE
             edits:Tag := tag
             edits:Keys := keys
             edits:Cursor := cursor

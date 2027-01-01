@@ -20,6 +20,83 @@ CLASS BufferedSeekTests
         Check.True(CursorSetProp("Buffering", mode))
         GO TOP
 
+    [Theory, InlineData(4, "hit"), InlineData(5, "miss"), InlineData(4, "key"), InlineData(5, "absent"), ;
+        InlineData(4, "natural"), InlineData(5, "ordered"), InlineData(5, "unique")];
+    METHOD BufferingSharedAppendNavigation(mode AS INT, operation AS STRING) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE TABLE sample FREE (id I, qty I)
+            INSERT INTO sample VALUES (10, 10)
+            IF operation == "unique"
+                INDEX ON id TAG idx UNIQUE
+            ELSEIF operation != "natural"
+                INDEX ON id TAG idx
+            ENDIF
+            USE
+            SET MULTILOCKS ON
+            USE sample SHARED ALIAS edits
+            IF operation != "natural"
+                SET ORDER TO TAG idx
+            ENDIF
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND BLANK
+            REPLACE id WITH 20, qty WITH 20
+            USE sample AGAIN IN 0 SHARED ALIAS writer
+            DbSelectArea("writer")
+            APPEND BLANK
+            REPLACE id WITH 15, qty WITH 30
+            DbCommit()
+            UNLOCK
+            DbSelectArea("edits")
+            // No RECCOUNT before the probe. The physical tail now owns the old slot.
+            DO CASE
+            CASE operation == "hit"
+                Check.True(IndexSeek(10, FALSE))
+            CASE operation == "miss"
+                Check.False(IndexSeek(99, FALSE))
+            CASE operation == "key"
+                Check.True(KeyMatch(10))
+            CASE operation == "absent"
+                Check.False(KeyMatch(99))
+            OTHERWISE
+                SKIP -1
+                Check.Equal(15, (INT)FieldGet(1))
+                SKIP
+            ENDCASE
+            Check.Equal(-1, FoxRecNo())
+            Check.Equal(20, (INT)FieldGet(1))
+            REPLACE qty WITH 222
+            IF operation == "absent"
+                DELETE
+            ENDIF
+            Check.True(TableUpdate(1))
+            USE IN writer
+            USE
+            USE sample EXCLUSIVE
+            Check.Equal(3, (INT)RecCount())
+            GO 2
+            Check.Equal(15, (INT)FieldGet(1))
+            Check.Equal(30, (INT)FieldGet(2))
+            Check.False(Deleted())
+            GO 3
+            Check.Equal(20, (INT)FieldGet(1))
+            Check.Equal(222, (INT)FieldGet(2))
+            Check.Equal(operation == "absent", Deleted())
+        }, FALSE)
+
+    [Theory, InlineData(4, TRUE), InlineData(5, TRUE), InlineData(5, FALSE)];
+    METHOD BufferingSeekAfterMiss(mode AS INT, hit AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            OpenEdits(mode)
+            FieldPut(1, 25)
+            Check.False(IndexSeek(99, FALSE))
+            IF hit
+                Check.True(IndexSeek(10, TRUE))
+            ENDIF
+            SKIP
+            Check.Equal(IIF(hit, 20, 30), (INT)FieldGet(1))
+            Check.Equal(1, TableRevert(TRUE))
+        }, FALSE)
+
     [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
     METHOD IndexSeekMovesOnlyOnHit(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>

@@ -34,7 +34,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
         PRIVATE METHOD Names() AS STRING
             FIELD nombre
             LOCAL cResult := "" AS STRING
-            LOCAL nOldRec := RECNO() AS DWORD
+            VAR nOldRec := RECNO()
             LOCAL i AS LONG
             FOR i := 1 TO 5
                 GO i
@@ -53,7 +53,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             Assert.Equal("ORIG,ORIG,DOT,ORIG,ORIG", SELF:Names())
             REPLACE curRa->nombre WITH "ARROW"
             Assert.Equal("ORIG,ORIG,ARROW,ORIG,ORIG", SELF:Names())
-            Assert.Equal((DWORD)3, RECNO())
+            Assert.Equal(3, RECNO())
         END METHOD
 
         [Fact, Trait("Category", "Replace")];
@@ -81,7 +81,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             GO 2
             REPLACE curRa.nombre WITH "OTHER"
             Assert.Equal("curRb", Alias(), StringComparer.OrdinalIgnoreCase)
-            Assert.Equal((DWORD)2, RECNO())
+            Assert.Equal(2, RECNO())
             SELECT curRa
             Assert.Equal("ORIG,ORIG,OTHER,ORIG,ORIG", SELF:Names())
         END METHOD

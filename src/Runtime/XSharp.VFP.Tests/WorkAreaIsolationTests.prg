@@ -41,7 +41,7 @@ FUNCTION TestVfpRuntimeIsolationFixes() AS VOID
     // Hit with lMovePointer = .F.: must search seek_other (NOT seek_curr), restore order & recno & area.
     Xunit.Assert.True(IndexSeek("Twenty    ", FALSE, "seek_other", "name_tag"))
     Xunit.Assert.Equal(callerArea, Select())
-    Xunit.Assert.Equal(1u, ("seek_other")->RecNo())
+    Xunit.Assert.Equal(1, ("seek_other")->RecNo())
     Xunit.Assert.Equal("ID_TAG", ("seek_other")->OrdName():ToUpperInvariant())
 
     // Miss with lMovePointer = .F. from EOF: must stay at EOF on seek_other.
@@ -58,16 +58,16 @@ FUNCTION TestVfpRuntimeIsolationFixes() AS VOID
     // Hit with lMovePointer = .T.: moves seek_other to row 2, restores order & caller workarea.
     Xunit.Assert.True(IndexSeek("Twenty    ", TRUE, "seek_other", "name_tag"))
     Xunit.Assert.Equal(callerArea, Select())
-    Xunit.Assert.Equal(2u, ("seek_other")->RecNo())
+    Xunit.Assert.Equal(2, ("seek_other")->RecNo())
     Xunit.Assert.Equal("ID_TAG", ("seek_other")->OrdName():ToUpperInvariant())
 
     // Seek() and KeyMatch() targeting non-current area also restore order & caller area.
     Xunit.Assert.True(Seek(30, "seek_other", "id_tag"))
     Xunit.Assert.Equal(callerArea, Select())
-    Xunit.Assert.Equal(3u, ("seek_other")->RecNo())
+    Xunit.Assert.Equal(3, ("seek_other")->RecNo())
     Xunit.Assert.True(KeyMatch("Ten       ", 2, "seek_other"))
     Xunit.Assert.Equal(callerArea, Select())
-    Xunit.Assert.Equal(3u, ("seek_other")->RecNo())
+    Xunit.Assert.Equal(3, ("seek_other")->RecNo())
     Xunit.Assert.Equal("ID_TAG", ("seek_other")->OrdName():ToUpperInvariant())
 
     USE IN seek_curr

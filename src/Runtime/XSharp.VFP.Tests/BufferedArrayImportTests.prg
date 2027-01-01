@@ -34,7 +34,7 @@ CLASS BufferedArrayImportTests
                 Check.Equal(duplicate, (INT)_TALLY)
                 Check.Equal(duplicate, (INT)RecCount())
                 Check.True(Eof())
-                Check.Equal(duplicate + 1, FoxRecNo())
+                Check.Equal(duplicate + 1, RecNo())
                 IF duplicate == 2
                     GO TOP
                     Check.Equal(1, (INT)FieldGet(1))
@@ -48,7 +48,7 @@ CLASS BufferedArrayImportTests
                 APPEND FROM ARRAY rows
                 Check.Equal(3, (INT)_TALLY)
                 Check.Equal(4, (INT)RecCount())
-                Check.Equal(IIF(mode == 5, -3, 4), FoxRecNo())
+                Check.Equal(IIF(mode == 5, -3, 4), RecNo())
                 Check.Equal("344", (STRING)GetFldState(-1))
                 Check.Equal(9, (INT)FieldGet(1))
                 Check.Equal(33, (INT)FieldGet(2))
@@ -78,13 +78,13 @@ CLASS BufferedArrayImportTests
             APPEND FROM ARRAY rows FOR id <> 9
             Check.Equal(2, (INT)_TALLY)
             Check.Equal(3, (INT)RecCount())
-            Check.Equal(IIF(mode == 5, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode == 5, -2, 3), RecNo())
             Check.Equal(3, (INT)FieldGet(1))
             Check.True(TableUpdate(1))
             Check.True(DbSeek(1))
             Check.True(DbSeek(3))
             Check.True(DbSeek(9))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
         }, FALSE)
 
     [Theory, InlineData(3), InlineData(5)];
@@ -191,7 +191,7 @@ CLASS BufferedArrayImportTests
             Check.Equal(0, (INT)_TALLY)
             Check.Equal(0, (INT)RecCount())
             Check.True(Eof())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
         }, FALSE)
 
     [Theory, InlineData(3), InlineData(5)];
@@ -213,7 +213,7 @@ CLASS BufferedArrayImportTests
             Check.True(Eof())
             APPEND BLANK
             Check.Equal(42, (INT)FieldGet(1))
-            Check.Equal(IIF(mode == 5, -1, 1), FoxRecNo())
+            Check.Equal(IIF(mode == 5, -1, 1), RecNo())
             Check.Equal(1, TableRevert())
         }, FALSE)
 END CLASS

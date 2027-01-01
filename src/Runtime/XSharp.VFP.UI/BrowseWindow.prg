@@ -43,7 +43,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
             SELF:MinimizeBox   := FALSE
             SELF:KeyPreview    := TRUE
 
-            VAR nRecno := RecNo()
+            VAR nRecno := XSharp.RT.Functions.RecNo()
             SELF:_CreateGrid()
             SELF:Controls:Add(SELF:Grid)
             SELF:Grid:RecordSource := oSettings:Alias

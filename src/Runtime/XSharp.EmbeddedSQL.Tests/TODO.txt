@@ -61,7 +61,7 @@
 [P2][OPTIMIZER] Improve temporary index and spill cost estimates using row widths, cardinality and expected reuse.
 [P2][OPTIMIZER] Extend spill diagnostics with resident memory, scratch space, I/O, fallback and resource lifetime statistics.
 [P2][DOCS] Publish deployment limits, transaction isolation and recovery procedures, migration guidance and release verification criteria.
-[P2][BUFFERING] Extend signed RECNO() to native FoxPro calls and macros while preserving the unsigned runtime ABI.
+[P2][BUFFERING] Return the nearest record from RECNO(0) after a failed SEEK with SET NEAR OFF. VFP returns record 2 for a search for 2 among keys 1 and 3.
 [P2][BUFFERING] Support updatable local views with key fields, field mappings and update criteria.
 [P2][BUFFERING] Support buffered remote views with provider conflict detection and refresh.
 [P2][BUFFERING] Support CursorAdapter update commands, callbacks and batch submission.

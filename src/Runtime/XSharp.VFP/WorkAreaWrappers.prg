@@ -14,13 +14,18 @@ FUNCTION Eof() AS LOGIC
 
 /// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/recno/*" />
 [FoxProFunction("RECNO", FoxFunctionCategory.CursorAndTable, FoxEngine.WorkArea, FoxFunctionStatus.Full, FoxCriticality.High)];
-FUNCTION RecNo() AS DWORD
-    RETURN XSharp.RT.Functions.RecNo()
+FUNCTION RecNo() AS INT
+    RETURN VfpRecordNumber(RuntimeState.Workareas:CurrentWorkarea)
 
-/// <summary>Signed FoxPro record number, including unsubmitted table appends.</summary>
-FUNCTION FoxRecNo(uArea := NIL AS USUAL) AS INT
+/// <include file="VfpRuntimeDocs.xml" path="Runtimefunctions/recno/*" />
+FUNCTION RecNo(uArea IN USUAL) AS INT
+    IF !IsNil(uArea) .AND. !IsString(uArea) .AND. (!IsNumeric(uArea) .OR. uArea < 0 .OR. uArea >= 32768)
+        THROW DbTransactionManager.CreateError(17u, "Table number is invalid.")
+    ENDIF
     VAR number := _ResolveTransactionArea(uArea, __FUNCTION__)
-    VAR rdd := RuntimeState.Workareas:GetRDD(number)
+    RETURN VfpRecordNumber(RuntimeState.Workareas:GetRDD(number))
+
+STATIC FUNCTION VfpRecordNumber(rdd AS IRdd) AS INT
     IF rdd IS IVfpBuffering VAR buffer
         RETURN buffer:BufferRecord
     ENDIF

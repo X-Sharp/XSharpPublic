@@ -56,15 +56,15 @@ CLASS BufferedPublicationTests
             Check.Equal("original", (STRING)FieldGet(3))
             SET ORDER TO byid
             GO TOP
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             SKIP
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             SKIP
             Check.True(Eof())
             GO BOTTOM
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             SKIP -1
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.False(DbSeek(30))
             Check.True(DbSeek(IIF(writerKey, 5, 10)))
         }, FALSE)
@@ -248,13 +248,13 @@ CLASS BufferedPublicationTests
             SET ORDER TO byid
             GO TOP
             IF kind == 1
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
                 SKIP
             ENDIF
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             SKIP
             IF kind == 0
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
                 SKIP
             ENDIF
             Check.True(Eof())
@@ -335,9 +335,9 @@ CLASS BufferedPublicationTests
             Check.True(DbSeek("original"))
             Check.False(DbSeek("pending"))
             GO TOP
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             SKIP
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             SKIP
             Check.True(Eof())
         }, FALSE)

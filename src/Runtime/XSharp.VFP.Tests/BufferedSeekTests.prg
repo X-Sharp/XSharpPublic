@@ -62,7 +62,7 @@ CLASS BufferedSeekTests
                 Check.Equal(15, (INT)FieldGet(1))
                 SKIP
             ENDCASE
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.Equal(20, (INT)FieldGet(1))
             REPLACE qty WITH 222
             IF operation == "absent"
@@ -103,11 +103,11 @@ CLASS BufferedSeekTests
             OpenEdits(mode)
             Check.True(IndexSeek(20, TRUE, "edits", "idx"))
             Check.True(Found())
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.False(IndexSeek(99, TRUE, "edits", 1))
             Check.False(Found())
             Check.False(Eof())
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal("ACTIVE", Upper(OrdName()))
             Check.False(Seek(99))
             Check.True(Eof())
@@ -121,14 +121,14 @@ CLASS BufferedSeekTests
             OpenEdits(mode)
             FieldPut(1, 25)
             Check.False(IndexSeek(25, TRUE, "edits", "idx"))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(2, (INT)GetFldState(1))
             IF mode >= 4
                 Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
             ENDIF
             Check.True(IndexSeek(10, TRUE, "edits", "idx"))
             Check.True(Found())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(25, (INT)FieldGet(1))
             Check.Equal(IIF(mode < 4, 1, 2), (INT)GetFldState(1))
             Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE))
@@ -153,7 +153,7 @@ CLASS BufferedSeekTests
             Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ => IndexSeek(20, TRUE) }):SubCode)
             Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ => KeyMatch(99) }):SubCode)
             Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ => KeyMatch(20) }):SubCode)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(1, TableRevert(TRUE))
             Check.Equal(10, (INT)FieldGet(1))
         }, FALSE)
@@ -173,7 +173,7 @@ CLASS BufferedSeekTests
             Check.True(KeyMatch(30))
             Check.False(Found())
             Check.False(IndexSeek(30, TRUE))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal("ACTIVE", Upper(OrdName()))
         }, FALSE)
 
@@ -199,7 +199,7 @@ CLASS BufferedSeekTests
             Check.Equal(26u, Check.ThrowsAny<Error>((Action){ => Seek(20) }):SubCode)
             Check.True(IndexSeek(20, FALSE, "edits", 0))
             Check.Equal("", OrdName())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(2, (INT)GetFldState(1))
             Check.Equal(1, TableRevert(TRUE))
             Check.Equal(10, (INT)FieldGet(1))

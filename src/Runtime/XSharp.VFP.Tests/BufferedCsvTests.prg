@@ -38,7 +38,7 @@ CLASS BufferedCsvTests
             APPEND FROM feeder FIELDS id TYPE CSV
             Check.Equal(0, (INT)_TALLY)
             Check.Equal(1, (INT)RecCount())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             CheckRow(9, 99)
             IF mode > 1
                 Check.Equal(0, TableRevert(TRUE))
@@ -55,7 +55,7 @@ CLASS BufferedCsvTests
             APPEND FROM feeder TYPE CSV
             Check.Equal(6, (INT)_TALLY)
             Check.Equal(6, (INT)RecCount())
-            Check.Equal(IIF(mode == 5, -6, 6), FoxRecNo())
+            Check.Equal(IIF(mode == 5, -6, 6), RecNo())
             CheckRow(55, 555)
             Check.False((LOGIC)FieldGet(3))
             IF mode > 1
@@ -205,7 +205,7 @@ CLASS BufferedCsvTests
             Check.Equal(4, (INT)_TALLY)
             APPEND FROM feeder FOR amount > 50 TYPE CSV
             Check.Equal(2, (INT)_TALLY)
-            Check.Equal(IIF(mode == 5, -6, 6), FoxRecNo())
+            Check.Equal(IIF(mode == 5, -6, 6), RecNo())
             IF mode > 1
                 Check.True(TableUpdate(1))
             ENDIF
@@ -251,7 +251,7 @@ CLASS BufferedCsvTests
                 _TALLY := 8
                 APPEND FROM feeder TYPE CSV
                 Check.Equal(7, (INT)_TALLY)
-                Check.Equal(IIF(mode == 5, -7, 7), FoxRecNo())
+                Check.Equal(IIF(mode == 5, -7, 7), RecNo())
                 IF mode == 5
                     Check.Equal("3444", (STRING)GetFldState(-1))
                 ENDIF

@@ -38,7 +38,7 @@ CLASS BufferedImportTests
             Check.Equal(2, (INT)_TALLY)
             Check.Equal("SINK", Alias():ToUpperInvariant())
             Check.Equal(3, (INT)RecCount())
-            Check.Equal(IIF(mode >= 4, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -2, 3), RecNo())
             Check.Equal(IIF(mode >= 4, "344", "111"), (STRING)GetFldState(-1))
             CheckRow(2, "def")
             // VFP submits the final file row in row mode before returning.
@@ -123,7 +123,7 @@ CLASS BufferedImportTests
             // The guard bounds the test even if the source starts reading its own appends.
             APPEND FROM sink FOR RecNo() <= 7
             Check.Equal(2, (INT)_TALLY)
-            Check.Equal(IIF(mode >= 4, -2, 5), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -2, 5), RecNo())
             CheckRow(3, "gamma")
             ReopenSink(mode)
             Check.Equal(5, (INT)RecCount())
@@ -240,7 +240,7 @@ CLASS BufferedImportTests
             }):SubCode)
             Check.Equal(1, (INT)_TALLY)
             Check.True(Eof())
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             ReopenSink(mode)
             Check.Equal(1, (INT)RecCount())
             Check.Equal(111, (INT)FieldGet(1))
@@ -270,7 +270,7 @@ CLASS BufferedImportTests
             Check.Equal(2, (INT)RecCount())
             SET ORDER TO byid
             Check.True(DbSeek(7))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.False(Deleted())
             Check.Equal(222, (INT)FieldGet(2))
             SKIP
@@ -309,7 +309,7 @@ CLASS BufferedImportTests
             Check.Equal("SINK", Alias():ToUpperInvariant())
             Check.Equal(2, (INT)_TALLY)
             Check.Equal(3, (INT)RecCount())
-            Check.Equal(IIF(mode >= 4, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -2, 3), RecNo())
             Check.Equal(2, (INT)FieldGet(1))
             Check.Equal(22, (INT)FieldGet(2))
             IF mode != 1
@@ -347,7 +347,7 @@ CLASS BufferedImportTests
             }):SubCode)
             Check.Equal("SINK", Alias():ToUpperInvariant())
             Check.Equal(2, (INT)RecCount())
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             TRY
                 Check.Equal(8, (INT)_TALLY)
                 IF !csv
@@ -363,7 +363,7 @@ CLASS BufferedImportTests
                     APPEND FROM ARRAY values
                 }):SubCode)
                 Check.Equal(2, (INT)RecCount())
-                Check.Equal(2, FoxRecNo())
+                Check.Equal(2, RecNo())
                 CheckRow(4, "pending")
             FINALLY
                 Check.Equal(1, TableRevert(TRUE))
@@ -399,7 +399,7 @@ CLASS BufferedImportTests
             Check.Equal(2, (INT)RecCount())
             Check.True(Eof())
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             GO 1
             CheckRow(4, "pending")
             IF mode > 1
@@ -422,12 +422,12 @@ CLASS BufferedImportTests
             APPEND FROM feeder FOR (id >= 42 .AND. qty < 33 .AND. CursorGetProp("Buffering") == mode) TYPE CSV
             Check.Equal(1, (INT)_TALLY)
             Check.Equal(1, (INT)RecCount())
-            Check.Equal(IIF(mode >= 4, -1, 1), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -1, 1), RecNo())
             Check.Equal(42, (INT)FieldGet(1))
             Check.Equal(22, (INT)FieldGet(2))
             APPEND FROM feeder FOR .F. TYPE CSV
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(IIF(mode >= 4, -1, 1), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -1, 1), RecNo())
             Check.Equal(42, (INT)FieldGet(1))
             ReopenSink(mode)
             Check.Equal(1, (INT)RecCount())
@@ -443,13 +443,13 @@ CLASS BufferedImportTests
             System.IO.File.WriteAllText(Path.Combine(SetDefault(), "feeder.csv"), e"id\r\n1\r\n2\r\n")
             CREATE CURSOR edits (id I)
             Check.True(CursorSetProp("Buffering", mode))
-            APPEND FROM feeder FOR FoxRecNo() > 1 TYPE CSV
+            APPEND FROM feeder FOR RecNo() > 1 TYPE CSV
             Check.Equal(0, (INT)_TALLY)
             Check.Equal(0, (INT)RecCount())
             Check.True(Eof())
             Check.False(Bof())
             APPEND BLANK
-            Check.Equal(IIF(mode >= 4, -1, 1), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -1, 1), RecNo())
             IF mode > 1
                 Check.Equal(1, TableRevert(TRUE))
             ENDIF
@@ -510,7 +510,7 @@ CLASS BufferedImportTests
             }):SubCode)
             Check.Equal(1, (INT)_TALLY)
             Check.Equal(2, (INT)RecCount())
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.True(Eof())
             Check.Equal("EDITS", Upper(Alias()))
             GO 2
@@ -544,14 +544,14 @@ CLASS BufferedImportTests
                 APPEND FROM feeder FOR qty TYPE CSV
             }):SubCode)
             Check.Equal(8, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             APPEND FROM feeder FOR .F.
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             GO TOP
             APPEND FROM feeder FOR .F. TYPE CSV
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             GO TOP
             Check.Equal(1127u, Check.ThrowsAny<Error>((Action){ =>
                 APPEND FROM feeder FOR IIF(id == 2, .T., 22) TYPE CSV
@@ -585,7 +585,7 @@ CLASS BufferedImportTests
             Check.Equal(2, (INT)_TALLY)
             Check.Equal(mode, (INT)CursorGetProp("Buffering"))
             Check.Equal(3, (INT)RecCount())
-            Check.Equal(IIF(mode >= 4, -2, 3), FoxRecNo())
+            Check.Equal(IIF(mode >= 4, -2, 3), RecNo())
             IF mode != 1
                 Check.True(TableUpdate(1))
             ENDIF
@@ -627,9 +627,9 @@ CLASS BufferedImportTests
             Check.Equal(1 + accepted, (INT)RecCount())
             IF selection < 2
                 Check.True(Eof())
-                Check.Equal(2 + accepted, FoxRecNo())
+                Check.Equal(2 + accepted, RecNo())
             ELSE
-                Check.Equal(IIF(mode >= 4, -accepted, 1 + accepted), FoxRecNo())
+                Check.Equal(IIF(mode >= 4, -accepted, 1 + accepted), RecNo())
                 Check.Equal(2, (INT)FieldGet(1))
                 Check.Equal(22, (INT)FieldGet(2))
                 Check.Equal("344", (STRING)GetFldState(-1))

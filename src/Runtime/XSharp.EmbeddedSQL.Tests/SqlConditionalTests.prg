@@ -39,7 +39,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                 NEXT
                 VerifyTable(3,"Sample physical row one",TRUE,{{"a","a","l","t"},{"z",NULL,"l","l"},{"","z","l","l"}})
                 DbSelectArea("sample_src")
-                Check.Equal(3u,RecNo())
+                Check.Equal(3,RecNo())
                 SELECT IIF(UPPER(LEFT(txt,1))='A','x','long') FROM sample_src WHERE .F. INTO CURSOR sample_out
                 VerifySchemaColumn(DbStruct(),1,"C",1,0,FALSE)
                 VerifyTable(0,"Empty result",TRUE)

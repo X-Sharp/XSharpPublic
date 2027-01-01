@@ -64,7 +64,7 @@ CLASS BufferingTests
             Check.Equal(1, (INT)AError(errors))
             Check.Equal(1884, (INT)errors[1])
             Check.Equal("BYID", (STRING)errors[3])
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(2, (INT)OldVal("id"))
             Check.Equal(1, (INT)FieldGet(1))
             FieldPut(1, 3)
@@ -135,7 +135,7 @@ CLASS BufferingTests
             DbAppend()
             FieldPut(1, 2)
             FieldPut(2, 33)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.Equal("344", (STRING)GetFldState(-1))
             Check.Equal(2, (INT)RecCount())
             GO TOP
@@ -161,6 +161,55 @@ CLASS BufferingTests
             Check.Equal(1, (INT)RecCount())
         }, FALSE)
 
+    [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD BufferingRecNo(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (1)
+            VAR area := DbGetSelect()
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND BLANK
+            FieldPut(1, 2)
+            VAR first := RecNo()
+            Check.Equal(IIF(mode >= 4, -1, 2), first)
+            APPEND BLANK
+            FieldPut(1, 3)
+            VAR second := IIF(mode >= 4, -2, 3)
+            Check.Equal(second, RecNo())
+            Check.Equal(mode >= 4, RecNo() < 0)
+            Check.Equal(mode >= 4, (LOGIC)Evaluate("RECNO() < 0"))
+            Check.Equal(3u, XSharp.RT.Functions.RecNo())
+
+            CREATE CURSOR other (id I)
+            VAR caller := DbGetSelect()
+            Check.Equal(second, RecNo("edits"))
+            Check.Equal(second, RecNo(area))
+            Check.Equal(second, (INT)Eval(MCompile("{|a| RECNO(a)}"), "edits"))
+            Check.Equal(3u, XSharp.RT.Functions.RecNo("edits"))
+            Check.Equal(caller, DbGetSelect())
+            Check.Equal(1, RecNo())
+
+            DbSelectArea(area)
+            DbGoTo(first)
+            Check.Equal(2, (INT)FieldGet(1))
+            Check.Equal(first, RecNo())
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingRecNoAreas() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SELECT 0
+            VAR area := DbGetSelect()
+            Check.Equal(0, RecNo())
+            Check.Equal(0, RecNo(area))
+            Check.Equal(13u, Check.ThrowsAny<Error>((Action){ => RecNo("missing") }):SubCode)
+            Check.Equal(17u, Check.ThrowsAny<Error>((Action){ => RecNo(-1) }):SubCode)
+            Check.Equal(17u, Check.ThrowsAny<Error>((Action){ => RecNo(32768) }):SubCode)
+            Check.Equal(17u, Check.ThrowsAny<Error>((Action){ => RecNo(TRUE) }):SubCode)
+            Check.Equal(area, DbGetSelect())
+        }, FALSE)
+
     [Fact];
     METHOD BufferingAppend() AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -172,9 +221,9 @@ CLASS BufferingTests
             Check.Equal(1, TableRevert())
             INSERT INTO edits (qty) VALUES (42)
             Check.Equal(12, (INT)FieldGet(1))
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.True(TableUpdate())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(12, (INT)FieldGet(1))
             Check.Equal(42, (INT)FieldGet(2))
             DbAppend()
@@ -196,7 +245,7 @@ CLASS BufferingTests
             Check.True(DbSeek(77))
             INSERT INTO edits VALUES (3, 44)
             Check.True(DbSeek(44))
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             GO TOP
             Check.Equal(22, (INT)FieldGet(2))
             SKIP
@@ -264,11 +313,11 @@ CLASS BufferingTests
             LOCAL ARRAY rejected[1]
             Check.False(TableUpdate(1, FALSE, "edits", "rejected"))
             Check.Equal(-1, (INT)rejected[1])
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(2, (INT)GetNextModified(1))
             PRIVATE failedRows := XSharp.__FoxArray{1}
             Check.False(TableUpdate(2, FALSE, "edits", "failedRows"))
-            Check.Equal(4, FoxRecNo())
+            Check.Equal(4, RecNo())
             Check.Equal(1, (INT)failedRows[1])
             Check.Equal(3, (INT)failedRows[2])
             Check.Equal(3, (INT)GetNextModified(1))
@@ -276,7 +325,7 @@ CLASS BufferingTests
             Check.Equal(52, (INT)CurVal("qty"))
             Check.True(TableUpdate(2, TRUE, "edits", "failedRows"))
             Check.Equal(-1, (INT)failedRows[1])
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             GO TOP
             DbDelete()
             Check.True(TableUpdate())
@@ -321,7 +370,7 @@ CLASS BufferingTests
                 Check.Equal(1, (INT)AError(errors))
                 Check.Equal(IIF(mode == 4, 1502, 109), (INT)errors[1])
                 Check.Equal(-1, (INT)rejected[1])
-                Check.Equal(2, FoxRecNo())
+                Check.Equal(2, RecNo())
                 Check.Equal(2, TableRevert(TRUE))
             FINALLY
                 RuntimeState.SetDataSession(observer)
@@ -375,7 +424,7 @@ CLASS BufferingTests
             ENDIF
             Check.Equal(1, (INT)AError(errors))
             Check.Equal(1884, (INT)errors[1])
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(3, TableRevert(TRUE))
             USE
             USE edits EXCLUSIVE
@@ -399,7 +448,7 @@ CLASS BufferingTests
             DbGoTo(-2)
             BEGIN TRANSACTION
                 Check.True(TableUpdate())
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
                 Check.Equal(2, (INT)FieldGet(1))
                 DbGoTo(-1)
                 Check.Equal(1, (INT)FieldGet(1))
@@ -410,7 +459,7 @@ CLASS BufferingTests
             Check.Equal(2, (INT)FieldGet(1))
             FieldPut(1, 1)
             Check.False(TableUpdate(2))
-            Check.Equal(-2, FoxRecNo())
+            Check.Equal(-2, RecNo())
             Check.Equal(1, (INT)FieldGet(1))
             FieldPut(1, 4)
             Check.True(TableUpdate(1))
@@ -546,10 +595,10 @@ CLASS BufferingTests
             BEGIN TRANSACTION
                 USING VAR fault := TransactionFault{operation}
                 Check.False(TableUpdate())
-                Check.Equal(-1, FoxRecNo())
+                Check.Equal(-1, RecNo())
                 Check.Equal(1, (INT)RecCount())
                 Check.True(TableUpdate())
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
             END TRANSACTION
             Check.Equal(1, (INT)RecCount())
             Check.Equal("abc", (STRING)FieldGet(2))
@@ -593,11 +642,11 @@ CLASS BufferingTests
             Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
             Check.Equal(1583u, Check.ThrowsAny<Error>((Action){ => GetNextModified(0) }):SubCode)
             Check.Equal(1583u, Check.ThrowsAny<Error>((Action){ => DbGoTo(2) }):SubCode)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             FieldPut(2, 44)
             FieldPut(1, 2)
             Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ => DbGoTo(2) }):SubCode)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             FieldPut(1, 3)
             Check.Equal(1, (INT)GetNextModified(0))
             GO 2
@@ -621,7 +670,7 @@ CLASS BufferingTests
             Check.True(IndexSeek(2, FALSE, "edits", "idx"))
             Check.False(Bof())
             Check.False(IndexSeek(9, FALSE, "edits", "idx"))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal("112", (STRING)GetFldState(-1))
             Check.Equal(11, (INT)CurVal("qty"))
             Check.Equal(1, TableRevert())
@@ -646,19 +695,19 @@ CLASS BufferingTests
             GO 2
             DbDelete()
             Check.True(DbSeek(20))
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             DbDelete()
             Check.False(DbSeek(20, FALSE))
             Check.True(Eof())
             Check.False(DbSeek(20, TRUE))
-            Check.Equal(IIF(descending, 1, 4), FoxRecNo())
+            Check.Equal(IIF(descending, 1, 4), RecNo())
             DbSetFilter({ => (INT)FieldGet(1) != 4 }, "id <> 4")
             Check.False(DbSeek(30, FALSE))
             Check.True(Eof())
             GO TOP
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             GO BOTTOM
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             DbClearFilter()
         }, FALSE)
 
@@ -685,7 +734,7 @@ CLASS BufferingTests
             Check.Equal(11u, Check.Throws<Error>((Action){ => SetFldState(1, 2) }):SubCode)
             Check.True(SetFldState(1, 4))
             Check.True(CursorSetProp("Buffering", 5))
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.Equal(1545u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", mode) }):SubCode)
             Check.Equal(2, TableRevert(TRUE))
             Check.True(CursorSetProp("Buffering", 1))
@@ -736,7 +785,7 @@ CLASS BufferingTests
             DbAppend()
             FieldPut(1, 4)
             Check.Equal(1582u, Check.ThrowsAny<Error>((Action){ => DbGoTo(1) }):SubCode)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             FieldPut(2, 7)
             GO TOP
             Check.True(TableUpdate(1))
@@ -765,17 +814,17 @@ CLASS BufferingTests
             GO TOP
             SCAN
                 count++
-                Check.Equal(expected[count], FoxRecNo())
+                Check.Equal(expected[count], RecNo())
             ENDSCAN
             Check.Equal(3, count)
             GO TOP
             LOCATE FOR qty = 25
             Check.True(Found())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             GO TOP
             LOCATE FOR qty = 15
             Check.True(Found())
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
         }, FALSE)
 
 
@@ -803,7 +852,7 @@ CLASS BufferingTests
             ELSE
                 Check.True(TableUpdate(0, TRUE, "kid"))
             ENDIF
-            Check.Equal(2, FoxRecNo("kid"))
+            Check.Equal(2, RecNo("kid"))
             Check.Equal(1, (INT)GetNextModified(0, "kid"))
             Check.Equal(200, (INT)CurVal("qty", "kid"))
             SET RELATION TO
@@ -826,11 +875,11 @@ CLASS BufferingTests
             Check.True(DbSeek(3))
             Check.False(IndexSeek(9, FALSE, "edits", "idx"))
             Check.False(Found())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             DbSetFilter({ => (INT)FieldGet(1) > 30 }, "id > 30")
             GO BOTTOM
             Check.True(Eof() .AND. Bof())
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(0, (INT)FieldGet(1))
             Check.Equal(0, TableRevert())
             Check.True(TableUpdate())
@@ -942,18 +991,18 @@ CLASS BufferingTests
             GO TOP
             SCAN
                 count++
-                Check.Equal(IIF(descending, 6 - count, count), FoxRecNo())
-                IF FoxRecNo() == 3
+                Check.Equal(IIF(descending, 6 - count, count), RecNo())
+                IF RecNo() == 3
                     FieldPut(1, 0)
                 ENDIF
             ENDSCAN
             Check.Equal(5, count)
             GO 3
             SKIP -1
-            Check.Equal(IIF(descending, 4, 2), FoxRecNo())
+            Check.Equal(IIF(descending, 4, 2), RecNo())
             GO 3
             SKIP 2
-            Check.Equal(IIF(descending, 1, 5), FoxRecNo())
+            Check.Equal(IIF(descending, 1, 5), RecNo())
         }, FALSE)
 
 
@@ -972,7 +1021,7 @@ CLASS BufferingTests
                 GO 2
                 FieldPut(2, 32)
             ROLLBACK
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(22, (INT)FieldGet(2))
             FOR VAR submit := 0 TO 1
                 GO TOP
@@ -984,7 +1033,7 @@ CLASS BufferingTests
                     ENDIF
                 ROLLBACK
                 Check.True(Eof())
-                Check.Equal(3, FoxRecNo())
+                Check.Equal(3, RecNo())
                 Check.Equal(2, (INT)RecCount())
             NEXT
         }, FALSE)
@@ -1001,26 +1050,26 @@ CLASS BufferingTests
             ENDIF
             INSERT INTO edits VALUES (2)
             VAR tail := IIF(keepFirst, -2, -1)
-            Check.Equal(tail, FoxRecNo())
+            Check.Equal(tail, RecNo())
             Check.Equal(1, TableRevert())
             INSERT INTO edits VALUES (3)
-            Check.Equal(tail, FoxRecNo())
+            Check.Equal(tail, RecNo())
             Check.Equal(-1, (INT)GetNextModified(0))
             // A second edit invalidates the image, but the ID is already visible.
             FieldPut(1, 4)
             Check.Equal(1, TableRevert())
             INSERT INTO edits VALUES (5)
-            Check.Equal(tail - 1, FoxRecNo())
+            Check.Equal(tail - 1, RecNo())
             Check.Equal(tail - 1, (INT)GetNextModified(tail))
             Check.Equal(5u, Check.ThrowsAny<Error>((Action){ => DbGoTo(tail) }):SubCode)
             Check.Equal(-tail, TableRevert(TRUE))
             INSERT INTO edits VALUES (6)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.Equal(-1, (INT)GetNextModified(0))
             Check.Equal(1, TableRevert())
             Check.True(TableUpdate(1))
             INSERT INTO edits VALUES (7)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
         }, FALSE)
 
     [Theory, InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
@@ -1038,12 +1087,12 @@ CLASS BufferingTests
                 GO 1
                 FieldPut(2, 17)
             ENDIF
-            VAR first := FoxRecNo()
+            VAR first := RecNo()
             Check.Equal(first, (INT)GetNextModified(0))
             BEGIN TRANSACTION
                 GO 2
             ROLLBACK
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             FieldPut(2, 25)
             DbGoTo(first)
             Check.Equal(17, (INT)FieldGet(2))
@@ -1051,7 +1100,7 @@ CLASS BufferingTests
             BEGIN TRANSACTION
                 GO 2
             ROLLBACK
-            Check.Equal(first, FoxRecNo())
+            Check.Equal(first, RecNo())
             Check.Equal(19, (INT)FieldGet(2))
             GO 2
             Check.Equal(25, (INT)FieldGet(2))
@@ -1086,10 +1135,10 @@ CLASS BufferingTests
                         DbGoTo(-2)
                     ENDIF
                 ROLLBACK
-                Check.Equal(expected, FoxRecNo())
+                Check.Equal(expected, RecNo())
                 Check.Equal(1 - expected, (INT)FieldGet(1))
             ROLLBACK
-            Check.Equal(expected, FoxRecNo())
+            Check.Equal(expected, RecNo())
             REPLACE qty WITH 55
             Check.True(TableUpdate(1))
             USE IN writer
@@ -1122,7 +1171,7 @@ CLASS BufferingTests
                 ENDIF
                 Check.True(TableUpdate(1))
                 INSERT INTO pending VALUES (3, 30)
-                Check.Equal(-1, FoxRecNo())
+                Check.Equal(-1, RecNo())
                 IF nested
                     ROLLBACK
                     Check.True(Eof())
@@ -1130,7 +1179,7 @@ CLASS BufferingTests
             ROLLBACK
             // The new -1 disappeared. The original -1 is a different record.
             Check.True(Eof())
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(-1, (INT)GetNextModified(0))
             REPLACE qty WITH 55
             Check.True(TableUpdate(1))
@@ -1156,7 +1205,7 @@ CLASS BufferingTests
             BEGIN TRANSACTION
                 GO 2
             ROLLBACK
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(10, (INT)FieldGet(1))
             DbAppend()
             FieldPut(1, 30)
@@ -1164,7 +1213,7 @@ CLASS BufferingTests
                 GO TOP
                 Check.True(TableUpdate(1))
             ROLLBACK
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.Equal(30, (INT)FieldGet(1))
         }, FALSE)
 
@@ -1435,12 +1484,12 @@ CLASS BufferingTests
                     GO 2
                     Check.Equal(1, (INT)GetNextModified(0, "edits", TRUE))
                 ROLLBACK
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
                 Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
                 GO 2
             ROLLBACK
             Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(17, (INT)FieldGet(2))
             Check.Equal("112", (STRING)GetFldState(-1))
             Check.Equal(1, (INT)GetNextModified(0))
@@ -1652,13 +1701,13 @@ CLASS BufferingTests
                     Check.True(TableUpdate())
                     SKIP
                 ENDIF
-                VAR before := FoxRecNo()
+                VAR before := RecNo()
                 Check.True(IsNull(OldVal("id")))
                 Check.True(IsNull(CurVal("qty + 2")))
                 Check.True(IsNull(OldVal("edits.id")))
                 Check.Equal(12u, Check.ThrowsAny<Error>((Action){ => CurVal("unknownfield") }):SubCode)
                 Check.Equal(12u, Check.ThrowsAny<Error>((Action){ => OldVal("unknownfield + 1") }):SubCode)
-                Check.Equal(before, FoxRecNo())
+                Check.Equal(before, RecNo())
             NEXT
         }, FALSE)
 
@@ -1808,7 +1857,7 @@ CLASS BufferingTests
                     ENDIF
                 ROLLBACK
                 Check.Equal(0, (INT)RecCount())
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
                 Check.True(Eof())
                 Check.False(Bof())
                 GO TOP

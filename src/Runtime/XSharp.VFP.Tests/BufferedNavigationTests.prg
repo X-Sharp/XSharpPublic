@@ -24,8 +24,8 @@ CLASS BufferedNavigationTests
             SCAN
                 count++
                 Check.True(count <= 4)
-                Check.Equal(expected[count], FoxRecNo())
-                IF FoxRecNo() == 1
+                Check.Equal(expected[count], RecNo())
+                IF RecNo() == 1
                     FieldPut(1, 99)
                 ENDIF
             ENDSCAN
@@ -50,27 +50,27 @@ CLASS BufferedNavigationTests
             GO TOP
             FieldPut(1, IIF(descending, 5, 25))
             SKIP
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             SKIP
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(1, TableRevert(TRUE))
             GO BOTTOM
             FieldPut(1, IIF(descending, 25, 5))
             SKIP -1
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.False(Bof())
             Check.Equal(1, TableRevert(TRUE))
             SET DELETED OFF
             GO TOP
             FieldPut(1, IIF(descending, 15, 25))
             SKIP 2
-            Check.Equal(IIF(descending, 1, 3), FoxRecNo())
+            Check.Equal(IIF(descending, 1, 3), RecNo())
             Check.Equal(1, TableRevert(TRUE))
             SET DELETED ON
             GO TOP
             FieldPut(1, IIF(descending, 15, 25))
             SKIP 2
-            Check.Equal(IIF(descending, 3, 1), FoxRecNo())
+            Check.Equal(IIF(descending, 3, 1), RecNo())
         }, FALSE)
 
     [Theory, InlineData(21, 1), InlineData(35, 3)];
@@ -88,12 +88,12 @@ CLASS BufferedNavigationTests
             GO TOP
             FieldPut(1, 25)
             SKIP
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             FieldPut(1, replacement)
             SKIP
-            Check.Equal(expected, FoxRecNo())
+            Check.Equal(expected, RecNo())
             GO BOTTOM
-            Check.Equal(IIF(replacement == 21, 3, 2), FoxRecNo())
+            Check.Equal(IIF(replacement == 21, 3, 2), RecNo())
             SKIP
             Check.True(Eof())
         }, FALSE)
@@ -116,19 +116,19 @@ CLASS BufferedNavigationTests
             GO 1
             FieldPut(1, 25)
             GO TOP
-            Check.Equal(IIF(descending, 4, 2), FoxRecNo())
+            Check.Equal(IIF(descending, 4, 2), RecNo())
             OrdScope(0, IIF(descending, 33, 21))
             OrdScope(1, IIF(descending, 21, 33))
             SKIP
-            Check.Equal(IIF(descending, 3, 1), FoxRecNo())
+            Check.Equal(IIF(descending, 3, 1), RecNo())
             GO TOP
-            Check.Equal(IIF(descending, 3, 1), FoxRecNo())
+            Check.Equal(IIF(descending, 3, 1), RecNo())
             SKIP
-            Check.Equal(IIF(descending, 1, 3), FoxRecNo())
+            Check.Equal(IIF(descending, 1, 3), RecNo())
             OrdScope(0, IIF(descending, 40, 10))
             OrdScope(1, IIF(descending, 10, 40))
             SKIP
-            Check.Equal(IIF(descending, 2, 4), FoxRecNo())
+            Check.Equal(IIF(descending, 2, 4), RecNo())
             Check.Equal(1, TableRevert(TRUE))
         }, FALSE)
 
@@ -146,17 +146,17 @@ CLASS BufferedNavigationTests
             GO 1
             FieldPut(1, 25)
             SKIP
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(1, TableRevert(TRUE))
             Check.True(DbSeek(10))
             FieldPut(1, 30)
             SKIP
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.True(Found())
             SKIP
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             SKIP
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
         }, FALSE)
 
     [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
@@ -176,7 +176,7 @@ CLASS BufferedNavigationTests
             Check.False(Bof())
             Check.True(IndexSeek(30, FALSE, "edits", "idx"))
             SKIP
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.True(Found())
             GO BOTTOM
             SKIP
@@ -187,14 +187,14 @@ CLASS BufferedNavigationTests
             FieldPut(1, 25)
             Check.False(IndexSeek(25, FALSE, "edits", "idx"))
             Check.True(IndexSeek(10, FALSE, "edits", "idx"))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(25, (INT)FieldGet(1))
             Check.False(IndexSeek(25, TRUE, "edits", "idx"))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             FieldPut(1, 26)
             Check.True(IndexSeek(30, FALSE, "edits", "idx"))
             SKIP
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.True(Found())
         }, FALSE)
 
@@ -216,7 +216,7 @@ CLASS BufferedNavigationTests
             FieldPut(1, 25)
             Check.True(IndexSeek(key, FALSE, "edits", tag))
             SKIP
-            Check.Equal(expected, FoxRecNo())
+            Check.Equal(expected, RecNo())
         }, FALSE)
 
     [Fact];
@@ -240,18 +240,18 @@ CLASS BufferedNavigationTests
             Check.Equal(1, (INT)GetNextModified(0))
             Check.True(IndexSeek(25, FALSE, "edits", "idx"))
             SKIP
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             DbAppend()
             FieldPut(1, 50)
             Check.False(IndexSeek(50, FALSE, "edits", "idx"))
             Check.False(IndexSeek(0, FALSE, "edits", "idx"))
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             GO TOP
             Check.True(IndexSeek(50, TRUE, "edits", "idx"))
             FieldPut(1, 60)
             Check.True(IndexSeek(50, FALSE, "edits", "idx"))
             Check.False(IndexSeek(60, FALSE, "edits", "idx"))
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
         }, FALSE)
 
     [Theory, InlineData(TRUE), InlineData(FALSE)];
@@ -276,10 +276,10 @@ CLASS BufferedNavigationTests
                 FieldPut(1, 35)
             ENDIF
             SKIP
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.True(DbSeek(35))
             SKIP
-            Check.Equal(4, FoxRecNo())
+            Check.Equal(4, RecNo())
         }, FALSE)
 
     [Theory, InlineData(3), InlineData(5)];
@@ -339,7 +339,7 @@ CLASS BufferedNavigationTests
             Check.Equal(IIF(mode == 3, 1, 2), (INT)GetFldState(1))
             Check.True(KeyMatch(2, 1, "edits"))
             Check.True(KeyMatch(25, 2, "edits"))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal("IDX", Upper(OrdName()))
             Check.False(DbSeek(99))
             Check.True(KeyMatch(25))
@@ -348,7 +348,7 @@ CLASS BufferedNavigationTests
             DbAppend()
             FieldPut(1, 55)
             Check.True(KeyMatch(55))
-            Check.Equal(IIF(mode == 3, 3, -1), FoxRecNo())
+            Check.Equal(IIF(mode == 3, 3, -1), RecNo())
             Check.Equal(IIF(mode == 3, 1, 4), (INT)GetFldState(1))
             Check.False(Found())
         }, FALSE)
@@ -378,7 +378,7 @@ CLASS BufferedNavigationTests
             Check.True(Eof())
             Check.False(IndexSeek("abcde    ", FALSE))
             Check.True(DbSeek("abcde"))
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.False(Seek("abca", "edits", "nickidx"))
             Check.Equal(!exact, Seek("ab", "edits", "nickidx"))
             Check.True(Seek("abcde", "edits", "nickidx"))
@@ -397,9 +397,9 @@ CLASS BufferedNavigationTests
             GO TOP
             FieldPut(1, 20)
             GO TOP
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             SKIP
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.False(DbSeek(10))
             Check.True(TableUpdate(TRUE))
             Check.False(DbSeek(10))
@@ -409,10 +409,10 @@ CLASS BufferedNavigationTests
             GO 1
             FieldPut(1, 30)
             Check.True(DbSeek(30))
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.True(TableUpdate(TRUE))
             Check.True(DbSeek(30))
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
         }, FALSE)
 
     [Fact];
@@ -432,7 +432,7 @@ CLASS BufferedNavigationTests
             GO 1
             FieldPut(2, 1)
             Check.True(DbSeek(10))
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(1, TableRevert())
             Check.False(DbSeek(10))
             DbAppend()
@@ -440,12 +440,12 @@ CLASS BufferedNavigationTests
             FieldPut(2, 5)
             Check.False(IndexSeek(50, FALSE))
             Check.True(DbSeek(50))
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             FieldPut(1, 55)
             Check.True(IndexSeek(50, FALSE))
             Check.False(IndexSeek(55, FALSE))
             Check.True(DbSeek(55))
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
         }, FALSE)
 
     [Theory, InlineData(4, 1, FALSE), InlineData(4, 2, FALSE), InlineData(4, 1, TRUE), InlineData(4, 2, TRUE)];
@@ -473,28 +473,28 @@ CLASS BufferedNavigationTests
             DbGoTo(submitted)
             FieldPut(1, 50)
             Check.True(DbSeek(50))
-            Check.Equal(pending, FoxRecNo())
+            Check.Equal(pending, RecNo())
 
             // Publishing the suppressed duplicate gives it the physical key.
             DbGoTo(submitted)
             Check.True(TableUpdate(0))
             Check.Equal(pending, (INT)GetNextModified(0))
             Check.True(DbSeek(50))
-            Check.Equal(IIF(descending, 2, 1), FoxRecNo())
+            Check.Equal(IIF(descending, 2, 1), RecNo())
             SKIP
-            Check.Equal(IIF(descending, 1, 2), FoxRecNo())
+            Check.Equal(IIF(descending, 1, 2), RecNo())
             SKIP
             Check.Equal(!descending, Eof())
             IF descending
-                Check.Equal(3, FoxRecNo())
+                Check.Equal(3, RecNo())
             ENDIF
 
             DbGoTo(pending)
             Check.Equal(1, TableRevert())
             Check.True(DbSeek(50))
-            Check.Equal(submitted, FoxRecNo())
+            Check.Equal(submitted, RecNo())
             Check.True(DbSeek(pending * 10))
-            Check.Equal(pending, FoxRecNo())
+            Check.Equal(pending, RecNo())
         }, FALSE)
 
     [Theory, InlineData(FALSE), InlineData(TRUE)];
@@ -515,15 +515,15 @@ CLASS BufferedNavigationTests
             GO 1
             FieldPut(1, 50)
             Check.True(DbSeek(50))
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             IF transactional
                 BEGIN TRANSACTION
                     Check.True(TableUpdate(TRUE))
                     Check.True(DbSeek(50))
-                    Check.Equal(1, FoxRecNo())
+                    Check.Equal(1, RecNo())
                 ROLLBACK
                 Check.True(DbSeek(50))
-                Check.Equal(3, FoxRecNo())
+                Check.Equal(3, RecNo())
                 BEGIN TRANSACTION
             ENDIF
             Check.True(TableUpdate(TRUE))
@@ -531,7 +531,7 @@ CLASS BufferedNavigationTests
                 END TRANSACTION
             ENDIF
             Check.True(DbSeek(50))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             GO 2
             FieldPut(1, 50)
             GO 1
@@ -539,7 +539,7 @@ CLASS BufferedNavigationTests
             Check.False(DbSeek(50))
             Check.True(TableUpdate(TRUE))
             Check.True(DbSeek(50))
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
         }, FALSE)
 END CLASS
 END NAMESPACE

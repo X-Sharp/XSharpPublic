@@ -37,7 +37,7 @@ CLASS BufferedEnumerationTests
             Check.Equal(-1, (INT)GetNextModified(1 + count, "edits", noFire))
             Check.Equal(-2, (INT)GetNextModified(-1, "edits", noFire))
             Check.Equal(0, (INT)GetNextModified(-2, "edits", noFire))
-            Check.Equal(IIF(pendingPosition, -2, 1), FoxRecNo())
+            Check.Equal(IIF(pendingPosition, -2, 1), RecNo())
             REPLACE qty WITH 55
             Check.Equal(IIF(pendingPosition, 78, 1), (INT)FieldGet(1))
             Check.True(TableUpdate(1))
@@ -72,7 +72,7 @@ CLASS BufferedEnumerationTests
             Check.Equal(-1, (INT)GetNextModified(2, "edits", noFire))
             Check.Equal(-3, (INT)GetNextModified(-1, "edits", noFire))
             Check.Equal(0, (INT)GetNextModified(-3, "edits", noFire))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
         }, FALSE)
 END CLASS
 

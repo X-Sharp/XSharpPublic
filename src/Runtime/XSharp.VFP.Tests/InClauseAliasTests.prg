@@ -32,7 +32,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELECT aliastwo
             SKIP 1 IN aliasone
             SELECT aliasone
-            Assert.Equal((DWORD) 2, RECNO())
+            Assert.Equal(2, RECNO())
         END METHOD
 
         [Fact, Trait("Category", "InClause")];
@@ -41,7 +41,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELECT aliastwo
             SKIP IN aliasone
             SELECT aliasone
-            Assert.Equal((DWORD) 2, RECNO())
+            Assert.Equal(2, RECNO())
         END METHOD
 
         [Fact, Trait("Category", "InClause")];
@@ -50,7 +50,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELECT aliastwo
             GOTO BOTTOM IN aliasone
             SELECT aliasone
-            Assert.Equal((DWORD) 3, RECNO())
+            Assert.Equal(3, RECNO())
         END METHOD
 
         [Fact, Trait("Category", "InClause")];
@@ -61,7 +61,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELECT aliastwo
             GOTO TOP IN aliasone
             SELECT aliasone
-            Assert.Equal((DWORD) 1, RECNO())
+            Assert.Equal(1, RECNO())
         END METHOD
 
         [Fact, Trait("Category", "InClause")];
@@ -70,7 +70,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELECT aliastwo
             GOTO 3 IN aliasone
             SELECT aliasone
-            Assert.Equal((DWORD) 3, RECNO())
+            Assert.Equal(3, RECNO())
         END METHOD
 
         [Fact, Trait("Category", "InClause")];
@@ -79,7 +79,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELECT aliastwo
             SKIP 1 IN "aliasone"
             SELECT aliasone
-            Assert.Equal((DWORD) 2, RECNO())
+            Assert.Equal(2, RECNO())
         END METHOD
 
         // The IN clause must not change the selected work area

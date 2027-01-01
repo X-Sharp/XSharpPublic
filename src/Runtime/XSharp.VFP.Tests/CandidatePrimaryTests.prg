@@ -114,7 +114,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     Assert.True(TableUpdate(0))
                 ENDIF
                 Assert.True(DbSeek(20))
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
                 GO 1
                 Assert.Equal(20, (INT)FieldGet(1))
                 // Changing only the filter field would make both rows eligible.
@@ -129,7 +129,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 USE
                 USE edits EXCLUSIVE
                 Assert.True(Seek(20, "edits", "byid"))
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
             }, FALSE)
         END METHOD
 
@@ -162,10 +162,10 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbGoTo(3 - first)
                 FieldPut(1, 50)
                 Assert.True(DbSeek(50))
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
                 Assert.True(TableUpdate(1))
                 Assert.True(DbSeek(50))
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
 
                 GO 1
                 FieldPut(1, 60)
@@ -175,7 +175,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 CheckDuplicateUpdate(2)
                 Assert.False(DbSeek(60))
                 Assert.True(DbSeek(50))
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
             }, FALSE)
         END METHOD
 
@@ -194,10 +194,10 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 GO 2
                 FieldPut(1, 10)
                 Assert.True(DbSeek(10))
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
                 Assert.True(TableUpdate(1))
                 Assert.True(DbSeek(10))
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
                 GO 1
                 Assert.True(Deleted())
             }, FALSE)
@@ -349,7 +349,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 ENDIF
                 GO 2
                 Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ => FieldPut(1, 1) }):SubCode)
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
                 Assert.Equal(2, (INT)FieldGet(1))
                 FieldPut(1, 3)
                 Assert.True(Seek(3, "edits", "byid"))
@@ -390,7 +390,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Assert.Equal(1577u, Assert.ThrowsAny<Error>((Action){ =>
                     INDEX ON id TAG id CANDIDATE
                 }):SubCode)
-                Assert.Equal(2, FoxRecNo())
+                Assert.Equal(2, RecNo())
                 Assert.Equal(0, (INT)OrdCount())
             }, FALSE)
         END METHOD

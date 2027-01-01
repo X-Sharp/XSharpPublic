@@ -57,7 +57,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             GO 3
             REPLACE nombre WITH "X1"
             Assert.Equal(1, SELF:CountName("X1"))
-            Assert.Equal((DWORD)3, RECNO())
+            Assert.Equal(3, RECNO())
             Assert.Equal("X1", ALLTRIM(nombre))
         END METHOD
 
@@ -185,7 +185,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             REPLACE nombre WITH "X11" IN curRepl
             Assert.Equal("CURCTX", ALIAS())
             SELECT curRepl
-            Assert.Equal((DWORD)3, RECNO())
+            Assert.Equal(3, RECNO())
             Assert.Equal(1, SELF:CountName("X11"))
             Assert.Equal("X11", ALLTRIM(nombre))
         END METHOD

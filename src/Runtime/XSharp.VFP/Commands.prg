@@ -378,7 +378,7 @@ FUNCTION __VfpCalculate(uTarget, aItems, cbFor, cbWhile, nNext, nRecord, lRest, 
 INTERNAL FUNCTION __VfpCalculateBlank(cbExpression AS CODEBLOCK) AS USUAL
     LOCAL uBlank := 0 AS USUAL
     IF cbExpression != NULL
-        LOCAL nRecord := RecNo() AS DWORD
+        VAR nRecord := RecNo()
         TRY
             IF ! Eof()
                 DbGoto(LastRec() + 1)

@@ -146,7 +146,7 @@ PUBLIC CLASS BufferedRecoveryTests
                     LOCAL ARRAY failedRows[1]
                     Check.False(TableUpdate(rows, FALSE, "edits", "failedRows"))
                     Check.Equal(-1, (INT)failedRows[1])
-                    Check.Equal(1, FoxRecNo())
+                    Check.Equal(1, RecNo())
                     Check.Equal("111", (STRING)GetFldState(-1))
                     Check.Equal(2, (INT)GetNextModified(0, "edits", TRUE))
                 END USING
@@ -206,7 +206,7 @@ PUBLIC CLASS BufferedRecoveryTests
                 Check.False(TableUpdate(rows))
                 Check.Equal(1, fault:Attempts)
                 Check.False(table:IsHot)
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
                 LOCAL ARRAY errors[1]
                 Check.Equal(1, (INT)AError(errors))
                 Check.Equal((INT)Subcodes.ERDD_WRITE, (INT)errors[1])
@@ -256,7 +256,7 @@ PUBLIC CLASS BufferedRecoveryTests
                 Check.ThrowsAny<Error>((Action){ => DbGoTo(2) })
                 Check.Equal(1, fault:Attempts)
                 Check.False(table:IsHot)
-                Check.Equal(1, FoxRecNo())
+                Check.Equal(1, RecNo())
             END USING
             Check.Equal(1, (INT)TableRevert(TRUE))
             USE
@@ -300,18 +300,18 @@ PUBLIC CLASS BufferedRecoveryTests
         Check.Equal(note, (STRING)FieldGet(3))
         FOREACH VAR tag IN <STRING>{"byqty", "live"}
             Check.True(Seek(qty, "sample", tag))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.False(Seek(IIF(qty == 7, 8, 7), "sample", tag))
             SET ORDER TO (tag)
             GO TOP
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             SKIP
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             SKIP
             Check.True(Eof())
         NEXT
         Check.True(Seek(note, "sample", "bynote"))
-        Check.Equal(1, FoxRecNo())
+        Check.Equal(1, RecNo())
         GO 1
 END CLASS
 

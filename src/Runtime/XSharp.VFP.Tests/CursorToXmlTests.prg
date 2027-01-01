@@ -193,7 +193,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             SELF:CreateTestCursor()
             SELF:ToXml("curxml", 512, 2, "")
             Assert.False(EOF())
-            Assert.Equal((DWORD) 2, RECNO())
+            Assert.Equal(2, RECNO())
         END METHOD
 
         #endregion

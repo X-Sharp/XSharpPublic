@@ -317,7 +317,7 @@ FUNCTION IndexSeek( eExpression , lMovePointer , uArea, uIndex) AS LOGIC CLIPPER
         ENDIF
         VAR probe := IIF(!lMovePointer .AND. rdd IS IVfpBuffering VAR buffer .AND. buffer:BufferMode > 1, ;
             rdd ASTYPE IVfpBufferAccess, NULL)
-        LOCAL nOldRecno := 0 AS DWORD
+        LOCAL nOldRecno := 0 AS INT
         VAR lWasBof := FALSE
         VAR lWasEof := FALSE
 

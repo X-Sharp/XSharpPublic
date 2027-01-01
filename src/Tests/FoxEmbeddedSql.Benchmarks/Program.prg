@@ -2040,7 +2040,7 @@ FUNCTION BufferingBenchmark(warmups AS INT, iterations AS INT) AS VOID
             DbGoTo(number)
             FieldPut(1, 500)
         NEXT
-        IF !DbSeek(500) .OR. FoxRecNo() != 500 .OR. DbSeek(1)
+        IF !DbSeek(500) .OR. RecNo() != 500 .OR. DbSeek(1)
             THROW InvalidOperationException{"Incorrect buffered UNIQUE owner"}
         ENDIF
         DbGoTop()

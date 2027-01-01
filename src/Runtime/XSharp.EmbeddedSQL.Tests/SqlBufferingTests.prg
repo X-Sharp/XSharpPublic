@@ -71,11 +71,11 @@ CLASS SqlBufferingTests
             UPDATE edits SET qty = qty + 1 WHERE qty = 91
             Check.Equal(1, (INT)_TALLY)
             INSERT INTO edits VALUES (3, 33)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             SELECT qty FROM edits ORDER BY id INTO CURSOR got
             Check.Equal(2, (INT)RecCount())
             Check.Equal(11, (INT)FieldGet(1))
-            Check.Equal(-1, FoxRecNo("edits"))
+            Check.Equal(-1, RecNo("edits"))
             SELECT qty FROM edits WITH (BUFFERING = .T.) ORDER BY id INTO CURSOR got
             Check.Equal(3, (INT)RecCount())
             Check.Equal(92, (INT)FieldGet(1))
@@ -403,12 +403,15 @@ CLASS SqlBufferingTests
             Check.Equal(-1, (INT)FieldGet(2))
             Check.Equal(0, (INT)FieldGet(3))
             Check.Equal(4, (INT)FieldGet(5))
+            SELECT qty FROM edits WITH (BUFFERING = .T.) WHERE RECNO() < 0 INTO CURSOR got
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(33, (INT)FieldGet(1))
             SELECT OLDVAL("qty") AS prior, CURVAL("qty") AS stored FROM edits WITH (BUFFERING = .T.) ;
                 WHERE qty = 22 INTO CURSOR got
             Check.Equal(11, (INT)FieldGet(1))
             Check.Equal(11, (INT)FieldGet(2))
             DbSelectArea("edits")
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.True(TableUpdate(1))
             GO BOTTOM
             Check.Equal(13, (INT)FieldGet(1))
@@ -511,7 +514,7 @@ CLASS SqlBufferingTests
             VAR advance := matcherType:GetMethod("MoveNext", flags)
             Check.True((LOGIC)advance:Invoke(matcher, NULL))
             Check.False((LOGIC)advance:Invoke(matcher, NULL))
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
         }, FALSE)
 
     [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE)];
@@ -519,13 +522,13 @@ CLASS SqlBufferingTests
         WithBufferedTarget(mode, disabled, { =>
             UPDATE edits SET qty = 98 WHERE id = 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal("112", (STRING)GetFldState(-1))
             Check.Equal(1, TableRevert(TRUE))
             Check.Equal(22, (INT)FieldGet(2))
             DELETE FROM edits WHERE id = 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.True(Deleted())
             Check.Equal(1, TableRevert(TRUE))
             Check.False(Deleted())
@@ -534,16 +537,16 @@ CLASS SqlBufferingTests
             FieldPut(1, 4)
             DELETE FROM edits WHERE id = 2
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(0, TableRevert(TRUE))
             FieldPut(2, 44)
             UPDATE t SET qty = 98 FROM edits t WHERE t.id = 9
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(0, TableRevert(TRUE))
             UPDATE edits SET qty = 77 WHERE id >= 3
             Check.Equal(2, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(1, TableRevert(TRUE))
             GO 2
             Check.Equal(77, (INT)FieldGet(2))
@@ -555,12 +558,12 @@ CLASS SqlBufferingTests
             Check.Equal(1, (INT)_TALLY)
             Check.Equal(99, (INT)FieldGet(2))
             Check.Equal(1, TableRevert(TRUE))
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             FieldPut(2, 66)
             Check.Equal(66, (INT)FieldGet(2))
             Check.Equal("112", (STRING)GetFldState(-1))
             DELETE FROM edits WHERE id IN (SELECT id FROM edits WITH (BUFFERING = .F.) WHERE qty = 66)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(66, (INT)CurVal("qty"))
             Check.Equal("211", (STRING)GetFldState(-1))
             Check.Equal(1, (INT)_TALLY)
@@ -576,7 +579,7 @@ CLASS SqlBufferingTests
             // Without a matching index the scan submits the changed row on its way to the end.
             UPDATE edits SET qty = 88 WHERE qty = 11
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(0, TableRevert(TRUE))
         })
 
@@ -588,21 +591,21 @@ CLASS SqlBufferingTests
             FieldPut(2, 99)
             UPDATE a SET qty = b.qty FROM edits a, edits b WHERE a.id = 1 AND b.id = 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(99, (INT)FieldGet(2))
             Check.Equal("112", (STRING)GetFldState(-1))
             Check.Equal(1, TableRevert(TRUE))
             Check.Equal(11, (INT)FieldGet(2))
             DELETE a FROM edits a, edits b WHERE a.id = 1 AND b.qty = 99
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal("211", (STRING)GetFldState(-1))
             Check.Equal(1, TableRevert(TRUE))
             GO 2
             FieldPut(2, 77)
             UPDATE a SET qty = b.qty FROM edits a, edits b WHERE a.id = 9 AND b.id = 2
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(0, TableRevert(TRUE))
 
             CREATE CURSOR feed (id I, qty I)
@@ -611,13 +614,13 @@ CLASS SqlBufferingTests
             DbSelectArea("edits")
             UPDATE edits SET qty = feed.qty FROM feed WHERE edits.id = feed.id AND edits.id = 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(92, (INT)FieldGet(2))
             Check.Equal(1, TableRevert(TRUE))
             // A rejected last candidate still submits the preceding write.
             UPDATE edits SET qty = feed.qty FROM feed WHERE edits.id = feed.id AND edits.id >= 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(0, TableRevert(TRUE))
         })
 
@@ -632,39 +635,39 @@ CLASS SqlBufferingTests
             GO 2
             UPDATE a SET qty = b.qty FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id = 9
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             UPDATE a SET qty = b.qty FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id = 1
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(91, (INT)FieldGet(2))
             Check.Equal("112", (STRING)GetFldState(-1))
             Check.Equal(1, TableRevert(TRUE))
             Check.Equal(11, (INT)FieldGet(2))
             UPDATE a SET qty = 77 FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id = 1 WHERE a.id <= 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(1, TableRevert(TRUE))
 
             // Without a target index restriction the scan submits the changed row.
             UPDATE a SET qty = 77 FROM edits a INNER JOIN feed b ON a.id = b.id AND a.qty = 11
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(0, TableRevert(TRUE))
             UPDATE a SET qty = 78 FROM edits a INNER JOIN feed b ON a.id = b.id AND b.id = 1
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(0, TableRevert(TRUE))
             UPDATE a SET qty = 79 FROM edits a INNER JOIN feed b ON a.id = b.id AND (a.id = 1 OR a.id = 2)
             Check.Equal(2, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(1, TableRevert(TRUE))
             UPDATE a SET qty = 80 FROM edits a INNER JOIN feed b ON a.id = b.id AND (a.id = 1 OR b.id = 2)
             Check.Equal(2, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(0, TableRevert(TRUE))
             UPDATE a SET qty = 81 FROM edits a LEFT JOIN feed b ON a.id = b.id AND a.id = 1
             Check.Equal(3, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(1, TableRevert(TRUE))
         })
 
@@ -683,7 +686,7 @@ CLASS SqlBufferingTests
             Check.Equal(0, (INT)_TALLY)
             UPDATE a SET qty = b.qty FROM edits a INNER JOIN feed b ON a.id = b.id AND a.id >= 4
             Check.Equal(2, (INT)_TALLY)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.Equal(85, (INT)FieldGet(2))
             GO 2
             Check.Equal(84, (INT)FieldGet(2))
@@ -700,21 +703,21 @@ CLASS SqlBufferingTests
             DbSelectArea("edits")
             UPDATE edits SET qty = (SELECT MAX(qty) FROM feed) WHERE id = 1
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(92, (INT)FieldGet(2))
             Check.Equal(1, TableRevert(TRUE))
             UPDATE edits SET qty = 88 WHERE id = 1 AND id IN (SELECT id FROM feed)
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal("112", (STRING)GetFldState(-1))
             Check.Equal(1, TableRevert(TRUE))
             UPDATE edits SET qty = 88 WHERE id = 2 AND id IN (SELECT id FROM feed WHERE feed.id = edits.id)
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(1, TableRevert(TRUE))
             DELETE FROM edits WHERE id = 1 AND id IN (SELECT id FROM feed)
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal("211", (STRING)GetFldState(-1))
             Check.Equal(1, TableRevert(TRUE))
         })
@@ -772,7 +775,7 @@ CLASS SqlBufferingTests
             Check.Equal("CALLER", Alias())
             DbSelectArea("edits")
             Check.Equal(2, (INT)RecCount())
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(77, (INT)FieldGet(2))
             Check.Equal("112", (STRING)GetFldState(-1))
             Check.Equal(1, TableRevert(TRUE))
@@ -795,14 +798,14 @@ CLASS SqlBufferingTests
                 INSERT INTO edits SELECT id, qty FROM feed ORDER BY id
             }):SubCode)
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(IIF(mode < 4, 3, -1), FoxRecNo())
+            Check.Equal(IIF(mode < 4, 3, -1), RecNo())
             Check.Equal(33, (INT)FieldGet(2))
             Check.Equal(IIF(mode < 4, 0, 2), TableRevert(TRUE))
             Check.Equal(1884u, Check.ThrowsAny<Error>((System.Action){ =>
                 INSERT INTO edits SELECT 2, qty FROM feed WHERE id = 3
             }):SubCode)
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(IIF(mode < 4, 3, 2), FoxRecNo())
+            Check.Equal(IIF(mode < 4, 3, 2), RecNo())
             Check.Equal(0, TableRevert(TRUE))
 
             LOCAL batch := {{6, 66}, {7, 77}, {8, 88}} AS ARRAY
@@ -825,7 +828,7 @@ CLASS SqlBufferingTests
             FieldPut(2, 99)
             INSERT INTO edits (id, qty) SELECT 4, qty FROM edits WITH (BUFFERING = .F.) WHERE id = 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(IIF(mode < 4, 4, -1), FoxRecNo())
+            Check.Equal(IIF(mode < 4, 4, -1), RecNo())
             Check.Equal(IIF(mode < 4, 99, 22), (INT)FieldGet(2))
             Check.Equal(IIF(mode < 4, "111", "344"), (STRING)GetFldState(-1))
             Check.Equal(IIF(mode < 4, 0, 2), TableRevert(TRUE))
@@ -842,11 +845,11 @@ CLASS SqlBufferingTests
                 FieldPut(2, 44)
                 INSERT INTO edits SELECT id, qty FROM feed WHERE id = 9
                 Check.Equal(0, (INT)_TALLY)
-                Check.Equal(4, FoxRecNo())
+                Check.Equal(4, RecNo())
                 Check.Equal(0, TableRevert(TRUE))
                 INSERT INTO edits SELECT id, qty FROM feed
                 Check.Equal(2, (INT)_TALLY)
-                Check.Equal(6, FoxRecNo())
+                Check.Equal(6, RecNo())
                 Check.Equal(0, TableRevert(TRUE))
                 INSERT INTO edits VALUES (7, 77)
                 Check.Equal(1, TableRevert(TRUE))
@@ -867,11 +870,11 @@ CLASS SqlBufferingTests
             GO 1
             UPDATE edits SET qty = 98 WHERE id = 2
             Check.Equal(2, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(98, (INT)FieldGet(2))
             DELETE FROM edits WHERE id = 3
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(3, FoxRecNo())
+            Check.Equal(3, RecNo())
             Check.Equal(2, TableRevert(TRUE))
 
             GO 1
@@ -879,21 +882,21 @@ CLASS SqlBufferingTests
             GO 3
             UPDATE edits SET qty = 88 WHERE id = 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(2, FoxRecNo())
+            Check.Equal(2, RecNo())
             Check.Equal(1, TableRevert())
             DELETE FROM edits WHERE id = 9
             Check.Equal(0, (INT)_TALLY)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             Check.Equal(1, TableRevert())
 
             INSERT INTO edits VALUES (4, 44)
             UPDATE edits SET qty = 98 WHERE id = 2
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.Equal("344", (STRING)GetFldState(-1))
             DELETE FROM edits WHERE id = 4
             Check.Equal(1, (INT)_TALLY)
-            Check.Equal(-1, FoxRecNo())
+            Check.Equal(-1, RecNo())
             Check.True(Deleted())
             Check.Equal(2, TableRevert(TRUE))
         })
@@ -1011,7 +1014,7 @@ CLASS SqlBufferingTests
             ((XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea):VisitPendingRecords({ record => slots:Add(record) })
             Check.Single(slots)
             Check.Contains(4u, slots)
-            Check.Equal(1, FoxRecNo())
+            Check.Equal(1, RecNo())
             UPDATE edits SET qty = qty + 10 WHERE id >= 70
             Check.Equal(2, (INT)_Tally)
             Check.Equal(-1, (INT)GetNextModified(3))

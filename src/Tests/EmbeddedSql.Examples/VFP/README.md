@@ -7,3 +7,5 @@ Follow the [build and run instructions](../README.md#build-and-run) with `$diale
 [Dialect.prg](Common/Dialect.prg) uses FoxPro arrays, `CreateObject("Empty")`, `_TALLY` and work-area commands.
 
 Choose **13** for [database views and transactions](Examples/Database.prg). The example creates a local view, commits a database-qualified insert into a table with an `AUTOINC` field, then reuses a parsed `SELECT` to show the dispatch note before and after rollback.
+
+Choose **14** for [optimistic table buffering](Examples/Buffering.prg). A writable copy of the inventory starts with one product. A `LEFT JOIN` reads the same cursor with `WITH (BUFFERING = .T.)` and `WITH (BUFFERING = .F.)` to compare pending and stored stock. The new product has `RECNO() = -1` and no stored stock until `TABLEUPDATE()` saves both changes. `TABLEREVERT()` discards a later correction.

@@ -20,6 +20,7 @@ FUNCTION ShowMenu(diagnostics AS LOGIC, runAll AS LOGIC) AS VOID
     topics:Add(Topic{"Temporary indexes for range lookups", { => TemporaryIndexExamples(diagnostics) }})
 #ifdef __DIALECT_FOXPRO__
     topics:Add(Topic{"Database views and transactions", { => DatabaseExamples() }})
+    topics:Add(Topic{"Table buffering and SQL visibility", { => BufferingExamples() }})
 #endif
 
     Console.WriteLine("X# Embedded SQL - " + ExampleDialect + " (" + SalesDriver + ")")

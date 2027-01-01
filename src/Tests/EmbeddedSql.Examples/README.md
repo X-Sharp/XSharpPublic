@@ -63,6 +63,7 @@ Launch either project without arguments to follow a year of sales at an office s
 | 11 | [Optimizer comparison](Shared/Common/Reports.prg) | Run all eleven reports with optimizations enabled and disabled |
 | 12 | [Temporary indexes](Shared/Examples/TemporaryIndexes.prg) | Compare a range join and a correlated lookup with temporary indexes on and off |
 | 13 (VFP) | [FoxPro database](VFP/Examples/Database.prg) | Views, commit and rollback |
+| 14 (VFP) | [Table buffering](VFP/Examples/Buffering.prg) | Compare pending and stored stock, submit a batch and revert a correction |
 
 For example, enter `9` to see products priced above their category average, followed by products with no sales.
 

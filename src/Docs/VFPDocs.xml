@@ -7979,12 +7979,11 @@
             you must include the lForce argument.
         </param>
         <param name="cErrorArray">
-            Specifies the name of an array created when nRows = 2 and changes to a record cannot be committed.
-            The array contains a single column containing the record numbers of the records for which changes could not be committed.
-            If you include an array name, you must include either a table or cursor alias uArea or a work area number.<br/>
+            Pass a declared FoxPro array or its name along with the table alias or work area number.
+            When nRows = 2, optimistic conflicts produce a one-dimensional list of rejected record numbers.
+            Without a conflict list, the array is resized to one row and one column containing -1.<br/>
             <note name="Note">
-                If an error other than a simple commit error occurs while updating records, the first element of cErrorArray will contain –1,
-                and you can then use <b>AError( )</b> to determine the why the changes could not be committed.
+                A lock, validation or write error replaces any earlier conflict list. Use <b>AError( )</b> to determine the cause.
             </note>
             X# passes the value of cErrorArray, when it exists, to the <b>CursorAdapter</b> AfterCursorUpdate event.
         </param>

@@ -115,6 +115,12 @@ CLASS BufferingTests
             Check.Equal("EDITS", (STRING)errors[3])
             Check.Equal((INT)Select("edits"), (INT)errors[4])
             Check.True(IsNull(errors[5]))
+            LOCAL ARRAY rejected[2,2]
+            rejected[1] := "notAnArrayName"
+            Check.False(TableUpdate(2, FALSE, "edits", rejected))
+            Check.Equal(1, (INT)ALen(rejected))
+            Check.Equal(0, (INT)ALen(rejected, 2))
+            Check.Equal(1, (INT)rejected[1])
             Check.Equal(33, (INT)FieldGet(2))
             Check.True(TableUpdate(0, TRUE))
             DbSelectArea("other")
@@ -320,11 +326,22 @@ CLASS BufferingTests
             Check.Equal(4, RecNo())
             Check.Equal(1, (INT)failedRows[1])
             Check.Equal(3, (INT)failedRows[2])
+            Check.Equal(0, (INT)ALen(failedRows, 2))
             Check.Equal(3, (INT)GetNextModified(1))
+            DbSelectArea("other")
+            Check.False(TableUpdate(2, FALSE, "edits", rejected))
+            Check.Equal((INT)Select("other"), (INT)Select())
+            Check.Equal(2, (INT)ALen(rejected))
+            Check.Equal(0, (INT)ALen(rejected, 2))
+            Check.Equal(1, (INT)rejected[1])
+            Check.Equal(3, (INT)rejected[2])
+            DbSelectArea("edits")
             GO 2
             Check.Equal(52, (INT)CurVal("qty"))
-            Check.True(TableUpdate(2, TRUE, "edits", "failedRows"))
-            Check.Equal(-1, (INT)failedRows[1])
+            Check.True(TableUpdate(2, TRUE, "edits", rejected))
+            Check.Equal(1, (INT)ALen(rejected))
+            Check.Equal(1, (INT)ALen(rejected, 2))
+            Check.Equal(-1, (INT)rejected[1])
             Check.Equal(3, RecNo())
             GO TOP
             DbDelete()
@@ -417,7 +434,8 @@ CLASS BufferingTests
             // The hard failure supersedes the earlier conflict list.
             LOCAL ARRAY rejected[1], errors[1]
             IF withArray
-                Check.False(TableUpdate(2, FALSE, "edits", "rejected"))
+                Check.False(TableUpdate(2, FALSE, "edits", rejected))
+                Check.Equal(1, (INT)ALen(rejected, 2))
                 Check.Equal(-1, (INT)rejected[1])
             ELSE
                 Check.False(TableUpdate(2))
@@ -1355,6 +1373,9 @@ CLASS BufferingTests
             Check.Equal(1, (INT)GetNextModified(0, "edits"))
             Check.Equal((INT)Select("activearea"), (INT)Select())
             LOCAL ARRAY rejected[2,2]
+            rejected[1] := 42
+            Check.Equal(11u, Check.ThrowsAny<Error>((Action){ => TableUpdate(2, FALSE, "edits", rejected[1]) }):SubCode)
+            Check.Equal(1, (INT)GetNextModified(0, "edits"))
             Check.True(TableUpdate(TRUE, FALSE, "edits", "rejected"))
             Check.Equal(-1, (INT)rejected[1])
             Check.Equal(1, (INT)ALen(rejected, 2))

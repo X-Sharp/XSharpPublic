@@ -121,7 +121,9 @@ FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
     VAR number := _BufferArea(uArea)
     VAR buffer := _RequireBuffer(number)
     LOCAL target := NULL AS __FoxArray
-    IF !IsNil(cErrorArray)
+    IF cErrorArray IS __FoxArray VAR direct
+        target := direct
+    ELSEIF !IsNil(cErrorArray)
         IF !IsString(cErrorArray)
             THROW _BufferArgumentError()
         ENDIF
@@ -141,7 +143,7 @@ FUNCTION TableUpdate(nRows, lForce, uArea, cErrorArray) AS LOGIC CLIPPER
                 target:ReDim(1, 1)
                 target[1] := -1
             ELSE
-                target:ReDim((DWORD)failures:Count, 1)
+                target:ReDim((DWORD)failures:Count)
                 FOR VAR i := 1 TO failures:Count
                     target[i] := failures[i - 1]
                 NEXT

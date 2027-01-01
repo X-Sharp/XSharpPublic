@@ -1080,7 +1080,8 @@ BEGIN NAMESPACE XSharp.RDD
                         ENDIF
                     ENDIF
                     IF result
-                        result := SELF:Skip(1)
+                        // Text drivers return FALSE when they reach the end of the input.
+                        result := SELF:Skip(1) .OR. SELF:EoF
                     ENDIF
                 ENDDO
                 IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (result .OR. transferred > 0)

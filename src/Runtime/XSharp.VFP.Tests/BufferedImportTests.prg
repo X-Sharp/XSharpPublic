@@ -61,6 +61,27 @@ CLASS BufferedImportTests
             CheckRow(2, "def")
         }, FALSE)
 
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD AppendFromCsv(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            System.IO.File.WriteAllText(Path.Combine(SetDefault(), "feeder.csv"), e"id,qty\r\n1,11\r\n2,22\r\n")
+            CREATE TABLE sink FREE (id I, qty I)
+            INSERT INTO sink VALUES (9, 10)
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND FROM feeder TYPE CSV
+            Check.Equal("SINK", Alias():ToUpperInvariant())
+            Check.Equal(2, (INT)_TALLY)
+            Check.Equal(3, (INT)RecCount())
+            Check.Equal(IIF(mode == 5, -2, 3), FoxRecNo())
+            Check.Equal(2, (INT)FieldGet(1))
+            Check.Equal(22, (INT)FieldGet(2))
+            IF mode != 1
+                Check.Equal(IIF(mode == 5, 2, 0), TableRevert(TRUE))
+            ENDIF
+            Check.Equal(IIF(mode == 5, 1, 3), (INT)RecCount())
+        }, FALSE)
+
     [Theory, InlineData(3, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
     METHOD AppendFromPreservesInvalidEdit(mode AS INT, csv AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

@@ -1909,6 +1909,26 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData("C:N", "DBFVFP"), InlineData("V:N", "DBFVFP"), InlineData("C", "DBFCDX")];
+        PUBLIC METHOD CharacterTagOpenedOnEmptyTableKeepsTextKeys(fieldType AS STRING, driver AS STRING) AS VOID
+            VAR field := RddFieldInfo{"City", fieldType, 5, 0}
+            VAR fields := IIF(field:IsNullable, <RddFieldInfo>{field, RddFieldInfo{"_NullFlags", "0", 1, 0}}, <RddFieldInfo>{field})
+            WithCdxFields(fields, {table, name, indexName =>
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := indexName, Order := "bycity", Expression := "CITY"}))
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(1, "one"))
+                Assert.True(table:GoCold())
+                AssertCdxSeek(table, "one", 1)
+                AssertCdxSeek(table, "two", 0)
+                IF field:IsNullable
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, DBNull.Value))
+                    Assert.True(table:GoCold())
+                    AssertCdxSeek(table, "one", 1)
+                ENDIF
+            }, driver)
+            RETURN
+
         [Theory, InlineData("F", 4, FALSE), InlineData("F:N", 5, TRUE), InlineData("F", 8, TRUE), ;
             InlineData("F", 12, FALSE), InlineData("B", 8, TRUE), InlineData("B:N", 8, FALSE)];
         PUBLIC METHOD FloatingPointCdx(fieldType AS STRING, width AS INT, populated AS LOGIC) AS VOID

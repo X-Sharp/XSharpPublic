@@ -8,6 +8,7 @@ USING System.Collections.Generic
 USING System.IO
 USING XSharp.RDD
 USING XSharp.RDD.Enums
+USING XSharp.RDD.Support
 USING Xunit
 USING XunitAssert := Xunit.Assert
 
@@ -590,8 +591,10 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
             RETURN
 
-        PRIVATE STATIC METHOD TryPublishRiSession(session AS DataSession, ready AS System.Threading.Barrier) AS Exception
+        PRIVATE STATIC METHOD TryPublishRiSession(session AS DataSession, ready AS System.Threading.Barrier, autoOpen AS LOGIC) AS Exception
             VAR previous := RuntimeState.SetDataSession(session)
+            VAR previousAutoOpen := RuntimeState.AutoOpen
+            RuntimeState.AutoOpen := autoOpen
             LOCAL result := NULL AS Exception
             TRY
                 XunitAssert.Equal(1, TxnLevel())
@@ -602,12 +605,63 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     result := failure
                 END TRY
             FINALLY
+                RuntimeState.AutoOpen := previousAutoOpen
                 RuntimeState.SetDataSession(previous)
             END TRY
             RETURN result
 
-        [Fact];
-        PUBLIC METHOD ConcurrentRiPublishersSerializeOnRelatedIndexes() AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD RiCommitFindsChildThroughEarlyOpenedIndex(autoOpen AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                VAR previousAutoOpen := RuntimeState.AutoOpen
+                VAR directory := CreateRiPair()
+                VAR parentWriter := RuntimeState.DataSession
+                VAR childWriter := DataSession{"RI early index child"}
+                TRY
+                    RuntimeState.AutoOpen := autoOpen
+                    OpenRiTable(directory, "ri_parent")
+                    BEGIN TRANSACTION
+                        StageRiParentChange(FALSE)
+                    XunitAssert.True(DbUseArea(TRUE, "DBFVFP", Path.Combine(directory, "ri_child.dbf"), "ri_child", TRUE, TRUE))
+                    VAR childLookup := (DBFVFP)RuntimeState.DataSession:CurrentWorkarea
+                    IF !autoOpen
+                        XunitAssert.True(childLookup:OrderListAdd(DbOrderInfo{}{BagName := Path.Combine(directory, "ri_child.cdx")}))
+                    ENDIF
+                    XunitAssert.True(childLookup:OrderListFocus(DbOrderInfo{}{Order := "parent_id"}))
+                    XunitAssert.Equal(0, (INT)RecCount("ri_child"))
+                    RuntimeState.SetDataSession(childWriter)
+                    RuntimeState.AutoOpen := autoOpen
+                    OpenRiTable(directory, "ri_child")
+                    BEGIN TRANSACTION
+                        INSERT INTO ri_child VALUES (1, "one")
+                    END TRANSACTION
+                    RuntimeState.SetDataSession(parentWriter)
+                    ExpectRiParentFailure({ =>
+                        END TRANSACTION
+                    }, FALSE)
+                    DbSelectArea("ri_parent")
+                    DbGoTo(1)
+                    XunitAssert.False(Deleted())
+                    DbSelectArea("ri_child")
+                    XunitAssert.True(Seek("one", "ri_child", "parent_id"))
+                    XunitAssert.Equal(1, (INT)RecCount("ri_child"))
+                FINALLY
+                    RuntimeState.SetDataSession(childWriter)
+                    childWriter:CloseAll()
+                    RuntimeState.SetDataSession(parentWriter)
+                    RuntimeState.AutoOpen := previousAutoOpen
+                END TRY
+            }, FALSE)
+            RETURN
+
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD ConcurrentRiPublishersSerializeOnRelatedIndexes(autoOpen AS LOGIC) AS VOID
+            FOR VAR trial := 1 TO IIF(autoOpen, 1, 16)
+                RunConcurrentRiPublishersOnce(autoOpen)
+            NEXT
+            RETURN
+
+        PRIVATE STATIC METHOD RunConcurrentRiPublishersOnce(autoOpen AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>
                 VAR directory := CreateRiPair()
                 VAR parentWriter := RuntimeState.DataSession
@@ -622,8 +676,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                         INSERT INTO ri_child VALUES (1, "one")
                     RuntimeState.SetDataSession(parentWriter)
                     USING VAR ready := System.Threading.Barrier{2}
-                    VAR parent := System.Threading.Tasks.Task.Run<Exception>({ => TryPublishRiSession(parentWriter, ready) })
-                    VAR child := System.Threading.Tasks.Task.Run<Exception>({ => TryPublishRiSession(childWriter, ready) })
+                    VAR parent := System.Threading.Tasks.Task.Run<Exception>({ => TryPublishRiSession(parentWriter, ready, autoOpen) })
+                    VAR child := System.Threading.Tasks.Task.Run<Exception>({ => TryPublishRiSession(childWriter, ready, autoOpen) })
                     XunitAssert.True(System.Threading.Tasks.Task.WaitAll(<System.Threading.Tasks.Task>{parent, child}, 20000))
                     DbSelectArea("ri_parent")
                     DbGoTo(1)

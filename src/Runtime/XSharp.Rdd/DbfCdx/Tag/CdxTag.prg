@@ -477,10 +477,6 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 endif
             ENDIF
             SELF:_KeyExprType := SELF:_oRdd:_getUsualType(oKey)
-            IF SELF:Candidate .AND. SELF:_KeyExprType != __UsualType.String
-                SELF:_Collation := NULL
-            ENDIF
-
             // Is this a real DBF (the SQL subclasses are not)
             var oIsDbf := SELF:_oRdd:Info(DbInfo.DBI_ISDBF, NULL)
             local lRddIsDbf as LOGIC
@@ -493,6 +489,16 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:_SingleField := -1
             ELSE
                 SELF:_SingleField := SELF:_oRdd:FieldIndex(SELF:_KeyExpr) -1
+            ENDIF
+            IF SELF:_SingleField >= 0
+                VAR fieldType := SELF:_oRdd:_Fields[SELF:_SingleField]:FieldType
+                // A nullable character field can evaluate as Logic at EOF.
+                IF fieldType == DbFieldType.Character .OR. fieldType == DbFieldType.VarChar
+                    SELF:_KeyExprType := __UsualType.String
+                ENDIF
+            ENDIF
+            IF SELF:Candidate .AND. SELF:_KeyExprType != __UsualType.String
+                SELF:_Collation := NULL
             ENDIF
             SELF:_SourceIndex := 0
             SELF:_typedFieldKey := DbFieldType.Unknown

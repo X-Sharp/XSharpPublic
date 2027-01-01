@@ -42,6 +42,9 @@ BEGIN NAMESPACE XSharp.RDD
         PROTECTED _Result		    AS OBJECT
         /// <include file="XSharp.Core.Docs.xml" path="doc/Workarea._ScopeInfo/*" />
         PROTECTED _ScopeInfo		AS DbScopeInfo
+        PRIVATE CONST NoScopeLimit := -1 AS INT64
+        // Records that are left for NEXT and RECORD
+        PRIVATE _scopeLeft := NoScopeLimit AS INT64
         PROTECTED _FilterInfo	    AS DbFilterInfo
         PROTECTED _OpenInfo		    AS DbOpenInfo
         PROTECTED _OrderCondInfo	AS DbOrderCondInfo
@@ -386,87 +389,44 @@ BEGIN NAMESPACE XSharp.RDD
 
             /// <inheritdoc />
         VIRTUAL METHOD SkipScope(nToSkip AS INT) AS LOGIC
-            LOCAL lFound    := FALSE AS LOGIC
-            LOCAL lContinue := TRUE AS LOGIC
             LOCAL result    := TRUE AS LOGIC
-            LOCAL nextCnt := SELF:_ScopeInfo:NextCount  AS DWORD
-            LOCAL cbWhile AS ICodeblock
-            LOCAL cbFor   AS ICodeblock
-            _ScopeInfo:Compile(SELF)
-            cbWhile := _ScopeInfo:WhileBlock
-            cbFor   := _ScopeInfo:ForBlock
+            SELF:_ScopeInfo:Compile(SELF)
+            SELF:_scopeLeft := NoScopeLimit
             IF SELF:_ScopeInfo:RecId != NULL
-                result     := SELF:GoToId(SELF:_ScopeInfo:RecId)
-                lContinue  := ! SELF:EoF
-                IF lContinue
-                    IF cbWhile != NULL
-                        lContinue := (LOGIC) SELF:EvalBlock(cbWhile)
-                    ENDIF
-                    IF cbFor != NULL .AND.  lContinue
-                        lFound := (LOGIC) SELF:EvalBlock(cbFor)
-                    ELSE
+                result := SELF:GoToId(SELF:_ScopeInfo:RecId)
+                SELF:_scopeLeft := 1
+            ELSEIF SELF:_ScopeInfo:NextCount > 0
+                SELF:_scopeLeft := SELF:_ScopeInfo:NextCount
+            ELSEIF ! SELF:_ScopeInfo:Rest
+                result := SELF:GoTop()
+            ENDIF
+            RETURN SELF:_FindInScope(nToSkip, result)
+
+        /// <summary>Searches the scope from the current record, which is the first one that is evaluated.</summary>
+        /// <remarks>When the WHILE condition fails or the NEXT count runs out the record pointer stays where it is.</remarks>
+        PRIVATE METHOD _FindInScope(nToSkip AS INT, result AS LOGIC) AS LOGIC
+            VAR cbWhile := SELF:_ScopeInfo:WhileBlock
+            VAR cbFor   := SELF:_ScopeInfo:ForBlock
+            LOCAL lFound := FALSE AS LOGIC
+            DO WHILE result .AND. ! SELF:EoF .AND. SELF:_scopeLeft != 0
+                IF cbWhile != NULL .AND. ! (LOGIC) SELF:EvalBlock(cbWhile)
+                    EXIT
+                ENDIF
+                IF SELF:_scopeLeft != NoScopeLimit
+                    SELF:_scopeLeft -= 1
+                ENDIF
+                IF cbFor == NULL .OR. (LOGIC) SELF:EvalBlock(cbFor)
+                    nToSkip -= 1
+                    IF nToSkip == 0
                         lFound := TRUE
+                        EXIT
                     ENDIF
                 ENDIF
-            ELSEIF nextCnt > 0
-                DO WHILE lContinue .AND. ! SELF:EoF .AND. nToSkip != 0 .AND. result
+                IF SELF:_scopeLeft != 0
                     result := SELF:Skip(1)
-                     IF cbWhile != NULL
-                        lContinue := (LOGIC) SELF:EvalBlock(cbWhile)
-                    ENDIF
-                    IF ! lContinue
-                        result := SELF:Skip(-1)
-                        EXIT
-                    ELSEIF cbFor != NULL
-                        lFound := (LOGIC) SELF:EvalBlock(cbFor)
-                    ELSE
-                        lFound := TRUE
-                    ENDIF
-                    IF lFound
-                        nToSkip -= 1
-                    ENDIF
-                    nextCnt -= 1
-                    lContinue := nextCnt > 0
-                ENDDO
-            ELSEIF SELF:_ScopeInfo:Rest
-                DO WHILE ! SELF:EoF .AND. nToSkip != 0 .AND. result
-                    result := SELF:Skip(1)
-                    IF cbWhile != NULL
-                        lContinue := (LOGIC) SELF:EvalBlock(cbWhile)
-                    ELSE
-                        lContinue := TRUE
-                    ENDIF
-                    IF ! lContinue
-                        result := SELF:Skip(-1)
-                        EXIT
-                    ELSEIF cbFor != NULL
-                        lFound := (LOGIC) SELF:EvalBlock(cbFor)
-                    ELSE
-                        lFound := TRUE
-                    ENDIF
-                    IF lFound
-                        nToSkip -= 1
-                    ENDIF
-                    nextCnt -= 1
-                    lContinue := nextCnt > 0
-                ENDDO
-            ELSE
-                result := SELF:GoTop()
-                DO WHILE ! SELF:EoF .AND. nToSkip != 0 .AND. result
-                    IF cbFor != NULL
-                        lFound := (LOGIC) SELF:EvalBlock(cbFor)
-                    ELSE
-                        lFound := TRUE
-                    ENDIF
-                    IF lFound
-                        nToSkip -= 1
-                    ENDIF
-                    IF nToSkip != 0
-                        result := SELF:Skip(1)
-                    ENDIF
-                ENDDO
-            ENDIF
-            SELF:_Found := lFound .AND. ! SELF:EoF
+                ENDIF
+            ENDDO
+            SELF:_Found := lFound
             RETURN result
 
         /// <summary>Appends a row, allowing drivers to skip defaults for fields supplied by the caller.</summary>
@@ -547,11 +507,13 @@ BEGIN NAMESPACE XSharp.RDD
             /// <inheritdoc />
         VIRTUAL METHOD Continue( ) AS LOGIC
             LOCAL result := FALSE AS LOGIC
-            IF SELF:_ScopeInfo:ForBlock != NULL
-                SELF:_ScopeInfo:NextCount := 0
-                SELF:_ScopeInfo:Rest      := TRUE
-                SELF:_ScopeInfo:RecId     := NULL
-                result := SELF:SkipScope(1)
+            IF SELF:_ScopeInfo:ForBlock != NULL .OR. SELF:_ScopeInfo:WhileBlock != NULL
+                // The records visited by LOCATE and by earlier calls count for NEXT
+                result := TRUE
+                IF SELF:_scopeLeft != 0 .AND. ! SELF:EoF
+                    result := SELF:Skip(1)
+                ENDIF
+                result := SELF:_FindInScope(1, result)
             ENDIF
             RETURN result
 
@@ -621,6 +583,7 @@ BEGIN NAMESPACE XSharp.RDD
             /// <inheritdoc />
         VIRTUAL METHOD SetScope(info AS DbScopeInfo) AS LOGIC
             SELF:ClearScope()
+            SELF:_scopeLeft := NoScopeLimit
             IF info != NULL_OBJECT
                 SELF:_ScopeInfo := info:Clone()
                 SELF:_ScopeInfo:Compile(SELF)

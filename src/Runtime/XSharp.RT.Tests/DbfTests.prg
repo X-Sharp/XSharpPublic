@@ -465,6 +465,43 @@ BEGIN NAMESPACE XSharp.RT.Tests
 		RETURN
 
 
+		[Fact, Trait("Category", "DBF")];
+		METHOD DBLocateScope_test() AS VOID
+			LOCAL cDbf AS STRING
+			cDbf := __FUNCTION__
+			DbCreate(cDbf, {{"NFIELD","N",10,0}}, "DBFNTX", TRUE)
+			FOR VAR i := 1 TO 5
+				DbAppend()
+				FieldPut(1, i)
+			NEXT
+
+			// The current record is the first one in the scope
+			DbGoto(3)
+			Assert.True( DbLocate({||_FIELD->NFIELD > 1} , , , , TRUE) )
+			Assert.Equal(3, (INT) RecNo())
+
+			// The record pointer stays on the record that fails the WHILE condition
+			DbGoTop()
+			Assert.True( DbLocate({||TRUE} , {||_FIELD->NFIELD < 2}) )
+			Assert.Equal(1, (INT) RecNo())
+			Assert.True( DbContinue() )
+			Assert.False( Found() )
+			Assert.Equal(2, (INT) RecNo())
+
+			// DbContinue() doesn't go past the NEXT count
+			DbGoTop()
+			Assert.True( DbLocate({||TRUE} , , 2) )
+			Assert.Equal(1, (INT) RecNo())
+			Assert.True( DbContinue() )
+			Assert.True( Found() )
+			Assert.Equal(2, (INT) RecNo())
+			Assert.True( DbContinue() )
+			Assert.False( Found() )
+			Assert.Equal(2, (INT) RecNo())
+
+			DbCloseArea()
+		RETURN
+
 		// TECH-Y4UUA09473 , Problem on creating error for invalid RDD command
 		[Fact, Trait("Category", "DBF")];
 		METHOD DBAppendWithNoWorkarea() AS VOID

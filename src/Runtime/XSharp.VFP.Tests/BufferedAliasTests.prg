@@ -47,6 +47,58 @@ CLASS BufferedAliasTests
         }, FALSE)
 
     [Fact];
+    METHOD BufferingSessionMultiLocks() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE CURSOR edits (id I)
+            Check.True(CursorSetProp("Buffering", 5))
+            VAR child := DataSession{"child"}
+            VAR parent := RuntimeState.SetDataSession(child)
+            TRY
+                CREATE CURSOR edits (id I)
+                Check.Equal(1589u, Check.ThrowsAny<Error>((Action){ => CursorSetProp("Buffering", 5) }):SubCode)
+                SET MULTILOCKS ON
+                Check.True(CursorSetProp("Buffering", 5))
+                DbCloseArea()
+                SET MULTILOCKS OFF
+            FINALLY
+                RuntimeState.SetDataSession(parent)
+                DataSession.Close(child)
+            END TRY
+            Check.Equal("ON", (STRING)Set("MULTILOCKS"))
+            Check.Equal(5, (INT)CursorGetProp("Buffering"))
+            Check.Equal(1589u, Check.ThrowsAny<Error>((Action){ =>
+                SET MULTILOCKS OFF
+            }):SubCode)
+        }, FALSE)
+
+    [Fact];
+    METHOD BufferingSessionAutoIncError() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            VAR saved := (LOGIC)CursorGetProp("AutoIncError", 0)
+            VAR child := DataSession{"child"}
+            VAR parent := RuntimeState.DataSession
+            TRY
+                SET AUTOINCERROR OFF
+                RuntimeState.SetDataSession(child)
+                CREATE CURSOR edits (id I AUTOINC, qty I)
+                Check.Equal(2088u, Check.ThrowsAny<Error>((Action){ =>
+                    INSERT INTO edits VALUES (9, 10)
+                }):SubCode)
+                Check.True(CursorSetProp("AutoIncError", TRUE, 0))
+                RuntimeState.SetDataSession(parent)
+                Check.False((LOGIC)CursorGetProp("AutoIncError", 0))
+                CREATE CURSOR edits (id I AUTOINC, qty I)
+                INSERT INTO edits VALUES (9, 10)
+                Check.Equal(1, (INT)FieldGet(1))
+            FINALLY
+                RuntimeState.SetDataSession(parent)
+                CursorSetProp("AutoIncError", saved, 0)
+                DataSession.Close(child)
+            END TRY
+        }, FALSE)
+
+    [Fact];
     METHOD BufferingDefaultRequiresMultilocksOnUse() AS VOID
         RunInEmbeddedSqlScope({ =>
             VAR previous := (INT)CursorGetProp("Buffering", 0)

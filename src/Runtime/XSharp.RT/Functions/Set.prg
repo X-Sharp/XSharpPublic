@@ -7,7 +7,6 @@
 
 /// <include file="XSharp.RT.Docs.xml" path="doc/Set/*" />
 FUNCTION Set(nDefine, newValue) AS USUAL CLIPPER
-    LOCAL state AS XSharp.RuntimeState
     LOCAL oOld  := NULL AS OBJECT
     LOCAL nSetting AS XSharp.Set
     LOCAL cOriginalDefine := "" AS STRING
@@ -170,23 +169,27 @@ FUNCTION Set(nDefine, newValue) AS USUAL CLIPPER
     ENDIF
 
 
-    state := XSharp.RuntimeState.GetInstance()
-    IF state:Settings:ContainsKey(nSetting)
-        oOld := state:Settings[nSetting]
-    ENDIF
+    VAR settings := XSharp.RuntimeState.GetInstance():SettingsFor(nSetting)
+    BEGIN LOCK settings
+        settings:TryGetValue(nSetting, OUT oOld)
+    END LOCK
     IF PCount() > 1
         LOCAL oNew := newValue AS OBJECT
         IF oOld != NULL_OBJECT
             IF oOld IS LOGIC .AND. oNew IS STRING VAR cNew
                 // XBase++ uses ON / OFF strings in stead of TRUE and FALSE
-                state:Settings[nSetting] := cNew:ToUpper() == "ON"
+                BEGIN LOCK settings
+                    settings[nSetting] := cNew:ToUpper() == "ON"
+                END LOCK
             ELSE
                 TRY
                     VAR oOldType := oOld:GetType()
                     IF oNew:GetType() != oOldType
                         oNew := OOPHelpers.ValueConvert(oNew, oOldType)
                     ENDIF
-                    state:Settings[nSetting] := oNew
+                    BEGIN LOCK settings
+                        settings[nSetting] := oNew
+                    END LOCK
                 CATCH
                     NOP // can't convert, so ignore assignment
                 END TRY

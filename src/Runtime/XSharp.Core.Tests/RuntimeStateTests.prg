@@ -263,6 +263,66 @@ BEGIN NAMESPACE XSharp.Core.Tests
         // Thread Isolation
         // ─────────────────────────────────────────────
 
+        [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD BufferingSessionSettings(fox AS LOGIC) AS VOID
+            VAR dialect := RuntimeState.Dialect
+            VAR first := DataSession{"first"}
+            VAR second := DataSession{"second"}
+            VAR previous := RuntimeState.SetDataSession(first)
+            TRY
+                RuntimeState.Dialect := IIF(fox, XSharpDialect.FoxPro, XSharpDialect.VO)
+                FOREACH VAR setting IN <XSharp.Set>{Set.MultiLocks, Set.SqlBuffering, Set.AutoIncError}
+                    VAR initial := setting == Set.AutoIncError
+                    VAR saved := RuntimeState.SetValue<LOGIC>(setting, !initial)
+                    TRY
+                        RuntimeState.SetDataSession(second)
+                        Assert.Equal(IIF(fox, initial, !initial), RuntimeState.SetValue<LOGIC>(setting, initial))
+                        RuntimeState.SetDataSession(first)
+                        Assert.Equal(IIF(fox, !initial, initial), RuntimeState.GetValue<LOGIC>(setting))
+                    FINALLY
+                        RuntimeState.SetDataSession(first)
+                        RuntimeState.SetValue<LOGIC>(setting, saved)
+                    END TRY
+                NEXT
+            FINALLY
+                RuntimeState.Dialect := dialect
+                RuntimeState.SetDataSession(previous)
+                DataSession.Close(first)
+                DataSession.Close(second)
+            END TRY
+        END METHOD
+
+        [Fact, Trait("Suite", "EmbeddedSQL")];
+        PUBLIC METHOD BufferingSessionTransfer() AS VOID
+            VAR dialect := RuntimeState.Dialect
+            VAR session := DataSession{"transferred"}
+            VAR previous := RuntimeState.SetDataSession(session)
+            TRY
+                RuntimeState.Dialect := XSharpDialect.FoxPro
+                RuntimeState.SetValue<LOGIC>(Set.SqlBuffering, TRUE)
+                RuntimeState.SetDataSession(previous)
+                VAR transferred := FALSE
+                VAR worker := Thread{ThreadStart{ { =>
+                    VAR saved := RuntimeState.SetDataSession(session)
+                    TRY
+                        transferred := RuntimeState.SetValue<LOGIC>(Set.SqlBuffering, FALSE)
+                    FINALLY
+                        RuntimeState.SetDataSession(saved)
+                    END TRY
+                    transferred := transferred .AND. RuntimeState.DataSession != session .AND. !RuntimeState.GetValue<LOGIC>(Set.SqlBuffering)
+                }}}
+                worker:Start()
+                Assert.True(worker:Join(10000))
+                Assert.True(transferred)
+                RuntimeState.SetDataSession(session)
+                Assert.False(RuntimeState.GetValue<LOGIC>(Set.SqlBuffering))
+            FINALLY
+                RuntimeState.SetDataSession(previous)
+                DataSession.Close(session)
+                RuntimeState.Dialect := dialect
+            END TRY
+        END METHOD
+
         [Fact];
         PUBLIC METHOD SqlOptimizeExpressionIndexes_IsThreadLocal() AS VOID
             VAR original := RuntimeState.SqlOptimizeExpressionIndexes

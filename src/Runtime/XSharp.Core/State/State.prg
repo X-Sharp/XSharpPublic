@@ -204,10 +204,21 @@ CLASS XSharp.RuntimeState
             RETURN oValue
         ENDIF
 		RETURN currentState:Value:_SetThreadValue<T>(nSetting, oValue)
+
+    // SET commands and typed access must use the same storage. Runtime initialization
+    // populates thread defaults before a data session can be created.
+    INTERNAL METHOD SettingsFor(nSetting AS XSharp.Set) AS Dictionary<XSharp.Set, OBJECT>
+        IF _dialect == XSharpDialect.FoxPro .AND. _initialState != NULL .AND. ;
+            (nSetting == Set.MultiLocks .OR. nSetting == Set.SqlBuffering .OR. nSetting == Set.AutoIncError)
+            RETURN RuntimeState.DataSession:BufferSettings
+        ENDIF
+        RETURN SELF:oSettings
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)];
 	PRIVATE METHOD _GetThreadValue<T> (nSetting AS XSharp.Set) AS T
-		BEGIN LOCK oSettings
-            IF oSettings:TryGetValue(nSetting, OUT VAR result)
+        VAR settings := SELF:SettingsFor(nSetting)
+        BEGIN LOCK settings
+            IF settings:TryGetValue(nSetting, OUT VAR result)
 				RETURN (T) result
 			ENDIF
 		END LOCK
@@ -215,9 +226,10 @@ CLASS XSharp.RuntimeState
     [MethodImpl(MethodImplOptions.AggressiveInlining)];
 	PRIVATE METHOD _SetThreadValue<T>(nSetting AS XSharp.Set, oValue AS T) AS T
 		LOCAL result AS T
-        BEGIN LOCK oSettings
+        VAR settings := SELF:SettingsFor(nSetting)
+        BEGIN LOCK settings
             LOCAL oResult AS object
-			IF oSettings:TryGetValue(nSetting, OUT oResult)
+            IF settings:TryGetValue(nSetting, OUT oResult)
 				result := (T) oResult
 			ELSE
 				result := DEFAULT(T)
@@ -227,7 +239,7 @@ CLASS XSharp.RuntimeState
                 VAR args := StateChangedEventArgs{} {Setting := nSetting, OldValue := oResult, NewValue := oValue}
                 StateChanged( args )
             ENDIF
-			oSettings[nSetting] := oValue
+            settings[nSetting] := oValue
 		END LOCK
 		RETURN	result
 

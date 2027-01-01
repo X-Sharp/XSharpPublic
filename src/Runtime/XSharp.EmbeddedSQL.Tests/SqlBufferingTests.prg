@@ -55,6 +55,30 @@ CLASS SqlBufferingTests
             SET SQLBUFFERING OFF
         }, disabled)
 
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingSessionRead(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            SET SQLBUFFERING ON
+            CREATE TABLE edits FREE (qty I)
+            INSERT INTO edits VALUES (20)
+            Check.True(CursorSetProp("Buffering", 5))
+            FieldPut(1, 21)
+            VAR child := XSharp.RDD.DataSession{"child"}
+            VAR parent := RuntimeState.SetDataSession(child)
+            TRY
+                SET SQLBUFFERING OFF
+            FINALLY
+                RuntimeState.SetDataSession(parent)
+                XSharp.RDD.DataSession.Close(child)
+            END TRY
+            SELECT qty FROM edits INTO CURSOR got
+            Check.Equal(21, (INT)FieldGet(1))
+            SELECT qty FROM edits WITH (BUFFERING = .F.) INTO CURSOR got
+            Check.Equal(20, (INT)FieldGet(1))
+            Check.Equal(1, TableRevert(TRUE, "edits"))
+        }, disabled)
+
     [Theory, InlineData(2), InlineData(3)];
     METHOD BufferingRowRead(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>

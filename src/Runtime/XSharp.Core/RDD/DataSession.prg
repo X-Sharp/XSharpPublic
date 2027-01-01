@@ -146,6 +146,7 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
     #region Properties
     PRIVATE PROPERTY Thread as Thread AUTO
     PRIVATE _cursorPropDefaults AS Dictionary<CursorProperty, OBJECT>
+    PRIVATE _bufferSettings AS Dictionary<XSharp.Set, OBJECT>
     PRIVATE INITONLY _cursorPropLock := OBJECT{} AS OBJECT
     /// <include file="XSharp.Core.Docs.xml" path="doc/DataSession.Id/*" />
     PUBLIC PROPERTY Id   AS INT AUTO GET PRIVATE SET
@@ -162,6 +163,21 @@ CLASS XSharp.RDD.DataSession INHERIT Workareas
 
     // Successful reads clear LastRddError. AERROR still needs the last buffered failure.
     INTERNAL PROPERTY LastBufferError AS Error AUTO
+
+    INTERNAL PROPERTY BufferSettings AS Dictionary<XSharp.Set, OBJECT>
+        GET
+            BEGIN LOCK SELF:_cursorPropLock
+                IF SELF:_bufferSettings == NULL
+                    VAR settings := Dictionary<XSharp.Set, OBJECT>{3}
+                    FOREACH VAR setting IN <XSharp.Set>{Set.MultiLocks, Set.SqlBuffering, Set.AutoIncError}
+                        settings:Add(setting, RuntimeStateDefaultValue(setting))
+                    NEXT
+                    SELF:_bufferSettings := settings
+                ENDIF
+                RETURN SELF:_bufferSettings
+            END LOCK
+        END GET
+    END PROPERTY
 
     PUBLIC METHOD TryGetCursorPropertyDefault(prop AS CursorProperty, val OUT OBJECT) AS LOGIC
         BEGIN LOCK SELF:_cursorPropLock

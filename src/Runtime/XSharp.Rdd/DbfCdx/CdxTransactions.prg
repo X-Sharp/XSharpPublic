@@ -707,7 +707,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     VAR found := SELF:LocateUniqueInsert(change:NewKey, 0)
                     IF found != 0
                         IF SELF:Candidate .AND. found != recordNumber
-                            SELF:RejectCandidate(1884u, "Uniqueness of index " + SELF:OrderName + " is violated.")
+                            SELF:RejectDuplicate()
                         ENDIF
                         SELF:ClearStack()
                         RETURN

@@ -379,20 +379,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         VAR bag := SELF:CandidateBag()
         IF bag != NULL
             USING VAR lease := CandidateWriteLock{bag}
-            // A pending owner may have released its physical key. Compare its
-            // replacement below, keeping the physical check strict on submission.
+            // A pending owner can release its physical key. Validate its replacement
+            // against the other pending images, keeping submission strict.
             SELF:ValidateCandidateKeys(SELF:_RecNo, { number => SELF:_edits:Rows:ContainsKey(number) })
-            FOREACH VAR tag IN bag:Tags
-                IF tag:Candidate
-                    VAR key := SELF:ReadRiValue(tag, row:Image)
-                    FOREACH VAR other IN SELF:_edits:Rows:Values
-                        IF other != row .AND. tag:SameCandidate(key, SELF:ReadRiValue(tag, other:Image))
-                            tag:RejectCandidate(1884u, "Uniqueness of index " + tag:OrderName + " is violated.")
-                        ENDIF
-                    NEXT
-                ENDIF
-            NEXT
-            SELF:_NullColumn?:GetValue(row:Image)
         ENDIF
         IF SELF:IsParticipatingInTransaction
             // A nested rollback can restore the same row held by the parent frame.
@@ -414,6 +403,27 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         row:Listed := TRUE
         row:PendingChecks := NULL
         RETURN
+
+    PRIVATE METHOD ValidatePendingCandidates(tag AS CdxTag, key AS RddKeyData) AS VOID
+        VAR other := RddKeyData{key:Key:Length}
+        VAR record := SELF:_RecNo
+        VAR saved := SELF:_ruleBuffer
+        VAR memos := SELF:_imageMemos
+        TRY
+            FOREACH VAR item IN SELF:_edits:Rows
+                IF item:Key != record
+                    SELF:_RecNo := item:Key
+                    SELF:_ruleBuffer := item:Value:Image
+                    SELF:_imageMemos := item:Value:Memos
+                    tag:CheckPendingCandidate(key, item:Key, other)
+                ENDIF
+            NEXT
+        FINALLY
+            SELF:_RecNo := record
+            SELF:_ruleBuffer := saved
+            SELF:_imageMemos := memos
+            SELF:_NullColumn?:GetValue(saved ?? SELF:_RecordBuffer)
+        END TRY
 
     PRIVATE METHOD ReserveBufferedCounters(image AS BYTE[]) AS LOGIC
         VAR acquire := SELF:Shared .AND. !SELF:_HeaderLocked .AND. !SELF:HasSiblingLock(0, TRUE)

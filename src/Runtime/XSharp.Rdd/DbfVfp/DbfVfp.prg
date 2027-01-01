@@ -1104,6 +1104,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             subCode := Subcodes.ERDD_WRITE
         ENDIF
         SELF:_dbfError(ex, subCode, gencode, methodName, FALSE)
+        IF subCode == 1884u .AND. ex:Data["DBFVFP.CandidateTag"] IS STRING VAR tag
+            RuntimeState.LastRddError:Data["DBFVFP.CandidateTag"] := tag
+        ENDIF
         RETURN
 
     PROTECTED OVERRIDE METHOD IsPrimaryOrderTag(tagName AS STRING) AS LOGIC
@@ -1301,7 +1304,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 areas:CurrentWorkareaNO := SELF:Area
                 FOREACH VAR tag IN bag:Tags
                     IF tag:Candidate
-                        tag:ValidateCandidate(recordNumber, pending)
+                        VAR key := tag:ValidateCandidate(recordNumber, pending)
+                        IF key != NULL .AND. pending != NULL .AND. SELF:_edits:Rows:Count > 1
+                            SELF:ValidatePendingCandidates(tag, key)
+                        ENDIF
                     ENDIF
                 NEXT
             FINALLY

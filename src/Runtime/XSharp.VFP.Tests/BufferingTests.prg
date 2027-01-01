@@ -63,6 +63,7 @@ CLASS BufferingTests
             LOCAL ARRAY errors[1]
             Check.Equal(1, (INT)AError(errors))
             Check.Equal(1884, (INT)errors[1])
+            Check.Equal("BYID", (STRING)errors[3])
             Check.Equal(2, FoxRecNo())
             Check.Equal(2, (INT)OldVal("id"))
             Check.Equal(1, (INT)FieldGet(1))

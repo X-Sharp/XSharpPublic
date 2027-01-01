@@ -83,6 +83,159 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             }, FALSE)
         END METHOD
 
+        PRIVATE STATIC METHOD CheckDuplicateUpdate(pending AS INT) AS VOID
+            Assert.False(TableUpdate(1))
+            LOCAL ARRAY errors[1]
+            Assert.Equal(1, (INT)AError(errors))
+            Assert.Equal(1884, (INT)errors[1])
+            Assert.Equal(pending, TableRevert(TRUE))
+        END METHOD
+
+        PRIVATE STATIC METHOD CreateConditionalTable(mode AS INT, linked AS LOGIC) AS VOID
+            SET MULTILOCKS ON
+            IF linked
+                CREATE DATABASE TagData
+            ENDIF
+            CREATE TABLE edits (id I, qty I)
+            INSERT INTO edits VALUES (10, 0)
+            INSERT INTO edits VALUES (20, 1)
+            INDEX ON id TAG byid FOR qty > 0 CANDIDATE
+            Assert.True(CursorSetProp("Buffering", mode))
+        END METHOD
+
+        [Theory, InlineData(1, FALSE), InlineData(3, FALSE), InlineData(5, FALSE)];
+        [InlineData(1, TRUE), InlineData(3, TRUE), InlineData(5, TRUE), Trait("Category", "CandidatePrimary")];
+        METHOD ConditionalCandidateStoredKey(mode AS INT, linked AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateConditionalTable(mode, linked)
+                GO 1
+                FieldPut(1, 20)
+                IF mode != 1
+                    Assert.True(TableUpdate(0))
+                ENDIF
+                Assert.True(DbSeek(20))
+                Assert.Equal(2, FoxRecNo())
+                GO 1
+                Assert.Equal(20, (INT)FieldGet(1))
+                // Changing only the filter field would make both rows eligible.
+                IF mode == 1
+                    Assert.Equal(1884u, Assert.ThrowsAny<Error>((Action){ => FieldPut(2, 1) }):SubCode)
+                ELSE
+                    FieldPut(2, 1)
+                    CheckDuplicateUpdate(1)
+                ENDIF
+                Assert.Equal(0, (INT)FieldGet(2))
+                Assert.True(DbReindex())
+                USE
+                USE edits EXCLUSIVE
+                Assert.True(Seek(20, "edits", "byid"))
+                Assert.Equal(2, FoxRecNo())
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD ConditionalCandidateRejectsNullOutsideFilter() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET MULTILOCKS ON
+                CREATE TABLE edits FREE (id I NULL, qty I)
+                INSERT INTO edits VALUES (10, 0)
+                INDEX ON id TAG byid FOR qty > 0 CANDIDATE
+                Assert.True(CursorSetProp("Buffering", 5))
+                GO 1
+                FieldPut(1, DBNull.Value)
+                Assert.False(TableUpdate(1))
+                LOCAL ARRAY errors[1]
+                Assert.Equal(1, (INT)AError(errors))
+                Assert.Equal(1886, (INT)errors[1])
+                Assert.True(IsNull(errors[3]))
+                Assert.Equal(1, TableRevert(TRUE))
+                Assert.Equal(10, (INT)FieldGet(1))
+            }, FALSE)
+        END METHOD
+
+        [Theory, InlineData(1), InlineData(2), Trait("Category", "CandidatePrimary")];
+        METHOD ConditionalCandidatePendingKeys(first AS INT) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CreateConditionalTable(5, FALSE)
+                DbGoTo(first)
+                FieldPut(1, 50)
+                DbGoTo(3 - first)
+                FieldPut(1, 50)
+                Assert.True(DbSeek(50))
+                Assert.Equal(2, FoxRecNo())
+                Assert.True(TableUpdate(1))
+                Assert.True(DbSeek(50))
+                Assert.Equal(2, FoxRecNo())
+
+                GO 1
+                FieldPut(1, 60)
+                FieldPut(2, 1)
+                GO 2
+                FieldPut(1, 60)
+                CheckDuplicateUpdate(2)
+                Assert.False(DbSeek(60))
+                Assert.True(DbSeek(50))
+                Assert.Equal(2, FoxRecNo())
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD ConditionalCandidateDeletedOwner() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET MULTILOCKS ON
+                SET DELETED OFF
+                CREATE TABLE edits FREE (id I)
+                INSERT INTO edits VALUES (10)
+                INSERT INTO edits VALUES (20)
+                INDEX ON id TAG byid FOR !DELETED() CANDIDATE
+                Assert.True(CursorSetProp("Buffering", 5))
+                GO 1
+                DbDelete()
+                GO 2
+                FieldPut(1, 10)
+                Assert.True(DbSeek(10))
+                Assert.Equal(2, FoxRecNo())
+                Assert.True(TableUpdate(1))
+                Assert.True(DbSeek(10))
+                Assert.Equal(2, FoxRecNo())
+                GO 1
+                Assert.True(Deleted())
+            }, FALSE)
+        END METHOD
+
+        [Fact, Trait("Category", "CandidatePrimary")];
+        METHOD BufferedCandidateMemoKeys() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                SET MULTILOCKS ON
+                CREATE TABLE edits FREE (id I, note M)
+                INSERT INTO edits VALUES (1, "abc")
+                INSERT INTO edits VALUES (2, "def")
+                INDEX ON LEFT(note, 3) TAG bymemo CANDIDATE
+                Assert.True(CursorSetProp("Buffering", 5))
+                GO 1
+                FieldPut(2, "xyz")
+                GO 2
+                FieldPut(2, "xyz")
+                CheckDuplicateUpdate(2)
+                GO 1
+                Assert.Equal("abc", (STRING)FieldGet(2))
+                GO 2
+                Assert.Equal("def", (STRING)FieldGet(2))
+
+                DbAppend()
+                FieldPut(1, 3)
+                FieldPut(2, "ghi")
+                DbAppend()
+                FieldPut(1, 4)
+                FieldPut(2, "jkl")
+                Assert.True(TableUpdate(1))
+                Assert.True(DbSeek("ghi"))
+                Assert.Equal(3, (INT)FieldGet(1))
+                Assert.True(DbSeek("jkl"))
+                Assert.Equal(4, (INT)FieldGet(1))
+            }, FALSE)
+        END METHOD
+
         [Theory, InlineData(TRUE), InlineData(FALSE), Trait("Category", "CandidatePrimary")];
         METHOD DatabaseCandidateSurvivesReopen(autoOpen AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

@@ -174,6 +174,9 @@ FUNCTION AError(arrayName) AS USUAL CLIPPER
             VAR name := (STRING)failure:Data["TABLEUPDATE.Alias"]
             target[2] := "Update conflict in cursor '" + name + "'."
             target[3] := name
+        ELSEIF failure:Data["DBFVFP.CandidateTag"] IS STRING VAR tag
+            target[2] := failure:Description
+            target[3] := tag
         ELSEIF failure:SubCode == 1582u .OR. failure:SubCode == 1583u
             target[2] := failure:Description
             target[3] := failure:Description

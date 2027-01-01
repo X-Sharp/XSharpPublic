@@ -172,7 +172,7 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
         LOCAL latest := NULL AS Workarea
         LOCAL latestSequence := 0 AS INT64
         FOREACH VAR item IN RuntimeState.DataSession:OpenRDDs
-            IF item:Value IS Workarea VAR area .AND. area IS IVfpBufferedDml VAR fox .AND. ;
+            IF item:Value IS Workarea VAR area .AND. !area:IsSqlReader .AND. area IS IVfpBufferedDml VAR fox .AND. ;
                 fox:OpenSequence > latestSequence .AND. area:Driver == VfpDriver .AND. ;
                 String.Equals(area:FileName, path, StringComparison.OrdinalIgnoreCase)
                 latest := area
@@ -194,6 +194,10 @@ INTERNAL STATIC CLASS SqlDatabaseAdapter
             ENDIF
             attempt++
         ENDDO
+        // A nested write must not pick a statement's private reader over a USE alias.
+        IF readOnly .AND. SqlWorkarea.TryGetRdd(aliasName) IS Workarea VAR area
+            area:IsSqlReader := TRUE
+        ENDIF
         RETURN TRUE
 
     INTERNAL STATIC METHOD OpenTable(tableSpec AS STRING, forReadOnly := FALSE AS LOGIC) AS LOGIC

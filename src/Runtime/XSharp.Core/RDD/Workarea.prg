@@ -152,6 +152,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN
 
         INTERNAL PROPERTY FieldAliasVersion AS INT AUTO GET PRIVATE SET
+        INTERNAL PROPERTY IsSqlReader AS LOGIC AUTO
 
         INTERNAL ActiveEval AS DbEvalPlan
         INTERNAL EvalProbe AS LOGIC

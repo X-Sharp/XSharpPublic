@@ -95,6 +95,24 @@ CLASS SqlBufferingTests
             Check.False(Deleted())
         }, disabled)
 
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD PhysicalWriteDuringRead(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 11)
+            PRIVATE tablePath := DBF()
+            DbCloseArea()
+            USE (tablePath) SHARED ALIAS writer
+            Check.True(CursorSetProp("Buffering", 5))
+            SELECT SqlUpdateDuringFileRead(qty) AS saved FROM (tablePath) INTO CURSOR got NOFILTER
+            Check.Equal(11, (INT)FieldGet(1))
+            Check.Equal(2, RuntimeState.Workareas:OpenAliases:Count)
+            DbSelectArea("writer")
+            Check.Equal(22, (INT)FieldGet(2))
+            Check.Equal(1, TableRevert(TRUE))
+        }, disabled)
+
     [Theory, InlineData(2, 8), InlineData(8, 2)];
     METHOD PhysicalWriteOrder(firstArea AS INT, lastArea AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -920,3 +938,7 @@ CLASS SqlBufferingTests
         }, disabled)
 END CLASS
 END NAMESPACE
+
+FUNCTION SqlUpdateDuringFileRead(qty AS INT) AS INT
+    UPDATE edits SET qty = 22 WHERE id = 1
+    RETURN qty

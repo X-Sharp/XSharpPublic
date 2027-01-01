@@ -843,6 +843,10 @@ For a free table or cursor, call `MAKETRANSACTABLE()` before enabling table buff
 
 Support covers local DBFVFP tables and cursors. Disable buffering before raw record writes, memo file imports or schema changes. Buffered SELECT sources use snapshots and pending ordered navigation can rebuild keys for the whole table. Remote updates, arbitrary trigger programs, XML updategrams, provider-specific update hooks and automatic form or grid buffering are outside this implementation.
 
+A rejected checked record write restores its native image and CDX keys before releasing locks or restoring the cursor position. The buffered edit stays available for correction, an explicit `TABLEUPDATE()` retry or `TABLEREVERT()`. Cleanup does not retry the rejected write.
+
+A save can accept a record before header, memo or lock cleanup fails. `TABLEUPDATE()` then returns false and reports the cleanup error, but accepted rows are clean and cannot be reverted. Later rows in a batch remain pending. A subsequent `TABLEUPDATE()`, including at EOF or with no pending rows, retries unfinished cleanup without writing accepted rows again. This also applies when an implicit cascading transaction has committed before its cleanup fails. The injected storage-failure tests establish X# recovery behavior; equivalent VFP storage failures have not been compared.
+
 ## Transactions
 
 Each `DataSession` has one transaction spanning all participating `DBFVFP` tables. Tables in any open DBC participate automatically, including tables opened after `BEGIN TRANSACTION`. Switching databases does not change the transaction. Free tables and temporary cursors opt in with `MAKETRANSACTABLE()`. Aliases of the same physical table in that session share staged changes. Writes to unenrolled tables survive rollback. Other RDDs do not participate.

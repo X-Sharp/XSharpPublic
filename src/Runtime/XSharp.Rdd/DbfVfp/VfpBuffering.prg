@@ -75,6 +75,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
     PRIVATE _appendAccepted AS LOGIC
     PRIVATE _appendUncertain AS LOGIC
     PRIVATE _pendingUnlock AS DWORD
+    PRIVATE _bufferHeaderPending AS LOGIC
+    PRIVATE _bufferTransactionCleanup AS LOGIC
 
     PRIVATE METHOD BufferFrame(index AS INT) AS VfpEditFrame
         VAR edits := SELF:_edits
@@ -237,7 +239,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PUBLIC METHOD PrepareBufferedWrite() AS LOGIC
         SELF:ResolveBufferRelation()
-        RETURN SELF:FinishAppendUnlock() .AND. SELF:LeaveBufferRow(FALSE)
+        RETURN SELF:FinishBufferCleanup() .AND. SELF:LeaveBufferRow(FALSE)
 
     METHOD IVfpBufferedDml.SkipImportRow() AS LOGIC
         // A DBF predicate reads the source, but each rejected row consumes a destination key.
@@ -586,7 +588,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PRIVATE METHOD BufferAppend(supplied AS Predicate<INT>) AS LOGIC
         SELF:ResolveBufferRelation()
-        IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
+        IF !SELF:FinishBufferCleanup() .OR. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
         IF !SELF:_CheckReadOnlyWrite()
@@ -681,8 +683,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:_appendAccepted := TRUE
             IF SELF:Shared .AND. SELF:_borrowedAppend == 0
                 SELF:_pendingUnlock := SELF:_RecNo
-                DbCommitJournal.Probe("buffer.unlock", SELF:FullPath)
-                RETURN SELF:FinishAppendUnlock()
+                RETURN SELF:FinishBufferUnlock()
             ENDIF
             RETURN TRUE
         CATCH ex AS Exception
@@ -724,7 +725,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF SELF:RejectTransactionCommand("CURSORSETPROP")
             RETURN FALSE
         ENDIF
-        IF !SELF:FinishAppendUnlock() .OR. !SELF:LeaveBufferRow()
+        IF !SELF:FinishBufferCleanup() .OR. !SELF:LeaveBufferRow()
             RETURN FALSE
         ENDIF
         IF mode >= 4 .AND. SELF:BufferMode >= 4
@@ -1278,14 +1279,38 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         RETURN
 
-    PRIVATE METHOD FinishAppendUnlock() AS LOGIC
+    PRIVATE METHOD FinishBufferUnlock() AS LOGIC
         IF SELF:_pendingUnlock != 0
-            IF SELF:_Locks:Contains(SELF:_pendingUnlock) .AND. !SELF:ReleaseLocks(SELF:_pendingUnlock)
-                RETURN FALSE
+            IF SELF:_Locks:Contains(SELF:_pendingUnlock)
+                DbCommitJournal.Probe("buffer.unlock", SELF:FullPath)
+                IF !SELF:ReleaseLocks(SELF:_pendingUnlock)
+                    RETURN FALSE
+                ENDIF
             ENDIF
             SELF:_pendingUnlock := 0
         ENDIF
         RETURN TRUE
+
+    PRIVATE METHOD FinishBufferCleanup() AS LOGIC
+        TRY
+            IF SELF:_bufferTransactionCleanup
+                DbTransactionManager.RetryCleanup()
+                SELF:_bufferTransactionCleanup := FALSE
+            ENDIF
+            IF !SELF:DrainRetiredMemos()
+                RETURN FALSE
+            ENDIF
+            IF SELF:_bufferHeaderPending
+                IF !SELF:Flush()
+                    RETURN FALSE
+                ENDIF
+                SELF:_bufferHeaderPending := FALSE
+            ENDIF
+            RETURN SELF:FinishBufferUnlock()
+        CATCH ex AS Exception
+            SELF:_ReportVfpWriteError(ex, "TABLEUPDATE")
+            RETURN FALSE
+        END TRY
 
     PUBLIC METHOD SubmitRows(rows AS INT, force AS LOGIC, failures AS List<INT>) AS LOGIC
         SELF:ResolveBufferRelation()
@@ -1293,7 +1318,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF SELF:_edits:Mode >= 4
             SELF:_edits:Baseline := NULL
         ENDIF
-        VAR ok := (rows == 0 .AND. SELF:EoF) .OR. SELF:SubmitBufferRows(rows, force, failures)
+        VAR ok := SELF:SubmitBufferRows(rows, force, failures)
         IF ok .AND. SELF:_edits:Rows:Count == 0
             SELF:_edits:NextId := 0
         ENDIF
@@ -1306,11 +1331,11 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             SELF:RememberBufferError(RuntimeState.LastRddError)
             RETURN FALSE
         ENDIF
-        IF !SELF:FinishAppendUnlock()
+        IF !SELF:FinishBufferCleanup()
             SELF:RememberBufferError(RuntimeState.LastRddError)
             RETURN FALSE
         ENDIF
-        IF edits:Rows:Count == 0
+        IF edits:Rows:Count == 0 .OR. (rows == 0 .AND. SELF:EoF)
             RETURN TRUE
         ENDIF
         IF !SELF:TryValidatePendingRow()
@@ -1327,11 +1352,12 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             ENDIF
             SELF:SaveBuffer(record)
             LOCAL conflict := FALSE AS LOGIC
+            LOCAL accepted := FALSE AS LOGIC
             TRY
                 SELF:_edits := NULL
                 VAR append := row:Original == NULL
-                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force, edits:Mode, superseding, OUT conflict))
-                IF ok .OR. (append .AND. SELF:_appendAccepted)
+                VAR ok := IIF(append, SELF:SubmitAppend(row), SELF:SubmitEdit(record, row, force, edits:Mode, superseding, OUT conflict, OUT accepted))
+                IF ok .OR. IIF(append, SELF:_appendAccepted, accepted)
                     edits:Rows:Remove(record)
                     edits:Baseline := NULL
                     IF append
@@ -1399,8 +1425,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         SELF:RememberBufferError(RuntimeState.LastRddError)
         RETURN FALSE
 
-    PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC, mode AS INT, superseding AS DBFVFP, conflict OUT LOGIC) AS LOGIC
+    PRIVATE METHOD SubmitEdit(record AS DWORD, row AS VfpEdit, force AS LOGIC, mode AS INT, superseding AS DBFVFP, conflict OUT LOGIC, accepted OUT LOGIC) AS LOGIC
         conflict := FALSE
+        accepted := FALSE
         IF !SELF:GoTo(record)
             RETURN FALSE
         ENDIF
@@ -1418,7 +1445,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         IF acquire .AND. !SELF:LockBufferRecord()
             RETURN FALSE
         ENDIF
-        LOCAL accepted := FALSE AS LOGIC
+        LOCAL ok := FALSE AS LOGIC
         TRY
             SELF:_bufferLockOwner := owner
             SELF:_BufferValid := FALSE
@@ -1438,22 +1465,40 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 VAR saved := session:CurrentWorkareaNO
                 TRY
                     session:CurrentWorkareaNO := superseding:Area
-                    accepted := superseding:GoCold()
+                    ok := superseding:PublishCheckedEdit(OUT accepted)
                 FINALLY
                     session:CurrentWorkareaNO := saved
                 END TRY
             ELSEIF SELF:_cascadeDelete .AND. row:Image[0] == (BYTE)c'*' .AND. !SELF:_Deleted
-                accepted := SELF:RunCascade({ => SELF:EditCore({ => SELF:ApplyEdit(row) }) })
+                ok := SELF:RunCascade({ => SELF:EditCore({ => SELF:ApplyEdit(row) }) }, OUT accepted)
             ELSE
-                accepted := SELF:EditRecord({ => SELF:ApplyEdit(row) })
+                ok := SELF:EditRecord({ => SELF:ApplyEdit(row) }, OUT accepted)
             ENDIF
-            RETURN accepted
+        CATCH ex AS Exception
+            SELF:_ReportVfpWriteError(ex, "TABLEUPDATE")
         FINALLY
             SELF:_bufferLockOwner := NULL
-            IF (acquire .OR. (accepted .AND. row:OwnsLock)) .AND. !SELF:ReleaseLocks(record)
+            VAR failure := IIF(ok, NULL, RuntimeState.LastRddError)
+            TRY
+                IF acquire .OR. (accepted .AND. row:OwnsLock)
+                    SELF:_pendingUnlock := record
+                    // Retain protection until the accepted write's cleanup can finish.
+                    IF (!accepted .OR. ok) .AND. !SELF:FinishBufferUnlock()
+                        ok := FALSE
+                        conflict := FALSE
+                    ENDIF
+                ENDIF
+            CATCH ex AS Exception
+                SELF:_ReportVfpWriteError(ex, "TABLEUPDATE")
+                ok := FALSE
                 conflict := FALSE
-            ENDIF
+            FINALLY
+                IF failure != NULL
+                    RuntimeState.LastRddError := failure
+                ENDIF
+            END TRY
         END TRY
+        RETURN ok
 
     PRIVATE METHOD HasConflict(row AS VfpEdit) AS LOGIC
         IF !Enumerable.SequenceEqual<BYTE>(SELF:_RecordBuffer, row:Original)

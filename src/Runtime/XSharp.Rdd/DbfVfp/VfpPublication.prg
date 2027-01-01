@@ -89,6 +89,7 @@ PARTIAL CLASS DBFVFP
             RETURN SUPER:GoCold()
         ENDIF
         SELF:_memoPublicationHandled := FALSE
+        SELF:_recordWritten := FALSE
         IF SELF:_memoRetirements == NULL .AND. (RuntimeState.DataSession:OpenRDDs:Count == 1 .OR. ;
                 (!SELF:_HasMemo .AND. SELF:_indexList:First == NULL))
             RETURN SUPER:GoCold()
@@ -124,7 +125,7 @@ PARTIAL CLASS DBFVFP
             VAR retiring := SELF:_retiringMemos
             SELF:_retiringMemos := previous
             // GoCold can accept the record before a later cleanup fails.
-            IF !SELF:_Hot
+            IF !SELF:_Hot .OR. (!SELF:IsParticipatingInTransaction .AND. SELF:_recordWritten)
                 SELF:PublishSiblingKeys(areas, number)
                 IF before != NULL
                     VAR after := SELF:MemoBlocks(SELF:_RecordBuffer)

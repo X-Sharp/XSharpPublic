@@ -17,6 +17,10 @@ PARTIAL CLASS DBFVFP
     PRIVATE _cascade AS VfpCascade
 
     PRIVATE METHOD RunCascade(change AS Func<LOGIC>) AS LOGIC
+        RETURN SELF:RunCascade(change, OUT NULL)
+
+    PRIVATE METHOD RunCascade(change AS Func<LOGIC>, accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF
@@ -24,35 +28,43 @@ PARTIAL CLASS DBFVFP
         VAR session := RuntimeState.DataSession
         VAR previous := session:CurrentWorkareaNO
         VAR implicitTransaction := DbTransactionManager.CurrentLevel == 0
+        LOCAL ending := FALSE AS LOGIC
         TRY
             USING VAR scope := VfpRiScope{}
             VAR cascade := VfpCascade{scope}
             IF implicitTransaction
                 DbTransactionManager.BeginTransaction()
             ENDIF
-            LOCAL accepted := FALSE AS LOGIC
+            LOCAL staged := FALSE AS LOGIC
             TRY
                 cascade:Enlist(SELF)
                 IF !change() .OR. !SELF:GoCold() .OR. !cascade:Apply()
                     RETURN FALSE
                 ENDIF
-                accepted := TRUE
+                staged := TRUE
             FINALLY
                 TRY
-                    cascade:Finish(accepted)
+                    accepted := staged .AND. !implicitTransaction
+                    cascade:Finish(staged)
                 FINALLY
-                    IF implicitTransaction .AND. !accepted
+                    IF implicitTransaction .AND. !staged
                         DbTransactionManager.Rollback()
                     ENDIF
                 END TRY
             END TRY
             IF implicitTransaction
+                ending := TRUE
                 DbTransactionManager.EndTransaction()
             ENDIF
+            accepted := TRUE
             RETURN TRUE
         CATCH ex AS Exception
             IF implicitTransaction .AND. DbTransactionManager.CurrentLevel > 0 .AND. !DbTransactionManager.DecisionPending
                 DbTransactionManager.Rollback()
+            ENDIF
+            IF ending .AND. DbTransactionManager.LastOutcome == DbTransactionOutcome.Committed
+                accepted := TRUE
+                SELF:_bufferTransactionCleanup := DbTransactionManager.CleanupPending
             ENDIF
             SELF:_ReportVfpWriteError(ex, "DBFVFP.Cascade")
             RETURN FALSE

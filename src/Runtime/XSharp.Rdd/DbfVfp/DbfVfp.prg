@@ -1024,6 +1024,10 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         RETURN TRUE
 
     PUBLIC METHOD EditRecord(assignments AS System.Action) AS LOGIC
+        RETURN SELF:EditRecord(assignments, OUT NULL)
+
+    PRIVATE METHOD EditRecord(assignments AS System.Action, accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
         IF !SELF:_CheckReadOnlyWrite()
             RETURN FALSE
         ENDIF
@@ -1031,11 +1035,20 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             RETURN SELF:BufferAssignments(assignments)
         ENDIF
         IF SELF:_cascade == NULL .AND. SELF:_cascadeUpdate
-            RETURN SELF:RunCascade({ => SELF:EditCore(assignments) })
+            RETURN SELF:RunCascade({ => SELF:EditCore(assignments) }, OUT accepted)
         ENDIF
-        RETURN SELF:EditCore(assignments)
+        TRY
+            RETURN SELF:EditCore(assignments, OUT accepted)
+        CATCH ex AS Exception
+            SELF:_ReportVfpWriteError(ex, "DBFVFP.EditRecord")
+            RETURN FALSE
+        END TRY
 
     PRIVATE METHOD EditCore(assignments AS System.Action) AS LOGIC
+        RETURN SELF:EditCore(assignments, OUT NULL)
+
+    PRIVATE METHOD EditCore(assignments AS System.Action, accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
         IF !SELF:TryOpenPublicationAccess(OUT VAR operation)
             RETURN FALSE
         ENDIF
@@ -1051,7 +1064,6 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             RETURN FALSE
         ENDIF
         SELF:_ruleBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
-        LOCAL committed := FALSE AS LOGIC
         LOCAL publishing := FALSE AS LOGIC
         LOCAL saved := NULL AS VfpReplayRecordSnapshot
         LOCAL indexWrite := NULL AS IDisposable
@@ -1088,29 +1100,47 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(candidate)
             ENDIF
-            committed := SELF:GoCold()
-            RETURN committed
+            RETURN SELF:PublishCheckedEdit(OUT accepted)
         CATCH ex AS Exception
             SELF:_ReportVfpWriteError(ex, "DBFVFP.EditRecord")
             RETURN FALSE
         FINALLY
-            indexWrite?:Dispose()
             SELF:_ruleBuffer := NULL
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
             ENDIF
-            // A late header or memo cleanup failure can follow an accepted DBF write.
-            VAR accepted := committed .OR. (publishing .AND. !SELF:IsParticipatingInTransaction .AND. SELF:_recordWritten)
-            IF !accepted .AND. publishing
-                SELF:_Hot := FALSE
-                SELF:_RestoreRecordBufferAfterReplay(saved)
-                publishing := FALSE
+            TRY
+                IF !accepted .AND. publishing
+                    SELF:_Hot := FALSE
+                    SELF:_RestoreRecordBufferAfterReplay(saved)
+                    publishing := FALSE
+                ENDIF
+                IF accepted .OR. !publishing
+                    SELF:ReleaseRuleMemoBlocks(accepted)
+                ENDIF
+            FINALLY
+                SELF:_newMemoBlocks := NULL
+                SELF:_oldMemoBlocks := NULL
+                indexWrite?:Dispose()
+            END TRY
+        END TRY
+
+    // Keep record acceptance separate from later header, memo or unlock errors.
+    PRIVATE METHOD PublishCheckedEdit(accepted OUT LOGIC) AS LOGIC
+        accepted := FALSE
+        SELF:_recordWritten := FALSE
+        TRY
+            VAR ok := SELF:GoCold()
+            accepted := ok
+            RETURN ok
+        FINALLY
+            IF !SELF:IsParticipatingInTransaction .AND. SELF:_recordWritten
+                accepted := TRUE
+                IF SELF:_Hot
+                    SELF:_Hot := FALSE
+                    SELF:_bufferHeaderPending := TRUE
+                ENDIF
             ENDIF
-            IF accepted .OR. !publishing
-                SELF:ReleaseRuleMemoBlocks(accepted)
-            ENDIF
-            SELF:_newMemoBlocks := NULL
-            SELF:_oldMemoBlocks := NULL
         END TRY
 
     INTERNAL METHOD _ReportVfpWriteError(ex AS Exception, methodName AS STRING) AS VOID

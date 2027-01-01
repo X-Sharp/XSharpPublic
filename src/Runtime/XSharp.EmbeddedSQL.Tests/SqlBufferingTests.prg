@@ -6,6 +6,57 @@ USING Check := Xunit.Assert
 BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
 
 CLASS SqlBufferingTests
+    [Theory, InlineData(3, FALSE), InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    PUBLIC METHOD BufferedWriteRejectionKeepsPhysicalKeys(mode AS INT, disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE edits FREE (id I, qty I)
+            INSERT INTO edits VALUES (1, 7)
+            INSERT INTO edits VALUES (2, 9)
+            INDEX ON qty TAG byqty CANDIDATE
+            USE
+            USE edits SHARED
+            Check.True(CursorSetProp("Buffering", mode))
+            IF mode == 3
+                GO 1
+                REPLACE qty WITH 8
+            ELSE
+                UPDATE edits SET qty = 8 WHERE id = 1
+            ENDIF
+            VAR table := (XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea
+            TRY
+                BEGIN USING VAR fault := DbfWriteFault{table}
+                    IF mode == 3
+                        _TALLY := 77
+                        Check.ThrowsAny<Error>((System.Action){ =>
+                            UPDATE edits SET qty = 99 WHERE id = 2
+                        })
+                        Check.Equal(77, (INT)_TALLY)
+                    ELSE
+                        Check.False(TableUpdate(1))
+                    ENDIF
+                    Check.Equal(1, fault:Attempts)
+                    Check.False(table:IsHot)
+                END USING
+                Check.Equal(1, (INT)TableRevert(TRUE))
+                Check.True(CursorSetProp("Buffering", 1))
+                SELECT id FROM edits WHERE qty = 7 INTO CURSOR got
+                Check.Equal(1, (INT)RecCount())
+                Check.Equal(1, (INT)FieldGet(1))
+                SELECT id FROM edits WHERE qty = 8 INTO CURSOR got
+                Check.Equal(0, (INT)RecCount())
+                DbSelectArea("edits")
+                GO 2
+                Check.Equal(9, (INT)FieldGet(2))
+            FINALLY
+                DbSelectArea("edits")
+                table:Refresh()
+                IF (INT)CursorGetProp("Buffering") > 1
+                    TableRevert(TRUE)
+                ENDIF
+            END TRY
+        }, disabled)
+
     [Theory, InlineData(FALSE), InlineData(TRUE)];
     METHOD BufferingSources(disabled AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>

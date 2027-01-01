@@ -98,6 +98,40 @@ CLASS BufferedNavigationTests
             Check.True(Eof())
         }, FALSE)
 
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingChangeScopeDuringScan(descending AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            CREATE CURSOR edits (id I)
+            INSERT INTO edits VALUES (10)
+            INSERT INTO edits VALUES (20)
+            INSERT INTO edits VALUES (30)
+            INSERT INTO edits VALUES (40)
+            IF descending
+                INDEX ON id TAG idx DESCENDING
+            ELSE
+                INDEX ON id TAG idx
+            ENDIF
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", 5))
+            GO 1
+            FieldPut(1, 25)
+            GO TOP
+            Check.Equal(IIF(descending, 4, 2), FoxRecNo())
+            OrdScope(0, IIF(descending, 33, 21))
+            OrdScope(1, IIF(descending, 21, 33))
+            SKIP
+            Check.Equal(IIF(descending, 3, 1), FoxRecNo())
+            GO TOP
+            Check.Equal(IIF(descending, 3, 1), FoxRecNo())
+            SKIP
+            Check.Equal(IIF(descending, 1, 3), FoxRecNo())
+            OrdScope(0, IIF(descending, 40, 10))
+            OrdScope(1, IIF(descending, 10, 40))
+            SKIP
+            Check.Equal(IIF(descending, 2, 4), FoxRecNo())
+            Check.Equal(1, TableRevert(TRUE))
+        }, FALSE)
+
     [Fact];
     METHOD BufferingSeekChangedKey() AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -412,6 +446,55 @@ CLASS BufferedNavigationTests
             Check.False(IndexSeek(55, FALSE))
             Check.True(DbSeek(55))
             Check.Equal(-1, FoxRecNo())
+        }, FALSE)
+
+    [Theory, InlineData(4, 1, FALSE), InlineData(4, 2, FALSE), InlineData(4, 1, TRUE), InlineData(4, 2, TRUE)];
+    [InlineData(5, 1, FALSE), InlineData(5, 2, FALSE), InlineData(5, 1, TRUE), InlineData(5, 2, TRUE)];
+    METHOD BufferingUniquePartialUpdate(mode AS INT, pending AS INT, descending AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            IF mode == 4
+                CREATE CURSOR edits (id I)
+            ELSE
+                CREATE TABLE edits FREE (id I)
+            ENDIF
+            INSERT INTO edits VALUES (10)
+            INSERT INTO edits VALUES (20)
+            INSERT INTO edits VALUES (30)
+            IF descending
+                INDEX ON id TAG idx DESCENDING UNIQUE
+            ELSE
+                INDEX ON id TAG idx UNIQUE
+            ENDIF
+            SET MULTILOCKS ON
+            Check.True(CursorSetProp("Buffering", mode))
+            VAR submitted := 3 - pending
+            DbGoTo(pending)
+            FieldPut(1, 50)
+            DbGoTo(submitted)
+            FieldPut(1, 50)
+            Check.True(DbSeek(50))
+            Check.Equal(pending, FoxRecNo())
+
+            // Publishing the suppressed duplicate gives it the physical key.
+            DbGoTo(submitted)
+            Check.True(TableUpdate(0))
+            Check.Equal(pending, (INT)GetNextModified(0))
+            Check.True(DbSeek(50))
+            Check.Equal(IIF(descending, 2, 1), FoxRecNo())
+            SKIP
+            Check.Equal(IIF(descending, 1, 2), FoxRecNo())
+            SKIP
+            Check.Equal(!descending, Eof())
+            IF descending
+                Check.Equal(3, FoxRecNo())
+            ENDIF
+
+            DbGoTo(pending)
+            Check.Equal(1, TableRevert())
+            Check.True(DbSeek(50))
+            Check.Equal(submitted, FoxRecNo())
+            Check.True(DbSeek(pending * 10))
+            Check.Equal(pending, FoxRecNo())
         }, FALSE)
 
     [Theory, InlineData(FALSE), InlineData(TRUE)];

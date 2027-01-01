@@ -195,8 +195,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             END TRY
 
         INTERNAL METHOD BufferedUniqueKeys(changes AS Dictionary<DWORD,RddKeyData>) AS List<RddKeyData>
-            VAR comparer := Comparer<RddKeyData>.Create({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, 0, 0)})
-            VAR owners := SortedSet<RddKeyData>{comparer}
+            // After a partial TABLEUPDATE, both the CDX and the buffer can own the same key.
+            VAR owners := List<RddKeyData>{}
             SELF:UniqueOwner(NULL, {record, bytes =>
                 IF !changes:ContainsKey(record)
                     VAR item := RddKeyData{SELF:_keySize}{Recno := record}
@@ -213,11 +213,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     owners:Add(IIF(item:Recno == change:Key, item, RddKeyData{0}{Key := item:Key, Recno := change:Key}))
                 ENDIF
             NEXT
-            VAR keys := List<RddKeyData>{owners}
-            IF SELF:Descending
-                keys:Reverse()
-            ENDIF
-            RETURN keys
+            RETURN SELF:SortBufferedKeys(owners)
 
         // Local edits cannot be written into a transaction's shared CDX pages.
         // Reuse the tag encoder, scope comparison and record-number tie breaker.
@@ -236,6 +232,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     keys:Add(item)
                 ENDIF
             NEXT
+            RETURN SELF:SortBufferedKeys(keys)
+
+        PRIVATE METHOD SortBufferedKeys(keys AS List<RddKeyData>) AS List<RddKeyData>
             keys:Sort({a, b => SELF:__Compare(a:Key, b:Key, SELF:_keySize, a:Recno, b:Recno)})
             IF SELF:Descending
                 keys:Reverse()

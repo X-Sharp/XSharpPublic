@@ -55,6 +55,7 @@ INTERNAL SEALED CLASS VfpEdits
     INTERNAL Mode AS INT
     INTERNAL PROPERTY Pessimistic AS LOGIC GET Mode == 2 .OR. Mode == 4
     INTERNAL FirstAppend AS DWORD
+    INTERNAL KeepOrdinal AS LOGIC
     INTERNAL Appended AS DWORD
     INTERNAL NextId AS INT
     INTERNAL Frames AS VfpEditFrame[]
@@ -122,6 +123,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         VAR frame := edits:Frames[level - 1]
         edits:Frames[level - 1] := NULL
         IF rollback .AND. frame != NULL
+            VAR pending := SELF:PendingId
             FOREACH VAR item IN frame:Prior
                 IF item:Value == NULL
                     IF edits:Rows:TryGetValue(item:Key, OUT VAR row) .AND. row:OwnsLock .AND. SELF:_Locks:Contains(item:Key)
@@ -145,6 +147,14 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
                 SELF:_RecNo := frame:Position
                 SELF:_SetEOF(FALSE)
                 SELF:_SetBOF(FALSE)
+            ELSEIF edits:Appended > 0 .AND. edits:Mode >= 4
+                // Follow a surviving edit. A submitted row keeps its physical ordinal
+                // even if the frame temporarily restores another edit into that slot.
+                VAR slot := IIF(pending < 0, SELF:PendingSlot(pending, SELF:_RecNo), 0u)
+                edits:KeepOrdinal := slot == 0
+                IF slot != 0
+                    SELF:_RecNo := slot
+                ENDIF
             ENDIF
             SELF:_BufferValid := FALSE
         ENDIF
@@ -173,6 +183,16 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
         ENDIF
         RETURN
 
+    PRIVATE PROPERTY PendingId AS INT
+        GET
+            IF !SELF:_EoF .AND. SELF:_edits != NULL .AND. SELF:_edits:Appended > 0 .AND. ;
+                    SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. row:Identity < 0
+                RETURN row:Identity
+            ENDIF
+            RETURN 0
+        END GET
+    END PROPERTY
+
     PRIVATE METHOD PendingSlot(identity AS INT64, hint := 0u AS DWORD) AS DWORD
         VAR edits := SELF:_edits
         IF edits != NULL .AND. edits:Appended > 0
@@ -198,7 +218,8 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
             NEXT
             edits:FirstAppend := count + 1
             VAR number := count
-            VAR position := SELF:_RecNo
+            VAR position := IIF(edits:KeepOrdinal, 0u, SELF:_RecNo)
+            edits:KeepOrdinal := FALSE
             FOREACH VAR item IN pending
                 number++
                 SELF:SaveBuffer(number)

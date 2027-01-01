@@ -958,6 +958,54 @@ CLASS BufferingTests
             Check.Equal(2, TableRevert(TRUE))
         }, FALSE)
 
+    [Theory, InlineData(4, -1, FALSE), InlineData(5, -2, FALSE), InlineData(5, -1, TRUE)];
+    METHOD BufferingSharedPartialRollback(mode AS INT, submitted AS INT, reposition AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE pending FREE (id I, qty I)
+            INSERT INTO pending VALUES (1, 10)
+            USE
+            USE pending SHARED ALIAS edits
+            USE pending AGAIN IN 0 SHARED ALIAS writer
+            Check.True(MakeTransactable())
+            Check.True(CursorSetProp("Buffering", mode))
+            INSERT INTO edits VALUES (2, 20)
+            INSERT INTO edits VALUES (3, 30)
+            DbGoTo(submitted)
+            Check.Equal(-1, (INT)GetNextModified(0))
+            DbSelectArea("writer")
+            APPEND BLANK
+            REPLACE id WITH 4, qty WITH 40
+            UNLOCK
+            DbSelectArea("edits")
+            VAR expected := IIF(reposition, -2, -1)
+            BEGIN TRANSACTION
+                BEGIN TRANSACTION
+                    Check.True(TableUpdate(0))
+                    IF reposition
+                        DbGoTo(-2)
+                    ENDIF
+                ROLLBACK
+                Check.Equal(expected, FoxRecNo())
+                Check.Equal(1 - expected, (INT)FieldGet(1))
+            ROLLBACK
+            Check.Equal(expected, FoxRecNo())
+            REPLACE qty WITH 55
+            Check.True(TableUpdate(1))
+            USE IN writer
+            USE
+            USE pending EXCLUSIVE
+            Check.Equal(4, (INT)RecCount())
+            GO 2
+            Check.Equal(40, (INT)FieldGet(2))
+            GO 3
+            Check.Equal(2, (INT)FieldGet(1))
+            Check.Equal(IIF(reposition, 20, 55), (INT)FieldGet(2))
+            GO 4
+            Check.Equal(3, (INT)FieldGet(1))
+            Check.Equal(IIF(reposition, 55, 30), (INT)FieldGet(2))
+        }, FALSE)
+
     [Fact];
     METHOD BufferingRollbackDirtyEntry() AS VOID
         RunInEmbeddedSqlScope({ =>

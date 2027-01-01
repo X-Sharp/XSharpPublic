@@ -684,10 +684,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
     INTERNAL METHOD _CaptureReplaySnapshot() AS VfpReplayRecordSnapshot
         VAR snap := VfpReplayRecordSnapshot{}
         snap:RecNo := SELF:_RecNo
-        IF !SELF:_EoF .AND. SELF:_edits != NULL .AND. SELF:_edits:Appended > 0 .AND. ;
-                SELF:_edits:Rows:TryGetValue(SELF:_RecNo, OUT VAR row) .AND. row:Identity < 0
-            snap:PendingId := row:Identity
-        ENDIF
+        snap:PendingId := SELF:PendingId
         snap:BufferValid := SELF:_BufferValid
         snap:EoF := SELF:EoF
         snap:BoF := SELF:BoF

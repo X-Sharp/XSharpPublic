@@ -155,6 +155,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 INDEX ON Id TAG lookup
                 INDEX ON Name TAG lookup OF names.cdx DESCENDING UNIQUE
                 USE (DBF()) AGAIN IN 0 ALIAS tagreader NOUPDATE
+                DbSelectArea("tagreader")
                 Assert.Equal(2, ATagInfo(aTags))
                 Assert.Equal("ID", (STRING)aTags[1, 3])
                 Assert.Equal("REGULAR", (STRING)aTags[1, 2])

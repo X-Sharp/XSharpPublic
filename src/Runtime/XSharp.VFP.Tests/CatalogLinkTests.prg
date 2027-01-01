@@ -30,6 +30,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 VAR message := rules:GetValue<STRING>(DatabasePropertyType.RuleText)
                 XunitAssert.Contains("positive", message)
                 USE (tablePath) AGAIN IN 0 ALIAS firstreader NOUPDATE
+                DbSelectArea("firstreader")
                 VAR first := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
                 XunitAssert.True(first:HasWriteRules)
                 XunitAssert.NotSame(rules, first:RecordRuleProperties)
@@ -39,6 +40,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 XunitAssert.Equal(message, rules:GetValue<STRING>(DatabasePropertyType.RuleText))
                 XunitAssert.True(DbCloseArea("guarded"))
                 USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                DbSelectArea("secondreader")
                 VAR second := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
                 XunitAssert.True(second:HasWriteRules)
                 XunitAssert.NotSame(first:RecordRuleProperties, second:RecordRuleProperties)
@@ -55,6 +57,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     source:RecordRuleProperties := DatabasePropertyCollection{}
                 ENDIF
                 USE (DBF()) AGAIN IN 0 ALIAS plainreader NOUPDATE
+                DbSelectArea("plainreader")
                 VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
                 XunitAssert.False(reader:HasWriteRules)
                 IF emptyProperties
@@ -81,6 +84,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 VAR physicalName := source:GetField(3):Name
                 VAR catalog := source:DbcName
                 USE (tablePath) AGAIN IN 0 ALIAS stockreader NOUPDATE
+                DbSelectArea("stockreader")
                 XunitAssert.True(DbCloseArea("original"))
                 VAR reader := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
                 XunitAssert.True(IsTransactable())
@@ -123,6 +127,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 VAR areas := RuntimeState.Workareas
                 VAR writer := areas:CurrentWorkarea
                 USE (tablePath) AGAIN IN 0 ALIAS childcopy NOUPDATE
+                DbSelectArea("childcopy")
                 VAR reader := areas:CurrentWorkarea
                 // Alias dictionary order varies. Put the reader first for RI lookups.
                 IF Object.ReferenceEquals(writer, DbTableFileSwap.FindOpenTable(tablePath))

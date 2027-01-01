@@ -927,6 +927,7 @@ PUBLIC CLASS SqlSafetyTests
                     Check.True(OrdListAdd(amountPath))
                 ENDIF
                 USE (tablePath) AGAIN IN 0 ALIAS oldchain NOUPDATE
+                DbSelectArea("oldchain")
                 VAR reader := RuntimeState.Workareas:CurrentWorkarea
                 Check.True(IsTransactable())
                 Check.True(IsReadOnly())

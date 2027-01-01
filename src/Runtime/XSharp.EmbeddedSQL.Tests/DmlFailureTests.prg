@@ -138,6 +138,7 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
                     IF mode == "reader"
                         XunitAssert.True(MakeTransactable())
                         USE (tablePath) AGAIN IN 0 ALIAS destrows NOUPDATE
+                        DbSelectArea("destrows")
                         XunitAssert.True(IsTransactable())
                     ELSE
                         USE IN writer

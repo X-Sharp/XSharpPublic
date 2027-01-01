@@ -640,6 +640,23 @@ FUNCTION DbSortFox(cTargetFile, acFields, cbForCondition, cbWhileCondition, nNex
     // - NoData
     // - ConnString
 
+/// <exclude />
+FUNCTION __VfpUseArea(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
+        lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection, cbIndexes, cbOrder) AS LOGIC CLIPPER
+    // Older compiled USE commands apply ORDER themselves after DbUseAreaFox returns.
+    VAR previous := RuntimeState.Workareas:CurrentWorkareaNO
+    TRY
+        VAR opened := DbUseAreaFox(_Args())
+        IF opened .AND. !IsNil(cbOrder)
+            Eval(cbOrder)
+        ENDIF
+        RETURN opened
+    FINALLY
+        IF !IsNil(uArea)
+            RuntimeState.Workareas:CurrentWorkareaNO := previous
+        ENDIF
+    END TRY
+
 /// <include file="VFPRuntimeDocs.xml" path="Runtimefunctions/dbuseareafox/*" />
 FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
         lOnline, lAdmin, lAgain, lNoData, lNoRequery, nDataSession, uConnection, cbIndexes) AS LOGIC CLIPPER
@@ -662,7 +679,9 @@ FUNCTION DbUseAreaFox(uArea, cDataFile, cAlias, lShared, lReadOnly, ;
                 source := wa
             ELSE
                 lShared := wa:Shared
-                lReadOnly := wa:ReadOnly
+                IF wa:ReadOnly
+                    lReadOnly := TRUE
+                ENDIF
             ENDIF
         ENDIF
     ENDIF

@@ -19,6 +19,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             TRY
                 Check.True(DbCreate(dbfPath, {{"ID", "N", 5, 0}}, "DBFCDX"))
                 USE (dbfPath) IN 0 ALIAS drivercheck
+                DbSelectArea("drivercheck")
                 Check.Equal("DBFCDX", RddName())
             FINALLY
                 IF Used("drivercheck")
@@ -28,6 +29,86 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 RddSetDefault(previousDriver)
                 File.Delete(dbfPath)
             END TRY
+
+        [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD SharedAgain(sourceReadOnly AS LOGIC, noUpdate AS LOGIC) AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE edits FREE (id I, qty I)
+                INSERT INTO edits VALUES (1, 11)
+                DbCloseArea()
+                IF sourceReadOnly
+                    USE edits SHARED NOUPDATE
+                ELSE
+                    USE edits SHARED
+                ENDIF
+                SET MULTILOCKS ON
+                Check.True(CursorSetProp("Buffering", 5))
+                IF noUpdate
+                    USE edits AGAIN IN 0 SHARED ALIAS other NOUPDATE
+                ELSE
+                    USE edits AGAIN IN 0 SHARED ALIAS other
+                ENDIF
+                Check.Equal("EDITS", Alias())
+                Check.Equal(5, (INT)CursorGetProp("Buffering"))
+                Check.Equal(sourceReadOnly, IsReadOnly())
+                Check.Equal(sourceReadOnly .OR. noUpdate, IsReadOnly("other"))
+                IF !sourceReadOnly
+                    REPLACE qty WITH 99
+                    Check.Equal(1, TableRevert(TRUE))
+                ENDIF
+                DbSelectArea("other")
+                Check.False(IsExclusive())
+                IF sourceReadOnly .OR. noUpdate
+                    Check.ThrowsAny<Error>((Action){ => FieldPut(2, 88) })
+                    Check.ThrowsAny<Error>({ =>
+                        UPDATE other SET qty = 88 WHERE id = 1
+                    })
+                ENDIF
+                Check.Equal(11, (INT)FieldGet(2))
+                DbCloseArea()
+                DbCloseArea("edits")
+                USE edits EXCLUSIVE
+                Check.Equal(11, (INT)FieldGet(2))
+            }, FALSE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD UseInKeepsSelection() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                CREATE TABLE indexedrows FREE (id I)
+                INDEX ON id TAG byid
+                DbCloseArea()
+                CREATE CURSOR caller (id I)
+                VAR source := RuntimeState.Workareas:CurrentWorkarea
+                USE indexedrows IN 8 SHARED NOUPDATE ORDER TAG byid DESCENDING
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                DbSelectArea("indexedrows")
+                Check.Equal(8, (INT)VoDbGetSelect())
+                Check.True(IsReadOnly())
+                Check.Equal("BYID", (STRING)OrdName())
+                Check.True(OrdDescend("byid"))
+                DbCloseArea()
+                DbSelectArea("caller")
+                Check.ThrowsAny<Error>({ =>
+                    USE missing IN 8 SHARED
+                })
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                Check.ThrowsAny<Error>({ =>
+                    USE indexedrows IN 0 SHARED ORDER TAG (FailingOrder())
+                })
+                Check.Same(source, RuntimeState.Workareas:CurrentWorkarea)
+                DbCloseArea("indexedrows")
+
+                // The original command set the order after this call returned.
+                Check.True(DbUseAreaFox(0, "indexedrows", "LEGACY", TRUE, FALSE, FALSE, FALSE, ;
+                    FALSE, FALSE, FALSE, NIL, NIL, NIL))
+                Check.Equal("LEGACY", Alias())
+            }, FALSE)
+            RETURN
+
+        PRIVATE STATIC METHOD FailingOrder() AS STRING
+            Check.Equal("INDEXEDROWS", Alias())
+            THROW Error{"Injected ORDER failure"}
 
         [Theory, InlineData(TRUE, TRUE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(FALSE, FALSE)];
         PUBLIC METHOD IndependentReaders(writable AS LOGIC, withMemo AS LOGIC) AS VOID
@@ -50,7 +131,8 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbSetFilter("id = 2")
                 DbGoTop()
                 USE (path) AGAIN IN 0 ALIAS firstreader NOUPDATE
-                Check.NotEqual(originalArea, VoDbGetSelect())
+                Check.Equal(originalArea, VoDbGetSelect())
+                DbSelectArea("firstreader")
                 Check.True(IsExclusive())
                 Check.True(IsReadOnly())
                 Check.Equal(!writable, IsReadOnly("original"))
@@ -62,6 +144,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.True(String.IsNullOrEmpty(DbFilter()))
                 DbSetFilter("id = 1")
                 USE (path) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                DbSelectArea("secondreader")
                 DbGoBottom()
                 Check.Equal(2, (INT)FieldGet(1))
                 Check.False(File.Exists(path))
@@ -86,6 +169,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.Equal("one", ((STRING)FieldGet(2)):TrimEnd())
                 DbCloseArea("secondreader")
                 USE (path) AGAIN IN 0 ALIAS thirdreader NOUPDATE
+                DbSelectArea("thirdreader")
                 DbGoBottom()
                 Check.Equal(2, (INT)FieldGet(1))
                 Check.Equal(IIF(writable, "changed", "two"), ((STRING)FieldGet(2)):TrimEnd())
@@ -127,6 +211,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.Equal(3, (INT)FieldGet(1))
 
                 USE (path) AGAIN IN 0 ALIAS firstreader NOUPDATE
+                DbSelectArea("firstreader")
                 Check.True(IsReadOnly())
                 Check.Equal(2, (INT)OrdCount())
                 Check.Equal(0, (INT)OrdNumber())
@@ -136,6 +221,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbGoTop()
                 Check.Equal(1, (INT)FieldGet(1))
                 USE (path) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                DbSelectArea("secondreader")
                 SET ORDER TO TAG bycode
                 Check.False(DbSeek("ALPHA"))
                 Check.True(DbSeek("BETA"))
@@ -170,6 +256,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbGoTop()
                 Check.Equal(3, (INT)FieldGet(1))
                 USE (path) AGAIN IN 0 ALIAS thirdreader NOUPDATE
+                DbSelectArea("thirdreader")
                 Check.Equal(0, (INT)OrdNumber())
                 Check.True(Seek(3, "thirdreader", "byid"))
                 Check.Equal(IIF(writable, "gamma", "beta"), ((STRING)FieldGet(2)):TrimEnd())
@@ -196,6 +283,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.Equal(count, BagCount())
 
                 USE (tablePath) AGAIN IN 0 ALIAS firstreader NOUPDATE INDEX NUMBERS, (codePath), weights.cdx
+                DbSelectArea("firstreader")
                 Check.Equal(count, BagCount())
                 Check.Equal(0, (INT)OrdNumber())
                 Check.Equal(2, (INT)FieldGet(1))
@@ -203,6 +291,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.True(DbSeek(1))
 
                 USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE INDEX numbers, codes, weights ORDER TAG lookup OF codes
+                DbSelectArea("secondreader")
                 Check.Equal(count - 1, (INT)OrdNumber())
                 Check.True(DbSeek("beta"))
                 Check.Equal(2, (INT)FieldGet(1))
@@ -234,6 +323,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 INDEX ON id TAG byid OF (indexPath)
                 VAR tablePath := DBF()
                 USE (tablePath) AGAIN IN 0 ALIAS reader NOUPDATE INDEX (indexPath) ORDER TAG byid
+                DbSelectArea("reader")
                 SET INDEX TO
                 Check.NotNull(RuntimeState.LastRddError)
                 RuntimeState.LastRddError := NULL
@@ -282,6 +372,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.Equal(3, BagCount())
                 Check.Equal("PLUSTWO", (STRING)OrdName())
                 USE original AGAIN IN 0 ALIAS reader NOUPDATE INDEX extraone, extratwo
+                DbSelectArea("reader")
                 Check.Equal(0, (INT)OrdNumber())
                 Check.Equal(3, BagCount())
             }, FALSE)
@@ -295,6 +386,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 DbAppend()
                 FieldPut(1, 11)
                 USE regular AGAIN IN 0 ALIAS firstreader NOUPDATE
+                DbSelectArea("firstreader")
                 Check.Equal(driver, RddName())
                 Check.True(IsExclusive())
                 Check.True(IsReadOnly())
@@ -304,6 +396,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 FieldPut(1, 22)
                 DbCloseArea()
                 USE (tablePath) AGAIN IN 0 NOUPDATE
+                DbSelectArea("regular")
                 Check.Equal(driver, RddName())
                 Check.True(IsReadOnly())
                 Check.Equal(22, (INT)FieldGet(1))
@@ -312,6 +405,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.True(File.Exists(tablePath))
                 Check.True(DbUseArea(TRUE, driver, tablePath, "regular", FALSE, TRUE))
                 USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                DbSelectArea("secondreader")
                 Check.True(IsReadOnly("regular"))
                 Check.True(IsReadOnly())
                 Check.Equal(22, (INT)FieldGet(1))
@@ -328,6 +422,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
             INDEX ON id TAG byid
             VAR tablePath := DBF()
             USE (tablePath) AGAIN IN 0 ALIAS firstreader NOUPDATE
+            DbSelectArea("firstreader")
             Check.False(IsTransactable())
             Check.True(MakeTransactable())
             Check.True(IsTransactable())
@@ -351,6 +446,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                     FieldPut(2, "staged")
                     Check.True(DbCloseArea("original"))
                     USE (tablePath) AGAIN IN 0 ALIAS secondreader NOUPDATE
+                    DbSelectArea("secondreader")
                     Check.True(IsExclusive())
                     Check.True(IsReadOnly())
                     Check.True(IsTransactable())
@@ -442,6 +538,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
                 Check.True(DbUseArea(TRUE, "DBFVFP", path, "shared_rows", TRUE, FALSE))
                 RuntimeState.Workareas:CurrentWorkarea:Info(DBI_ISTEMPORARY, TRUE)
                 USE (path) AGAIN IN 0 ALIAS otherrows
+                DbSelectArea("otherrows")
                 Check.False(IsExclusive())
                 Check.False(IsReadOnly())
                 DbCloseArea()

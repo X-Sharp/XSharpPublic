@@ -67,13 +67,12 @@
 [P2][BUFFERING] Support CursorAdapter update commands, callbacks and batch submission.
 [P2][BUFFERING] Extend AERROR() to multirow diagnostics and provider-specific error details.
 [P2][BUFFERING] Verify DBC trigger execution order and GETNEXTMODIFIED() trigger suppression beyond built-in rules.
-[P2][BUFFERING] Verify UNIQUE key ownership when pending and stored duplicates compete after partial TABLEUPDATE or TABLEREVERT.
 [P2][BUFFERING] Snapshot Refresh and remaining local cursor defaults at open and verify isolation across aliases.
-[P2][BUFFERING] Verify CURSORSETPROP session bounds, value types, resets and missing-alias errors against VFP.
-[P2][BUFFERING] Isolate SET AUTOINCERROR when switching between FoxPro data sessions on the same thread.
+[P2][BUFFERING] Match CURSORSETPROP session value validation and resets (1469) and missing-alias errors (52).
+[P2][BUFFERING] Match AutoIncError coercion for nonlogical session defaults and newly opened aliases.
 [P2][SQL] Support explicit-target DELETE alias FROM ... JOIN while retaining the legacy DELETE target JOIN syntax check.
-[P2][BUFFERING] Verify buffered traversal when CDX scopes change during a scan.
-[P2][BUFFERING] Verify buffered bulk commands, raw record writes and memo imports against VFP.
+[P2][BUFFERING] Verify raw record writes and direct memo file imports against VFP.
+[P2][RDD] Limit the X# APPEND FROM ... RECORD n extension to one row. Workarea.Trans also uses n as the row count. VFP rejects the clause (36).
 [P2][BUFFERING] Measure shared append overhead with MULTILOCKS ON and many open aliases before adding a pending-append lookup.
 [P2][BUFFERING] Measure large SELECT snapshots and evaluate shared submitted readers with per-source edits.
 [P2][BUFFERING] Merge sparse buffered key changes with CDX traversal for large ordered tables.

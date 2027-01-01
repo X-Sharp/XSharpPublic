@@ -1084,7 +1084,7 @@ BEGIN NAMESPACE XSharp.RDD
                         result := SELF:Skip(1) .OR. SELF:EoF
                     ENDIF
                 ENDDO
-                IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (result .OR. transferred > 0)
+                IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (result .OR. transferred > 0 .OR. info:SourceFields != NULL)
                     RuntimeState.Tally := transferred
                 ENDIF
                 RETURN result
@@ -1095,7 +1095,7 @@ BEGIN NAMESPACE XSharp.RDD
                 LOCAL result AS LOGIC
                 LOCAL oValue AS OBJECT
                 oDest := info:Destination
-                IF oDest IS IVfpBufferedDml VAR edits .AND. edits:BufferMode > 1 .AND. oDest IS IVfpValidatedAppend VAR staged
+                IF oDest IS IVfpBufferedDml VAR edits .AND. (edits:BufferMode > 1 .OR. info:SourceFields != NULL) .AND. oDest IS IVfpValidatedAppend VAR staged
                     RETURN SELF:TransferBufferedRow(info, edits, staged)
                 ENDIF
                 IF !oDest:Append(TRUE)
@@ -1127,22 +1127,31 @@ BEGIN NAMESPACE XSharp.RDD
             PRIVATE METHOD TransferBufferedRow(info AS DbTransInfo, buffer AS IVfpBufferedDml, staged AS IVfpValidatedAppend) AS LOGIC
                 VAR dest := info:Destination
                 IF info:SourceFields == NULL
-                    info:SourceFields := INT[]{dest:FieldCount + 1}
-                    FOR VAR i := 0 TO info:ItemCount - 1
-                        VAR item := info:Items[i]
-                        info:SourceFields[item:Destination] := item:Source
-                    NEXT
+                    info:MapFields(FALSE)
                 ENDIF
                 VAR fields := info:SourceFields
-                IF !staged:AppendValidatedValues({ pos => fields[pos] != 0 }, { pos => SELF:GetValue(fields[pos]) })
+                IF !staged:AppendValidatedValues({ pos => fields[pos] != 0 .AND. fields[pos] <= info:SuppliedColumns }, ;
+                        { pos => IIF(info:ConvertValue == NULL, SELF:GetValue(fields[pos]), ;
+                            info:ConvertValue(dest:GetField(pos), SELF:GetValue(fields[pos]), SELF:GetField(fields[pos]))) })
+                    // A rejected value can fail before the driver creates a provisional row.
+                    IF info:ConvertValue != NULL .AND. RuntimeState.LastRddError IS Error VAR error .AND. error:SubCode == 1581u
+                        dest:GoTo(0)
+                        RuntimeState.LastRddError := error
+                    ENDIF
                     RETURN FALSE
                 ENDIF
                 LOCAL accepted := FALSE AS LOGIC
                 TRY
-                    accepted := (!SELF:Deleted .OR. dest:Delete()) .AND. buffer:PrepareBufferedWrite()
-                    RETURN accepted
+                    IF SELF:Deleted
+                        // A copied deletion marker is part of the initial image, not a local edit.
+                        IF !dest:Delete() .OR. (info:ConvertValue != NULL .AND. buffer:BufferMode > 1 .AND. buffer:FieldState(0, 3) == 0)
+                            RETURN FALSE
+                        ENDIF
+                    ENDIF
+                    accepted := buffer:PrepareBufferedWrite()
+                    RETURN accepted .AND. (buffer:BufferMode > 1 .OR. !dest:Shared .OR. dest:UnLock(dest:RecNo))
                 FINALLY
-                    IF !accepted .AND. buffer:FieldState(0, 0) >= 3
+                    IF !accepted .AND. buffer:BufferMode > 1 .AND. buffer:FieldState(0, 0) >= 3
                         VAR failure := RuntimeState.LastRddError
                         buffer:RevertRows(FALSE)
                         RuntimeState.LastRddError := failure

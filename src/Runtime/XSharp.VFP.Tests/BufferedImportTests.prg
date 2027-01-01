@@ -61,6 +61,136 @@ CLASS BufferedImportTests
             CheckRow(2, "def")
         }, FALSE)
 
+    PRIVATE STATIC METHOD ReopenSink(mode AS INT) AS VOID
+        IF mode > 1
+            Check.True(TableUpdate(1))
+        ENDIF
+        USE
+        USE sink EXCLUSIVE
+
+    [Theory, InlineData(1, FALSE), InlineData(1, TRUE), InlineData(3, FALSE), ;
+        InlineData(3, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
+    METHOD AppendFromDbfAutoIncrement(mode AS INT, generated AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            IF generated
+                CREATE TABLE feeder FREE (id I AUTOINC NEXTVALUE 87, qty I)
+                INSERT INTO feeder (qty) VALUES (111)
+            ELSE
+                CREATE TABLE feeder FREE (id I, qty I)
+                INSERT INTO feeder VALUES (87, 111)
+            ENDIF
+            USE
+            CREATE TABLE sink FREE (id I AUTOINC NEXTVALUE 40 STEP 2, qty I)
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.True(CursorSetProp("AutoIncError", TRUE))
+            _TALLY := 8
+            Check.Equal(2088u, Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM feeder FOR .F.
+            }):SubCode)
+            Check.Equal(2088u, Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM feeder
+            }):SubCode)
+            Check.Equal(8, (INT)_TALLY)
+            Check.Equal(0, (INT)RecCount())
+            APPEND FROM feeder FIELDS qty
+            Check.Equal(1, (INT)_TALLY)
+            Check.Equal(40, (INT)FieldGet(1))
+            Check.Equal(111, (INT)FieldGet(2))
+            Check.True(CursorSetProp("AutoIncError", FALSE))
+            APPEND FROM feeder
+            Check.Equal(1, (INT)_TALLY)
+            ReopenSink(mode)
+            Check.Equal(2, (INT)RecCount())
+            GO 2
+            Check.Equal(42, (INT)FieldGet(1))
+            Check.Equal(111, (INT)FieldGet(2))
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD AppendFromDbfConversions(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE feeder FREE (id I NOT NULL, qty N(8,2))
+            INSERT INTO feeder VALUES (111, 12.99)
+            INSERT INTO feeder VALUES (222, -14.75)
+            USE
+            CREATE DATABASE importdata
+            CREATE TABLE sink (id I NULL, qty I, extra I DEFAULT 72)
+            Check.True(CursorSetProp("Buffering", mode))
+            APPEND FROM feeder
+            Check.Equal(2, (INT)_TALLY)
+            ReopenSink(mode)
+            Check.Equal(2, (INT)RecCount())
+            FOR VAR row := 1 TO 2
+                DbGoTo(row)
+                Check.Equal(111 * row, (INT)FieldGet(1))
+                Check.Equal(IIF(row == 1, 12, -14), (INT)FieldGet(2))
+                Check.Equal(72, (INT)FieldGet(3))
+            NEXT
+        }, FALSE)
+
+    [Theory, InlineData(1), InlineData(3), InlineData(5)];
+    METHOD AppendFromDbfRequiredColumn(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE feeder FREE (id I NULL)
+            INSERT INTO feeder VALUES (111)
+            INSERT INTO feeder VALUES (.NULL.)
+            USE
+            CREATE TABLE sink FREE (id I NOT NULL)
+            Check.True(CursorSetProp("Buffering", mode))
+            Check.Equal(1581u, Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM feeder
+            }):SubCode)
+            Check.Equal(1, (INT)_TALLY)
+            Check.True(Eof())
+            Check.Equal(2, FoxRecNo())
+            ReopenSink(mode)
+            Check.Equal(1, (INT)RecCount())
+            Check.Equal(111, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Fact];
+    METHOD AppendFromDbfDeletedRow() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            SET DELETED OFF
+            CREATE TABLE feeder FREE (id I, qty I)
+            INSERT INTO feeder VALUES (11, 111)
+            INSERT INTO feeder VALUES (22, 222)
+            DELETE
+            USE
+            CREATE TABLE sink FREE (id I, qty I)
+            Check.True(CursorSetProp("Buffering", 5))
+            APPEND FROM feeder
+            Check.Equal(2, (INT)_TALLY)
+            Check.True(Deleted())
+            Check.Equal("344", (STRING)GetFldState(-1))
+            ReopenSink(5)
+            Check.False(Deleted())
+            GO 2
+            Check.True(Deleted())
+            Check.Equal(22, (INT)FieldGet(1))
+        }, FALSE)
+
+    [Theory, InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
+    METHOD AppendFromDbfMissingFile(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sink FREE (id I)
+            INSERT INTO sink VALUES (1)
+            Check.True(CursorSetProp("Buffering", mode))
+            REPLACE id WITH 2
+            _TALLY := 8
+            Check.ThrowsAny<Error>((Action){ =>
+                APPEND FROM missing
+            })
+            Check.Equal(8, (INT)_TALLY)
+            Check.Equal(IIF(mode < 4, 0, 1), TableRevert(TRUE))
+            Check.Equal(IIF(mode < 4, 2, 1), (INT)FieldGet(1))
+        }, FALSE)
+
     [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5)];
     METHOD AppendFromCsv(mode AS INT) AS VOID
         RunInEmbeddedSqlScope({ =>
@@ -114,6 +244,12 @@ CLASS BufferedImportTests
             Check.Equal(2, FoxRecNo())
             TRY
                 Check.Equal(8, (INT)_TALLY)
+                IF !csv
+                    Check.Equal(1884u, Check.ThrowsAny<Error>((Action){ =>
+                        APPEND FROM feeder FOR .F.
+                    }):SubCode)
+                    Check.Equal(8, (INT)_TALLY)
+                ENDIF
                 LOCAL ARRAY values[2]
                 values[1] := 7
                 values[2] := "new"

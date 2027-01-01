@@ -76,10 +76,13 @@ FUNCTION __DBFLEDIT(aStruct AS ARRAY, aFields AS ARRAY, aList AS ARRAY ) AS ARRA
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbapp/*" />
 FUNCTION DbApp(cSourceFile, acFields, cbForCondition, cbWhileCondition,nNext, nRecord, lRest,cDriver, acRDDs)     AS LOGIC CLIPPER
+    RETURN __DbApp(cSourceFile, acFields, cbForCondition, cbWhileCondition, nNext, nRecord, lRest, cDriver, acRDDs, NULL)
+
+INTERNAL FUNCTION __DbApp(cSourceFile AS USUAL, acFields AS USUAL, cbForCondition AS USUAL, cbWhileCondition AS USUAL, ;
+        nNext AS USUAL, nRecord AS USUAL, lRest AS USUAL, cDriver AS USUAL, acRDDs AS USUAL, ;
+        convertValue AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>) AS LOGIC
     LOCAL siFrom        AS DWORD
     LOCAL siTo          AS DWORD
-    LOCAL n, i          AS DWORD
-    LOCAL aMatch		AS ARRAY
     LOCAL lRetCode      AS LOGIC
     LOCAL lAnsi         AS LOGIC
 
@@ -89,14 +92,14 @@ FUNCTION DbApp(cSourceFile, acFields, cbForCondition, cbWhileCondition,nNext, nR
     siTo := VoDbGetSelect()
     TRY
         IF !Used()
-            THROW VoDb.DbCmdError(__FUNCTION__)
+            THROW VoDb.DbCmdError("DbApp")
         ENDIF
         IF !IsArray(acFields)
             acFields := {}
         ENDIF
         VAR aStruct := VoDb.FieldList(DbStruct(), acFields, NULL_ARRAY)
         IF Empty( aStruct)
-            THROW VoDb.ParamError(__FUNCTION__, ARRAY, 2, nameof(acFields))
+            THROW VoDb.ParamError("DbApp", ARRAY, 2, nameof(acFields))
         ENDIF
 
         IF !DbUseArea(TRUE, cDriver, cSourceFile, __UniqueAlias(cSourceFile), TRUE, TRUE,/*aStru*/,/*cDelim*/, acRDDs)
@@ -104,26 +107,31 @@ FUNCTION DbApp(cSourceFile, acFields, cbForCondition, cbWhileCondition,nNext, nR
         ENDIF
         siFrom := VoDbGetSelect()
 
-        acFields := {}
-
-        n := FCount()
-        aMatch := DbStruct()
-
-        FOR i := 1 TO n
-            AAdd(acFields, FieldName(i))
-        NEXT
+        IF convertValue == NULL
+            acFields := {}
+            VAR aMatch := DbStruct()
+            VAR count := FCount()
+            FOR VAR i := 1u TO count
+                AAdd(acFields, FieldName(i))
+            NEXT
+            aStruct := VoDb.FieldList(aStruct, acFields, aMatch)
+        ENDIF
 
         IF ( !lAnsi ) .AND. ( DbInfo(DBI_ISANSI) )
             SetAnsi(.T.)
         ENDIF
 
-        aStruct := VoDb.FieldList(aStruct, acFields, aMatch)
-        IF !Empty(aStruct)
+        IF convertValue != NULL
+            // BuildTrans matches names. VFP converts the values even when the field declarations differ.
+            lRetCode := _DbThrowErrorOnFailure("DbTrans", VoDb.Trans(siTo, VoDb.AllocFieldNames(aStruct), ;
+                VoDb.ValidBlock(cbForCondition), VoDb.ValidBlock(cbWhileCondition), nNext, nRecord, ;
+                !lRest:IsNil .AND. (LOGIC)lRest, convertValue))
+        ELSEIF !Empty(aStruct)
             lRetCode := DbTrans(siTo, aStruct, cbForCondition, cbWhileCondition, nNext, nRecord, lRest)
         ENDIF
 
     CATCH e AS Error
-        e:FuncSym := __FUNCTION__
+        e:FuncSym := "DbApp"
         THROW Error{e}
     FINALLY
         __CloseAppendSource(siFrom, siTo, lAnsi)
@@ -162,6 +170,17 @@ FUNCTION DbAppDelim(cSourceFile, cDelim, acFields, cbForCondition, cbWhileCondit
             acFields := {}
         ENDIF
         VAR aStruct := VoDb.FieldList(DbStruct(), acFields, NULL_ARRAY)
+        VAR target := RuntimeState.Workareas:CurrentWorkarea
+        IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. RuntimeState.DelimRDD == "CSV" .AND. target IS XSharp.RDD.IVfpBufferedDml
+            // Text records have no placeholders for memo columns.
+            LOCAL columns := {} AS ARRAY
+            FOREACH field AS ARRAY IN aStruct
+                IF !target:GetField(target:FieldIndex(field[DBS_NAME])):IsMemo
+                    AAdd(columns, field)
+                ENDIF
+            NEXT
+            aStruct := columns
+        ENDIF
         IF Empty( aStruct)
             THROW VoDb.ParamError(__FUNCTION__, ARRAY, 3, nameof(acFields))
         ENDIF

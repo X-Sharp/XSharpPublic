@@ -1576,11 +1576,22 @@ CLASS XSharp.CoreDb
         RETURN (INT) ret
     /// <include file="XSharp.Core.Docs.xml" path="doc/CoreDb.Trans/*" />
     STATIC METHOD Trans(nDest AS DWORD,fldNames AS _FieldNames,uCobFor AS ICodeblock,uCobWhile AS ICodeblock, nNext AS OBJECT,nRecno AS OBJECT,lRest AS LOGIC) AS LOGIC
+        RETURN Trans(nDest, fldNames, uCobFor, uCobWhile, nNext, nRecno, lRest, NULL)
+
+    INTERNAL STATIC METHOD Trans(nDest AS DWORD, fldNames AS _FieldNames, uCobFor AS ICodeblock, uCobWhile AS ICodeblock, ;
+            nNext AS OBJECT, nRecno AS OBJECT, lRest AS LOGIC, convertValue AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>) AS LOGIC
         RETURN CoreDb.Do ({ =>
         LOCAL oRdd := CoreDb.CWA(__FUNCTION__) AS IRdd
-        LOCAL info AS DbTransInfo
-        info := DbTransInfo{fldNames:FieldCount}
+        VAR info := DbTransInfo{fldNames:FieldCount}
         CoreDb.TransSetInfo(oRdd, info, __FUNCTION__, nDest, fldNames, uCobFor, uCobWhile, nNext, nRecno, lRest)
+        IF convertValue != NULL
+            info:ConvertValue := convertValue
+            info:MapFields(FALSE)
+            // DBF imports reject a supplied generated key even when FOR rejects every row.
+            IF info:Destination IS IVfpAutoIncrement VAR generated .AND. !generated:CheckAutoIncrement({ pos => info:SourceFields[pos] != 0 })
+                RETURN FALSE
+            ENDIF
+        ENDIF
         BEFOREBULK
         VAR result := oRdd:Trans( info )
         AFTERBULK

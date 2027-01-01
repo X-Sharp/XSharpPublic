@@ -432,6 +432,18 @@ END STRUCTURE
 /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo/*" />
 CLASS DbTransInfo
     INTERNAL SourceFields AS INT[]
+    INTERNAL SuppliedColumns := Int32.MaxValue AS INT
+    INTERNAL ConvertValue AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
+
+    INTERNAL METHOD MapFields(skipGenerated AS LOGIC) AS VOID
+        SELF:SourceFields := INT[]{SELF:Destination:FieldCount + 1}
+        FOR VAR i := 0 TO SELF:ItemCount - 1
+            VAR item := SELF:Items[i]
+            IF !skipGenerated .OR. !SELF:Destination:GetField(item:Destination):IsAutoIncrement
+                SELF:SourceFields[item:Destination] := item:Source
+            ENDIF
+        NEXT
+
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo.Scope/*" />
 	PUBLIC Scope		AS DbScopeInfo
  /// <include file="XSharp.Core.Docs.xml" path="doc/DbTransInfo.Source/*" />

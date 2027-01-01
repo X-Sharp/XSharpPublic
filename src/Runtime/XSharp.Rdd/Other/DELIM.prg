@@ -1,4 +1,4 @@
-//
+﻿//
 // Copyright (c) XSharp B.V.  All Rights Reserved.
 // Licensed under the Apache License, Version 2.0.
 // See License.txt in the project root for license information.
@@ -39,6 +39,8 @@ BEGIN NAMESPACE XSharp.RDD
     CLASS DELIM INHERIT TEXTRDD
         PROTECT _oSb as StringBuilder
         PROTECT _lHasHeader as LOGIC
+        PRIVATE _csvReader AS System.IO.StreamReader
+        PRIVATE _suppliedColumns AS INT
         CONSTRUCTOR
             SUPER()
             _oSb := StringBuilder{}
@@ -52,40 +54,57 @@ BEGIN NAMESPACE XSharp.RDD
             IF _BufferValid .OR. SELF:EoF
                 return true
             endif
-            var cLine    := FReadLine(SELF:_hFile, 4096)
+            VAR foxCsv := SELF:_csvReader != NULL
+            VAR cLine := IIF(foxCsv, SELF:_csvReader:ReadLine(), FReadLine(SELF:_hFile, 4096))
+            IF foxCsv .AND. (cLine == NULL .OR. SELF:_Recno > SELF:_Reccount)
+                SELF:EoF := TRUE
+                RETURN FALSE
+            ENDIF
+            IF foxCsv .AND. SELF:_Recno == SELF:_Reccount .AND. cLine:Length > 0 .AND. cLine[cLine:Length - 1] == (CHAR)26
+                cLine := cLine:Substring(0, cLine:Length - 1)
+            ENDIF
             var inString := FALSE
             VAR cFieldDelim     := SELF:FieldSeparator[0]
             VAR cStringDelim    := SELF:StringDelimiter[0]
             var nIndex   := 0
-            var newField := FALSE
-            local oValue as OBJECT
             _oSb:Clear()
             // now parse the line
             foreach var c in cLine
                 IF c == cStringDelim
                     inString := ! inString
                 ELSEIF c == cFieldDelim .AND. ! inString
-                    newField := TRUE
+                    SELF:ReadField(nIndex)
+                    nIndex += 1
+                    IF foxCsv .AND. nIndex == SELF:_Fields:Length
+                        EXIT
+                    ENDIF
                 else
                     _oSb:Append(c)
                 endif
-                if newField
-                    oValue := SELF:_getFieldValue(_Fields[nIndex], _oSb:ToString())
-                    SELF:_fieldData [nIndex] := oValue
-                    newField := FALSE
-                    _oSb:Clear()
-                    nIndex += 1
-                endif
             next
-            oValue := SELF:_getFieldValue(_Fields[nIndex], _oSb:ToString())
-            SELF:_fieldData [nIndex] := oValue
-            nIndex += 1
-            if nIndex < SELF:_Fields:Length
+            // VFP assigns empty cells between separators and preserves missing trailing defaults.
+            IF !foxCsv .OR. (nIndex < SELF:_Fields:Length .AND. cLine:Length > 0 .AND. ;
+                (inString .OR. cLine[cLine:Length - 1] != cFieldDelim))
+                SELF:ReadField(nIndex)
+                nIndex += 1
+            ENDIF
+            IF !foxCsv .AND. nIndex < SELF:_Fields:Length
                 SELF:EoF := TRUE
                 RETURN FALSE
             ENDIF
+            SELF:_suppliedColumns := nIndex
+            DO WHILE nIndex < SELF:_Fields:Length
+                SELF:_fieldData[nIndex] := SELF:_Fields[nIndex]:BlankValue()
+                nIndex += 1
+            ENDDO
             _BufferValid := TRUE
             RETURN TRUE
+
+        PRIVATE METHOD ReadField(index AS INT) AS VOID
+            VAR fld := SELF:_Fields[index]
+            SELF:_fieldData[index] := IIF(SELF:_csvReader != NULL .AND. _oSb:Length == 0, ;
+                fld:BlankValue(), SELF:_getFieldValue(fld, _oSb:ToString()))
+            _oSb:Clear()
 
         PROTECTED OVERRIDE METHOD _writeRecord() AS LOGIC STRICT
             LOCAL nIndex as LONG
@@ -138,8 +157,22 @@ BEGIN NAMESPACE XSharp.RDD
             FSeek3(SELF:_hFile, 0, FS_SET)
             buffer := BYTE[]{4096}
             VAR afterCR := FALSE
+            VAR hasTail := FALSE
+            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. SELF:GetType() == TYPEOF(CSV)
+                // FReadLine is deliberately CRLF-only for VO. VFP also accepts CR and LF.
+                SELF:_csvReader := System.IO.StreamReader{FGetStream(SELF:_hFile), StringHelpers.WinEncoding, FALSE, 4096, TRUE}
+            ENDIF
             DO WHILE ! FEof(SELF:_hFile)
                 VAR numRead := FRead3(SELF:_hFile, buffer, 4096)
+                IF SELF:_csvReader != NULL .AND. numRead > 0
+                    IF buffer[numRead - 1] == 26 .AND. FEof(SELF:_hFile)
+                        numRead--
+                    ENDIF
+                    IF numRead == 0
+                        EXIT
+                    ENDIF
+                    hasTail := buffer[numRead - 1] != 13 .AND. buffer[numRead - 1] != 10
+                ENDIF
                 FOR VAR i := 0 TO numRead-1
                     SWITCH buffer[i]
                     CASE 13 // CR
@@ -156,8 +189,10 @@ BEGIN NAMESPACE XSharp.RDD
                 NEXT
             ENDDO
             FSeek3(SELF:_hFile, (LONG) dwPos, FS_SET)
-            // Suppress last line when it has a length of 0
-            IF SELF:_lHasHeader
+            IF hasTail
+                nCount++
+            ENDIF
+            IF SELF:_lHasHeader .AND. (nCount > 0 .OR. SELF:_csvReader == NULL)
                 nCount --
             ENDIF
             RETURN nCount
@@ -184,11 +219,53 @@ BEGIN NAMESPACE XSharp.RDD
         RETURN lOk
 
     /// <inheritdoc/>
+    OVERRIDE METHOD Close() AS LOGIC
+        SELF:_csvReader?:Dispose()
+        SELF:_csvReader := NULL
+        RETURN SUPER:Close()
+
+    /// <inheritdoc/>
+    OVERRIDE METHOD Trans(info AS DbTransInfo) AS LOGIC
+        IF SELF:_csvReader != NULL .AND. FSize(SELF:_hFile) == 0
+            SELF:_txtError(NULL, Gencode.EG_ARG, 47u, "APPEND FROM", "No fields found to process.", XSharp.Severity.ES_ERROR)
+            RETURN FALSE
+        ENDIF
+        IF SELF:_csvReader != NULL .AND. info:Destination IS IVfpBufferedDml
+            // Consume the input column, letting the destination generate its own key.
+            info:MapFields(TRUE)
+        ENDIF
+        RETURN SUPER:Trans(info)
+
+    /// <inheritdoc/>
+    OVERRIDE METHOD TransRec(info AS DbTransInfo) AS LOGIC
+        IF SELF:_csvReader != NULL
+            IF !SELF:_readRecord()
+                RETURN FALSE
+            ENDIF
+            info:SuppliedColumns := SELF:_suppliedColumns
+        ENDIF
+        RETURN SUPER:TransRec(info)
+
+    /// <inheritdoc/>
+    OVERRIDE METHOD Skip(nToSkip AS LONG) AS LOGIC
+        // A FOR expression can reject the first row without ever reading a field.
+        IF SELF:_csvReader != NULL .AND. !SELF:_BufferValid .AND. !SELF:EoF
+            SELF:_csvReader:ReadLine()
+        ENDIF
+        RETURN SUPER:Skip(nToSkip)
+
+    /// <inheritdoc/>
     OVERRIDE METHOD GoTop() AS LOGIC
         local lOk as LOGIC
         lOk := SUPER:GoTop()
         IF lOk .and. SELF:_lHasHeader
-            FReadLine(SELF:_hFile, 4096)
+            IF SELF:_csvReader != NULL
+                SELF:_csvReader:DiscardBufferedData()
+                SELF:_csvReader:ReadLine()
+                SELF:EoF := SELF:_Reccount == 0
+            ELSE
+                FReadLine(SELF:_hFile, 4096)
+            ENDIF
         ENDIF
         RETURN lOk
     END CLASS

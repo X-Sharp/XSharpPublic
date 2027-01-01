@@ -12,11 +12,8 @@ USING XSharp.RDD
 USING System.Collections.Generic
 USING XSharp.RDD.Support
 USING XSharp.Internal
-
-USING XSharp.RDD
-USING System.Collections.Generic
-USING XSharp.RDD.Support
-USING XSharp.Internal
+USING XSharp.Data.Sql
+USING XSharp.RDD.Enums
 
 /// </summary>
 /// <include file="VFPDocs.xml" path="Runtimefunctions/dbgetprop/*" />
@@ -481,6 +478,27 @@ STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oFo
     _TALLY := accepted
     RETURN TRUE
 
+STATIC FUNCTION __ImportValue(target AS RddFieldInfo, value AS OBJECT, source AS RddFieldInfo) AS OBJECT
+    IF value == NULL .OR. value == DBNull.Value .OR. target:FieldType == source:FieldType
+        RETURN value
+    ENDIF
+    VAR val := SqlValue.FromField(value)
+    IF target:FieldType == DbFieldType.Integer
+        IF val:IsNumeric
+            RETURN SqlAssignmentConversion.SingleValue(target, val)
+        ENDIF
+        IF value IS STRING VAR text
+            RETURN (INT)Math.Truncate((REAL8)Val(text))
+        ENDIF
+    ENDIF
+    RETURN SqlAssignmentConversion.BatchValue(target, val, source)
+
+STATIC FUNCTION __PrepareAppendFrom() AS VOID
+    // Validate the previous edit before opening a file or evaluating FOR.
+    IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml VAR buffer .AND. buffer:BufferMode > 1
+        _DbThrowErrorOnFailure("APPEND FROM", buffer:PrepareBufferedWrite())
+    ENDIF
+
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbapp/*" />
 [NeedsAccessToLocals(FALSE)];
 FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition, nNext,nRecord, lRest, cSheet, nCodePage, lNoOptimize) AS USUAL CLIPPER
@@ -490,9 +508,14 @@ FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition,
     var cDelim := RuntimeState.DelimRDD
     RuntimeState.Tally := _TALLY
     TRY
+        __PrepareAppendFrom()
         SWITCH cInPutType:ToLower()
         CASE "dbf"
-            result := DbApp(cSourceFile, aFields, cbForCondition, cbWhileCondition, nNext, nRecord,lRest)
+            LOCAL convertValue := NULL AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
+            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml
+                convertValue := { target, value, source => __ImportValue(target, value, source) }
+            ENDIF
+            result := __DbApp(cSourceFile, aFields, cbForCondition, cbWhileCondition, nNext, nRecord, lRest, NIL, NIL, convertValue)
         CASE "csv"
             RuntimeState.DelimRDD := "CSV"
             if String.IsNullOrEmpty(System.IO.Path.GetExtension(cSourceFile))
@@ -534,6 +557,7 @@ FUNCTION DbAppDelimFox (cTargetFile, cDelim, cChar, aFields, cbForCondition, cbW
     RuntimeState.StringDelimiter := cChar
     RuntimeState.Tally := _TALLY
     TRY
+        __PrepareAppendFrom()
         RETURN DbAppDelim(cTargetFile, cDelim, aFields, cbForCondition, cbWhileCondition, nNext,nRecord, lRest)
     FINALLY
         _TALLY := RuntimeState.Tally

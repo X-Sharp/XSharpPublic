@@ -938,7 +938,9 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
     PRIVATE METHOD ReleaseRuleMemoBlocks(committed AS LOGIC) AS VOID
         IF SELF:_Memo IS FPTMemo VAR memo
             IF committed
-                IF !SELF:TrackMemoChanges(SELF:_newMemoBlocks, SELF:_oldMemoBlocks) .AND. SELF:_oldMemoBlocks != NULL
+                IF SELF:_memoPublicationHandled
+                    SELF:TrackMemoChanges(SELF:_newMemoBlocks)
+                ELSEIF !SELF:TrackMemoChanges(SELF:_newMemoBlocks, SELF:_oldMemoBlocks) .AND. SELF:_oldMemoBlocks != NULL
                     FOREACH VAR block IN SELF:_oldMemoBlocks
                         memo:DeleteBlock(block)
                     NEXT
@@ -1350,13 +1352,13 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:_riWriteScope == NULL .AND. SELF:HasRiRules
                 RETURN SELF:GoColdWithRi()
             ENDIF
-            RETURN SUPER:GoCold()
+            RETURN SELF:GoColdPublication()
         ENDIF
         VAR transaction := SELF:GetActiveTxnTable(TRUE)
         VAR ownsScope := transaction:BeginOperation()
         LOCAL accepted := FALSE AS LOGIC
         TRY
-            accepted := SUPER:GoCold()
+            accepted := SELF:GoColdPublication()
             RETURN accepted
         FINALLY
             IF ownsScope

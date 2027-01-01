@@ -463,7 +463,7 @@ PARTIAL CLASS DBFVFP
             RETURN FALSE
         END TRY
         USING VAR lease := scope
-        RETURN SUPER:GoCold()
+        RETURN SELF:GoColdPublication()
 END CLASS
 
     INTERNAL SEALED CLASS VfpRiScope IMPLEMENTS IDisposable

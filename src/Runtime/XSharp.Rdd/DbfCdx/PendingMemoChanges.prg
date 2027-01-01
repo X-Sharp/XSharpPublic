@@ -9,11 +9,14 @@ USING System.Collections.Generic
 BEGIN NAMESPACE XSharp.RDD
 
 PARTIAL CLASS DBFCDX
+    INTERNAL VIRTUAL METHOD RetireMemoBlock(block AS INT) AS LOGIC
+        RETURN ((FPTMemo)SELF:_Memo):_area:DeleteBlock(block)
+
     // Keep old and replacement pointers on the writer. The last reader can
     // close while the writer still has an uncommitted record.
     PRIVATE _pendingMemoChanges AS List<ValueTuple<INT, INT>>
 
-    PRIVATE PROPERTY StageMemoWrites AS LOGIC GET SELF:_storageContext != NULL .OR. SELF:IsParticipatingInTransaction
+    INTERNAL VIRTUAL PROPERTY StageMemoWrites AS LOGIC GET SELF:_storageContext != NULL .OR. SELF:IsParticipatingInTransaction
 
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
         IF !SELF:EoF .AND. SELF:HasMemo .AND. SELF:StageMemoWrites
@@ -85,9 +88,11 @@ PARTIAL CLASS DBFCDX
             RETURN FALSE
         ENDIF
         VAR prior := IIF(oldValue IS INT VAR previous, previous, 0)
-        IF SELF:_storageContext != NULL
+        IF SELF:_storageContext != NULL .OR. txn == NULL
             // A cancelled or rejected edit must never retire the previous memo at commit.
-            SELF:_storageContext:HoldWriter := TRUE
+            IF SELF:_storageContext != NULL
+                SELF:_storageContext:HoldWriter := TRUE
+            ENDIF
             SELF:_pendingMemoChanges ??= List<ValueTuple<INT, INT>>{}
             SELF:_pendingMemoChanges:Add(ValueTuple.Create(prior, newBlock))
         ELSEIF txn != NULL
@@ -100,12 +105,13 @@ PARTIAL CLASS DBFCDX
     PRIVATE PROTECTED METHOD ReleasePendingMemoBlocks(committed AS LOGIC) AS VOID
         VAR changes := SELF:_pendingMemoChanges
         SELF:_pendingMemoChanges := NULL
-        SELF:_storageContext:HoldWriter := FALSE
-        IF !SELF:HasOtherAreas
-            SELF:_storageContext := NULL
+        IF SELF:_storageContext != NULL
+            SELF:_storageContext:HoldWriter := FALSE
+            IF !SELF:HasOtherAreas
+                SELF:_storageContext := NULL
+            ENDIF
         ENDIF
         VAR txn := IIF(committed, SELF:GetActiveTxnTable(FALSE), NULL)
-        VAR memo := (FPTMemo)SELF:_Memo
         FOREACH VAR change IN changes
             IF txn != NULL
                 VAR level := DbTransactionManager.CurrentLevel
@@ -116,7 +122,9 @@ PARTIAL CLASS DBFCDX
             // For A -> B -> C, discard A and B on save, or B and C on cancellation.
             VAR block := IIF(committed, change:Item1, change:Item2)
             IF block > 0
-                memo:DeleteBlock(block)
+                IF !SELF:RetireMemoBlock(block)
+                    SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFCDX.ReleasePendingMemoBlocks", FALSE)
+                ENDIF
             ENDIF
         NEXT
         RETURN

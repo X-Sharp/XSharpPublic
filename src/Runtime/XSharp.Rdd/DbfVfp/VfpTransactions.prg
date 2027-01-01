@@ -679,6 +679,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         FOREACH VAR bag IN SELF:_indexList:Bags
             bag:RefreshAfterTransactionChange()
         NEXT
+        SELF:ReleaseMemoRetirements()
         RETURN
 
     PRIVATE METHOD HasOtherOpenAreaForSamePath(writable := FALSE AS LOGIC) AS LOGIC
@@ -706,6 +707,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             bag:DiscardTransactionPages()
         NEXT
         VAR closed := SUPER:Close()
+        SELF:ForgetPublicationArea()
         IF SELF:_lockHost != NULL .AND. (closed .OR. SELF:Stream == NULL)
             SELF:_lockHost:_detachedLocks:Remove(SELF)
             IF SELF:_lockHost:_detachedLocks:Count == 0
@@ -801,6 +803,13 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN TRUE
 
     OVERRIDE METHOD Close() AS LOGIC
+        TRY
+            RETURN SELF:CloseVfpArea()
+        FINALLY
+            SELF:ForgetPublicationArea()
+        END TRY
+
+    PRIVATE METHOD CloseVfpArea() AS LOGIC
         IF !SELF:TryEnterOperation(OUT VAR operationGuard)
             RETURN FALSE
         ENDIF

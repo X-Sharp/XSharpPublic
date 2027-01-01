@@ -1172,6 +1172,26 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Fact];
+        PUBLIC METHOD CursorMemoReplacementsSurviveWriterClose() AS VOID
+            WithTemporaryCursor({table, name =>
+                Assert.True(table:AppendValues({ => table:PutValue(1, "original") }))
+                Assert.True(table:GoCold())
+                Assert.True(CoreDb.UseCursorAgain(TRUE, table, "memoview"))
+                VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                FOREACH VAR text IN <STRING>{"first", "", "last"}
+                    Assert.True(table:PutValue(1, text))
+                    Assert.Equal(text, (STRING)reader:GetValue(1))
+                    Assert.True(table:GoCold())
+                    Assert.True(reader:Refresh())
+                    Assert.Equal(text, (STRING)reader:GetValue(1))
+                NEXT
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
+                Assert.True(reader:GoTop())
+                Assert.Equal("last", (STRING)reader:GetValue(1))
+            })
+            RETURN
+
         [Theory, InlineData(FALSE), InlineData(TRUE)];
         PUBLIC METHOD ReadOnlyMemoAssignments(attached AS LOGIC) AS VOID
             WithTemporaryCursor({table, name =>

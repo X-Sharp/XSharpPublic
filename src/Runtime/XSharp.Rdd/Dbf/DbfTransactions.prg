@@ -726,7 +726,7 @@ END CLASS
             ENDIF
             FOREACH VAR block IN blocks:ToArray()
                 DbCommitJournal.Probe("memo.delete", SELF:_canonicalPath)
-                IF !memo:_area:DeleteBlock(block)
+                IF !rdd:RetireMemoBlock(block)
                     THROW IOException{"Failed to release memo block for " + SELF:_canonicalPath}
                 ENDIF
                 blocks:Remove(block)

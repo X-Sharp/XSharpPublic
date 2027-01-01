@@ -302,6 +302,46 @@ CLASS BufferedPublicationTests
             Check.True(Eof())
         }, FALSE)
 
+    [Theory, InlineData(3), InlineData(5)];
+    METHOD BufferingPublicationMemoKey(mode AS INT) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sample FREE (qty I, payload M)
+            INSERT INTO sample VALUES (7, "original")
+            INSERT INTO sample VALUES (8, "second")
+            INDEX ON PADR(LEFT(payload, 10), 10) TAG bynote
+            SET ORDER TO bynote
+            Check.True(DbSeek("original"))
+            USE
+            USE sample SHARED ALIAS writer
+            USE sample AGAIN IN 0 SHARED ALIAS edits
+            DbSelectArea("edits")
+            Check.True(CursorSetProp("Buffering", mode))
+            REPLACE payload WITH "pending"
+            DbSelectArea("writer")
+            Check.True(RLock())
+            REPLACE qty WITH 99
+            DbSelectArea("edits")
+            Check.True(TableUpdate())
+            SET ORDER TO bynote
+            Check.True(DbSeek("pending"))
+            DbSelectArea("writer")
+            Check.Equal("original", (STRING)FieldGet(2))
+            Check.True(DbUnlock())
+            USE IN edits
+            USE
+            USE sample EXCLUSIVE
+            SET ORDER TO bynote
+            Check.True(DbSeek("original"))
+            Check.False(DbSeek("pending"))
+            GO TOP
+            Check.Equal(1, FoxRecNo())
+            SKIP
+            Check.Equal(2, FoxRecNo())
+            SKIP
+            Check.True(Eof())
+        }, FALSE)
+
     #pragma options ("az", ON)
     PRIVATE STATIC METHOD MemoType(path AS STRING, block AS INT) AS INT
         VAR bytes := File.ReadAllBytes(path)

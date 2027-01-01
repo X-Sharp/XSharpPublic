@@ -1200,6 +1200,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PUBLIC METHOD VisitPendingRecords(visit AS Action<DWORD>) AS VOID
         IF SELF:_edits != NULL
+            SELF:SyncSharedAppends()
             FOREACH VAR number IN SELF:_edits:Rows:Keys
                 visit(number)
             NEXT
@@ -1210,6 +1211,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS IVfpBufferedDml, IVfpBufferAccess, IVfpBufferTra
 
     PUBLIC METHOD NextModified(record AS INT, noFire AS LOGIC) AS INT
         SELF:ResolveBufferRelation()
+        SELF:SyncSharedAppends()
         IF !noFire .AND. !SELF:TryValidatePendingRow()
             THROW RuntimeState.LastRddError
         ENDIF

@@ -936,6 +936,43 @@ CLASS SqlBufferingTests
             Check.Equal("bad", (STRING)errors[2])
             Check.Equal((INT)Select("edits"), (INT)errors[4])
         }, disabled)
+    [Theory, InlineData(FALSE), InlineData(TRUE)];
+    METHOD BufferingSharedAppendCandidates(disabled AS LOGIC) AS VOID
+        RunInEmbeddedSqlScope({ =>
+            SET MULTILOCKS ON
+            CREATE TABLE sample FREE (id I, qty I)
+            INSERT INTO sample VALUES (1, 10)
+            INSERT INTO sample VALUES (2, 20)
+            INDEX ON id TAG byid
+            USE
+            USE sample SHARED ALIAS edits
+            Check.True(CursorSetProp("Buffering", 5))
+            DbAppend()
+            REPLACE id WITH 77, qty WITH 7
+            GO 1
+            USE sample AGAIN IN 0 SHARED ALIAS writer
+            DbSelectArea("writer")
+            DbAppend()
+            REPLACE id WITH 78, qty WITH 8
+            DbUnlock()
+            DbSelectArea("edits")
+            VAR slots := System.Collections.Generic.List<DWORD>{}
+            ((XSharp.RDD.DBFVFP)RuntimeState.Workareas:CurrentWorkarea):VisitPendingRecords({ record => slots:Add(record) })
+            Check.Single(slots)
+            Check.Contains(4u, slots)
+            Check.Equal(1, FoxRecNo())
+            UPDATE edits SET qty = qty + 10 WHERE id >= 70
+            Check.Equal(2, (INT)_Tally)
+            Check.Equal(-1, (INT)GetNextModified(3))
+            Check.True(TableUpdate(1))
+            GO 3
+            Check.Equal(78, (INT)FieldGet(1))
+            Check.Equal(18, (INT)FieldGet(2))
+            GO 4
+            Check.Equal(77, (INT)FieldGet(1))
+            Check.Equal(17, (INT)FieldGet(2))
+        }, disabled)
+
 END CLASS
 END NAMESPACE
 

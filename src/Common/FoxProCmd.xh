@@ -840,7 +840,7 @@
 
 
 
-#command APPEND FROM ARRAY <arrayName> [_DBFIELDLIST_ <fldlist>]        ;
+#command APPEND FROM ARRAY <arrayName> [__FOXLIST__ <fldlist>]          ;
          [__FOXWILD__ <fldwild> ]                                   ;
          [FOR <lfor>]                                                    ;
                                                                         ;

@@ -13,6 +13,7 @@ USING System.Collections.Generic
 USING XSharp.RDD.Support
 USING XSharp.Internal
 USING XSharp.Data.Sql
+USING XSharp.Data.Query
 USING XSharp.RDD.Enums
 
 /// </summary>
@@ -423,8 +424,8 @@ FUNCTION DbAppendFromArray(aValues, aFieldList, cbForCondition) AS LOGIC CLIPPER
         oForCondition := (ICodeblock) cbForCondition
     ENDIF
     LOCAL source := (ARRAY)aValues AS ARRAY
-    VAR buffer := RuntimeState.Workareas:CurrentWorkarea ASTYPE IVfpBufferedDml
-    IF buffer != NULL .AND. RuntimeState.Dialect == XSharpDialect.FoxPro .AND. (buffer:BufferMode > 1 .OR. oForCondition != NULL)
+    VAR buffer := __PrepareAppendFrom()
+    IF buffer != NULL
         RETURN _DbThrowErrorOnFailure(__FUNCTION__, buffer:AppendArrayRows({ edits => __AppendArrayRows(source, aFields, oForCondition, edits) }))
     ENDIF
     RETURN __AppendArrayRows(source, aFields, oForCondition, NULL)
@@ -434,6 +435,20 @@ STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oFo
     VAR multi := matrix != NULL .AND. matrix:MultiDimensional
     VAR nested := !multi .AND. source:Length > 0 .AND. IsArray(source[1])
     VAR count := IIF(multi, matrix:Rows, IIF(nested .OR. source:Length == 0, (INT)source:Length, 1))
+    VAR target := RuntimeState.Workareas:CurrentWorkarea
+    LOCAL positions := NULL AS List<INT>
+    IF buffer != NULL
+        positions := List<INT>{aFields:Count}
+        FOREACH VAR name IN aFields
+            VAR pos := target:FieldIndex(name)
+            IF pos == 0
+                THROW Error.ArgumentError("DbAppendFromArray", "aFieldList", __VfpStr(VFPErrors.VFP_INVALID_FIELDNAME, name))
+            ENDIF
+            IF !target:GetField(pos):IsMemo
+                positions:Add(pos)
+            ENDIF
+        NEXT
+    ENDIF
     LOCAL accepted := 0 AS INT
     FOR VAR row := 1 TO count
         VAR values := source
@@ -443,16 +458,35 @@ STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oFo
             ENDIF
             values := (ARRAY)source[row]
         ENDIF
-        IF IIF(multi, matrix:Columns, (INT)values:Length) < aFields:Count
-            THROW Error.ArgumentError("DbAppendFromArray", "aValues", __VfpStr(VFPErrors.VFP_SUBARRAY_TOO_SMALL), 1, {values})
-        ENDIF
-        IF !DbAppend()
-            RETURN FALSE
+        VAR columns := IIF(multi, matrix:Columns, (INT)values:Length)
+        IF buffer != NULL
+            // A short array leaves the remaining columns blank, even when they have defaults.
+            columns := Math.Min(columns, positions:Count)
+            SqlWorkarea.AppendChecked(target, TRUE, { pos => TRUE })
+        ELSE
+            IF columns < aFields:Count
+                THROW Error.ArgumentError("DbAppendFromArray", "aValues", __VfpStr(VFPErrors.VFP_SUBARRAY_TOO_SMALL), 1, {values})
+            ENDIF
+            columns := aFields:Count
+            IF !DbAppend()
+                RETURN FALSE
+            ENDIF
         ENDIF
         LOCAL keep := FALSE AS LOGIC
         TRY
-            FOR VAR i := 1 TO aFields:Count
-                __FieldSet(aFields[i-1], IIF(multi, matrix[row, i], values[i]))
+            FOR VAR i := 1 TO columns
+                VAR value := IIF(multi, matrix[row, i], values[i])
+                IF buffer == NULL
+                    __FieldSet(aFields[i-1], value)
+                ELSE
+                    VAR pos := positions[i-1]
+                    VAR field := target:GetField(pos)
+                    // Logical placeholders leave integer fields untouched. Generated keys still check write access.
+                    IF value:IsLogic .AND. field:FieldType == DbFieldType.Integer .AND. !field:IsAutoIncrement
+                        LOOP
+                    ENDIF
+                    SqlWorkarea.PutValueChecked(target, pos, __ConvertImportValue(field, value, NULL))
+                ENDIF
             NEXT
             IF oForCondition != NULL
                 LOCAL uResult := oForCondition:EvalBlock() AS USUAL
@@ -465,6 +499,18 @@ STATIC FUNCTION __AppendArrayRows(source AS ARRAY, aFields AS IList<STRING>, oFo
             ENDIF
             keep := TRUE
             accepted++
+            IF buffer != NULL .AND. row < count
+                IF buffer:BufferMode == 1
+                    _DbThrowErrorOnFailure("DbAppendFromArray", buffer:PrepareBufferedWrite())
+                ELSE
+                    SqlInsertWriter.FinishBatchRow(target, FALSE)
+                ENDIF
+            ENDIF
+        CATCH
+            IF buffer != NULL
+                _TALLY := accepted
+            ENDIF
+            THROW
         FINALLY
             IF !keep
                 IF buffer != NULL
@@ -482,22 +528,35 @@ STATIC FUNCTION __ImportValue(target AS RddFieldInfo, value AS OBJECT, source AS
     IF value == NULL .OR. value == DBNull.Value .OR. target:FieldType == source:FieldType
         RETURN value
     ENDIF
-    VAR val := SqlValue.FromField(value)
-    IF target:FieldType == DbFieldType.Integer
-        IF val:IsNumeric
-            RETURN SqlAssignmentConversion.SingleValue(target, val)
-        ENDIF
-        IF value IS STRING VAR text
-            RETURN (INT)Math.Truncate((REAL8)Val(text))
-        ENDIF
-    ENDIF
-    RETURN SqlAssignmentConversion.BatchValue(target, val, source)
+    RETURN __ConvertImportValue(target, SqlValue.FromField(value), source)
 
-STATIC FUNCTION __PrepareAppendFrom() AS VOID
-    // Validate the previous edit before opening a file or evaluating FOR.
-    IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml VAR buffer .AND. buffer:BufferMode > 1
-        _DbThrowErrorOnFailure("APPEND FROM", buffer:PrepareBufferedWrite())
+STATIC FUNCTION __ConvertImportValue(target AS RddFieldInfo, value AS USUAL, source AS RddFieldInfo) AS OBJECT
+    IF target:FieldType == DbFieldType.Integer
+        IF value:IsNumeric
+            RETURN SqlAssignmentConversion.SingleValue(target, value)
+        ENDIF
+        IF IsString(value)
+            RETURN (INT)Math.Truncate((REAL8)Val((STRING)value))
+        ENDIF
+    ELSEIF target:FieldType == DbFieldType.Character
+        IF value:IsLogic
+            RETURN IIF((LOGIC)value, "T", "F")
+        ENDIF
+        IF source == NULL .AND. value:IsNumeric
+            RETURN VfpNumericText.Format(Math.Truncate((REAL8)value), target:Length, 0)
+        ENDIF
     ENDIF
+    RETURN SqlAssignmentConversion.BatchValue(target, value, source)
+
+STATIC FUNCTION __PrepareAppendFrom() AS IVfpBufferedDml
+    // Validate the previous edit before opening a file or evaluating FOR.
+    IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml VAR buffer
+        IF buffer:BufferMode > 1
+            _DbThrowErrorOnFailure("APPEND FROM", buffer:PrepareBufferedWrite())
+        ENDIF
+        RETURN buffer
+    ENDIF
+    RETURN NULL
 
 /// <include file="VoFunctionDocs.xml" path="Runtimefunctions/dbapp/*" />
 [NeedsAccessToLocals(FALSE)];
@@ -508,11 +567,11 @@ FUNCTION DbAppFox(cSourceFile, cType, aFields, cbForCondition, cbWhileCondition,
     var cDelim := RuntimeState.DelimRDD
     RuntimeState.Tally := _TALLY
     TRY
-        __PrepareAppendFrom()
+        VAR buffer := __PrepareAppendFrom()
         SWITCH cInPutType:ToLower()
         CASE "dbf"
             LOCAL convertValue := NULL AS Func<RddFieldInfo, OBJECT, RddFieldInfo, OBJECT>
-            IF RuntimeState.Dialect == XSharpDialect.FoxPro .AND. RuntimeState.Workareas:CurrentWorkarea IS IVfpBufferedDml
+            IF buffer != NULL
                 convertValue := { target, value, source => __ImportValue(target, value, source) }
             ENDIF
             result := __DbApp(cSourceFile, aFields, cbForCondition, cbWhileCondition, nNext, nRecord, lRest, NIL, NIL, convertValue)

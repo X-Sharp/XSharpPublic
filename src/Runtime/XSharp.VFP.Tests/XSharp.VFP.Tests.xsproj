@@ -32,6 +32,7 @@
   </PropertyGroup>
   <Import Project="..\TestSupport\FoxTests.props" />
   <ItemGroup>
+    <Compile Include="..\TestSupport\DbfWriteFault.prg" Link="DbfWriteFault.prg" />
     <PackageReference Include="System.Runtime">
       <Version>4.3.1</Version>
     </PackageReference>

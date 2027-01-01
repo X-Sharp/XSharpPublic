@@ -117,6 +117,54 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData(FALSE, FALSE), InlineData(FALSE, TRUE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD CheckedFoxSaveRecovery(shared AS LOGIC, retry AS LOGIC) AS VOID
+            WithRddDirectory({dir =>
+                VAR session := DataSession{"checked FoxPro save"}
+                VAR previous := RuntimeState.SetDataSession(session)
+                VAR compiler := SetMacroCompiler(TYPEOF(XSharp.Runtime.MacroCompiler))
+                VAR name := Path.Combine(dir, "places.dbf")
+                LOCAL table := NULL AS DBFVFP
+                TRY
+                    Assert.True(CoreDb.Create(name, <RddFieldInfo>{RddFieldInfo{"City", "C", 12, 0}}, ;
+                        TYPEOF(DBFVFP), TRUE, "places", "", TRUE, FALSE, 1252))
+                    table := (DBFVFP)session:CurrentWorkarea
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, "Rome"))
+                    Assert.True(table:OrderCreate(DbOrderCreateInfo{}{BagName := Path.Combine(dir, "places"), ;
+                        Order := "bycity", Expression := "CITY"}))
+                    Assert.True(table:Close())
+                    Assert.True(table:Open(DbOpenInfo{name, "places", 1, shared, FALSE}))
+                    IF shared
+                        VAR info := DbLockInfo{}{RecId := 1u, @@Method := DbLockInfo.LockMethod.Multiple}
+                        Assert.True(table:Lock(REF info))
+                    ENDIF
+                    BEGIN USING VAR fault := DbfWriteFault{table, 20}
+                        Assert.False(table:EditRecord({ => table:PutValue(1, "Paris") }))
+                        Assert.Equal(1, fault:Attempts)
+                        Assert.False(table:IsHot)
+                    END USING
+                    IF retry
+                        Assert.True(table:EditRecord({ => table:PutValue(1, "Paris") }))
+                    ENDIF
+                    Assert.True(table:Close())
+                    Assert.True(table:Open(DbOpenInfo{name, "places", 1, FALSE, TRUE}))
+                    AssertCdxSeek(table, IIF(retry, "Paris", "Rome"), 1)
+                    AssertCdxSeek(table, IIF(retry, "Rome", "Paris"), 0)
+                    Assert.True(table:GoTop())
+                    Assert.True(table:Skip(1))
+                    Assert.True(table:Eof)
+                FINALLY
+                    IF table != NULL .AND. !table:Closed
+                        table:Refresh()
+                        table:Close()
+                    ENDIF
+                    DataSession.Close(session)
+                    SetMacroCompiler(compiler)
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+            })
+
         PRIVATE STATIC METHOD CheckFailedNtxQueries(table AS DBF, bag AS STRING) AS VOID
             VAR record := table:RecNo
             VAR found := table:Found

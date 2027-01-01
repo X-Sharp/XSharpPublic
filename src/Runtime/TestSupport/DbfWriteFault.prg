@@ -11,6 +11,7 @@ BEGIN NAMESPACE XSharp.TestSupport
         PRIVATE INITONLY _field AS FieldInfo
         PRIVATE INITONLY _stream AS Stream
         PRIVATE _remaining AS INT
+        INTERNAL PROPERTY Attempts AS INT AUTO GET PRIVATE SET
         INTERNAL INITONLY Failure := IOException{"Injected DBF record write failure"} AS IOException
 
         INTERNAL CONSTRUCTOR(table AS DBF, failures := 1 AS INT)
@@ -27,6 +28,7 @@ BEGIN NAMESPACE XSharp.TestSupport
             RETURN SELF:_stream:Read(buffer, offset, count)
 
         PUBLIC OVERRIDE METHOD Write(buffer AS BYTE[], offset AS INT, count AS INT) AS VOID
+            SELF:Attempts++
             IF SELF:_table:IsHot .AND. SELF:_remaining > 0
                 SELF:_remaining--
                 THROW SELF:Failure

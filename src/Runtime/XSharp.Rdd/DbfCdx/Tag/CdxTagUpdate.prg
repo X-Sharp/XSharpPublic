@@ -869,7 +869,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                         changed := SELF:__Compare(SELF:_newvalue:Key, SELF:_currentvalue:Key, SELF:_keySize,recordNo, recordNo) != 0
                     ENDIF
                 ENDIF
-                VAR track := (lNewRecord .OR. changed) .AND. !(SELF:_oRdd IS DBFVFP)
+                VAR track := (lNewRecord .OR. changed) .AND. (!(SELF:_oRdd IS DBFVFP) .OR. !transactional)
                 IF track
                     SELF:_removedKey := FALSE
                     SELF:_insertedKey := FALSE

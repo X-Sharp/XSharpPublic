@@ -1053,7 +1053,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         SELF:_ruleBuffer := (BYTE[])SELF:_RecordBuffer:Clone()
         LOCAL committed := FALSE AS LOGIC
         LOCAL publishing := FALSE AS LOGIC
-        VAR transactionRecord := IIF(SELF:IsParticipatingInTransaction, SELF:_CaptureReplaySnapshot(), NULL)
+        LOCAL saved := NULL AS VfpReplayRecordSnapshot
         LOCAL indexWrite := NULL AS IDisposable
         TRY
             assignments()
@@ -1077,6 +1077,8 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
             ENDIF
+            saved := SELF:_CaptureReplaySnapshot()
+            SELF:_recordWritten := FALSE
             IF !SELF:GoHot()
                 RETURN FALSE
             ENDIF
@@ -1097,13 +1099,15 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_RecordBuffer)
             ENDIF
-            IF !committed .AND. publishing .AND. transactionRecord != NULL
+            // A late header or memo cleanup failure can follow an accepted DBF write.
+            VAR accepted := committed .OR. (publishing .AND. !SELF:IsParticipatingInTransaction .AND. SELF:_recordWritten)
+            IF !accepted .AND. publishing
                 SELF:_Hot := FALSE
-                SELF:_RestoreRecordBufferAfterReplay(transactionRecord)
+                SELF:_RestoreRecordBufferAfterReplay(saved)
                 publishing := FALSE
             ENDIF
-            IF committed .OR. !publishing
-                SELF:ReleaseRuleMemoBlocks(committed)
+            IF accepted .OR. !publishing
+                SELF:ReleaseRuleMemoBlocks(accepted)
             ENDIF
             SELF:_newMemoBlocks := NULL
             SELF:_oldMemoBlocks := NULL

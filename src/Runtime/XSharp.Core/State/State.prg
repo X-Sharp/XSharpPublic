@@ -544,6 +544,18 @@ CLASS XSharp.RuntimeState
         SET SetValue<LOGIC>(Set.Neterr, value)
 
     // Keep these options out of the settings copied from the initial thread.
+    PRIVATE _memoReuse := TRUE AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.MemoReuse/*" />
+    PUBLIC STATIC PROPERTY MemoReuse AS LOGIC ;
+        GET GetInstance():_memoReuse ;
+        SET GetInstance():_memoReuse := value
+
+    PRIVATE _memoReadLock AS LOGIC
+    /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.MemoReadLock/*" />
+    PUBLIC STATIC PROPERTY MemoReadLock AS LOGIC ;
+        GET GetInstance():_memoReadLock ;
+        SET GetInstance():_memoReadLock := value
+
     PRIVATE _sqlOptimizeTemporaryIndexes := TRUE AS LOGIC
     /// <include file="XSharp.Core.Docs.xml" path="doc/RuntimeState.SqlOptimizeTemporaryIndexes/*" />
     PUBLIC STATIC PROPERTY SqlOptimizeTemporaryIndexes AS LOGIC ;

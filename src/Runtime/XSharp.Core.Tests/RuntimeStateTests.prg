@@ -324,6 +324,38 @@ BEGIN NAMESPACE XSharp.Core.Tests
         END METHOD
 
         [Fact];
+        PUBLIC METHOD MemoOptionsAreThreadLocalAcrossDataSessions() AS VOID
+            VAR reuse := RuntimeState.MemoReuse
+            VAR readLock := RuntimeState.MemoReadLock
+            VAR session := DataSession{"Memo options"}
+            VAR defaults := FALSE
+            TRY
+                RuntimeState.MemoReuse := FALSE
+                RuntimeState.MemoReadLock := TRUE
+                VAR worker := Thread{ThreadStart{ { =>
+                    defaults := RuntimeState.MemoReuse .AND. !RuntimeState.MemoReadLock
+                }}}
+                worker:Start()
+                Assert.True(worker:Join(10000))
+                Assert.True(defaults)
+                VAR previous := RuntimeState.SetDataSession(session)
+                TRY
+                    Assert.False(RuntimeState.MemoReuse)
+                    Assert.True(RuntimeState.MemoReadLock)
+                    RuntimeState.MemoReuse := TRUE
+                FINALLY
+                    RuntimeState.SetDataSession(previous)
+                END TRY
+                Assert.True(RuntimeState.MemoReuse)
+                Assert.True(RuntimeState.MemoReadLock)
+            FINALLY
+                RuntimeState.MemoReuse := reuse
+                RuntimeState.MemoReadLock := readLock
+                DataSession.Close(session)
+            END TRY
+        END METHOD
+
+        [Fact];
         PUBLIC METHOD SqlOptimizeExpressionIndexes_IsThreadLocal() AS VOID
             VAR original := RuntimeState.SqlOptimizeExpressionIndexes
             VAR trust := RuntimeState.SqlTrustExpressionIndexes

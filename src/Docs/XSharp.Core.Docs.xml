@@ -4233,6 +4233,16 @@
       <include file="CoreComments.xml" path="Comments/PerThread/*"/>
       <seealso cref="Set.MemoBlockSize"/>
     </RuntimeState.MemoBlockSize>
+    <RuntimeState.MemoReuse>
+      <summary>Track released FlexFile memo blocks and reuse them on exclusive handles. Defaults to TRUE on each thread.</summary>
+      <remarks>Each memo file captures the setting at open or creation. Shared reuse also requires MemoReadLock.</remarks>
+      <seealso cref="RuntimeState.MemoReadLock"/>
+    </RuntimeState.MemoReuse>
+    <RuntimeState.MemoReadLock>
+      <summary>Lock shared FlexFile memo reads and refresh the record pointer before reading. Defaults to FALSE on each thread.</summary>
+      <remarks>Each memo file captures the setting at open or creation. With MemoReuse enabled, this also permits shared block reuse. All concurrent readers must use compatible locking to avoid reading another record's memo.</remarks>
+      <seealso cref="RuntimeState.MemoReuse"/>
+    </RuntimeState.MemoReadLock>
     <RuntimeState.Name>
       <summary>Retrieve state name</summary>
       <returns>String value, such as "State for Thread 123"</returns>IDb

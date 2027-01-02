@@ -590,6 +590,7 @@ namespace Microsoft.CodeAnalysis.CSharp
                     if (isRefKindMismatch)
                     {
                         adjust = true;
+                        arg = FoxFieldReadTarget(arg);
                         Error(diagnostics, ErrorCode.WRN_AutomaticRefGeneration, arg.Syntax, i + 1, parRefKind);
                     }
                     if (arg is BoundLiteral bl && bl.IsLiteralNull())
@@ -630,7 +631,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             {
                 if (analyzedArguments.RefKind(i) == RefKind.None && result.ValidResult.Member.Parameters[result.ValidResult.Result.ParameterFromArgument(i)].RefKind != RefKind.None)
                 {
-                    var arg = analyzedArguments.Arguments[i];
+                    var arg = FoxFieldReadTarget(analyzedArguments.Arguments[i]);
 
                     if (Compilation.Options.HasOption(CompilerOption.ImplicitCastsAndConversions, arg.Syntax))
                     {
@@ -933,6 +934,80 @@ namespace Microsoft.CodeAnalysis.CSharp
             }
             return null;
         }
+
+        private bool FoxImplicitFields(SyntaxNode syntax)
+        {
+            return Compilation.Options.Dialect == XSharpDialect.FoxPro
+                && syntax is IdentifierNameSyntax { XGenerated: false, XNode: PrimaryExpressionContext { Expr: NameExpressionContext } }
+                && Compilation.Options.HasOption(CompilerOption.FoxCursorSupport, syntax)
+                && Compilation.Options.HasOption(CompilerOption.UndeclaredMemVars, syntax);
+        }
+
+        // A missing REF modifier can be inferred only after overload resolution.
+        private static BoundExpression FoxFieldReadTarget(BoundExpression argument)
+        {
+            return argument is BoundSequence { WasCompilerGenerated: true, Value: BoundConditionalOperator
+                { Condition: BoundCall { Method.Name: ReservedNames.TryGetField }, Alternative: var variable } }
+                ? variable : argument;
+        }
+
+        // At this point the identifier has a lexical binding and the caller only needs its value.
+        // Look up the field on every read, including inside captured codeblocks.
+        private BoundExpression BindFoxFieldRead(BoundExpression variable, BindingDiagnosticBag diagnostics)
+        {
+            var syntax = variable.Syntax;
+            if (!FoxImplicitFields(syntax) || variable.HasErrors || variable.WasCompilerGenerated ||
+                EnclosingNameofArgument != null || InExpressionTree)
+                return variable;
+
+            // Member and array receivers have their own binding rules. m.name is an AccessMemberContext.
+            var parent = syntax.Parent;
+            while (parent is ParenthesizedExpressionSyntax)
+                parent = parent.Parent;
+            if (parent is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax or
+                InvocationExpressionSyntax or ConditionalAccessExpressionSyntax)
+                return variable;
+
+            // FOR reuses its assignment target in the generated comparison and increment.
+            var context = syntax.XRuleContext;
+            if (context.Parent?.Parent is ForStmtContext loop && loop.AssignExpr?.GetChild(0) == context)
+                return variable;
+
+            var symbol = variable.ExpressionSymbol;
+            // PARAMETERS uses memory variables. LPARAMETERS and Clipper arguments use generated locals.
+            if (symbol is XsVariableSymbol || symbol.IsXsCompilerGenerated())
+            {
+                if (context.GetCurrentMember()?.Data.GetField(symbol.Name)?.IsParameter != true)
+                    return variable;
+            }
+            else if (symbol is not (SourceLocalSymbol { DeclarationKind: LocalDeclarationKind.RegularVariable, IsVar: false, IsConst: false }
+                or ParameterSymbol { ContainingSymbol: not LambdaSymbol }))
+                return variable;
+
+            var rt = Compilation.RuntimeFunctionsType();
+            if (rt.GetMembers(ReservedNames.TryGetField) is not [MethodSymbol { ParameterCount: 2 } probe])
+            {
+                Error(diagnostics, ErrorCode.ERR_MissingPredefinedMember, syntax, rt, ReservedNames.TryGetField);
+                return variable;
+            }
+
+            // __TryGetField("name", OUT temp) ? (T)temp : variable
+            var temp = new SynthesizedLocal(ContainingMemberOrLambda as MethodSymbol,
+                probe.Parameters[1].TypeWithAnnotations, SynthesizedLocalKind.LoweringTemp);
+            var field = new BoundLocal(syntax, temp, null, temp.Type) { WasCompilerGenerated = true };
+            var name = new BoundLiteral(syntax, ConstantValue.Create(symbol.Name), probe.Parameters[0].Type);
+            var found = BoundCall.Synthesized(syntax, null, ThreeState.False, probe, name, field);
+            var useSiteInfo = GetNewCompoundUseSiteInfo(diagnostics);
+            var conversion = Conversions.ClassifyConversionFromExpression(field, variable.Type, CheckOverflowAtRuntime, ref useSiteInfo);
+            if (!conversion.IsValid)
+                return variable;
+            diagnostics.Add(syntax, useSiteInfo);
+            var value = CreateConversion(field, conversion, variable.Type, diagnostics);
+            var read = new BoundConditionalOperator(syntax, false, found, value, variable, null,
+                variable.Type, false, variable.Type) { WasCompilerGenerated = true };
+            return new BoundSequence(syntax, [temp], [], read, variable.Type) { WasCompilerGenerated = true };
+        }
+
         /// <summary>
         /// Binds a simple identifier.
         /// </summary>

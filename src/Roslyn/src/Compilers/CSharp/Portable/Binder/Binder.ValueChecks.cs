@@ -651,6 +651,10 @@ namespace Microsoft.CodeAnalysis.CSharp
             if (!hasResolutionErrors && CheckValueKind(expr.Syntax, expr, valueKind, checkingReceiver: false, diagnostics: diagnostics) ||
                 expr.HasAnyErrors && valueKind == BindValueKind.RValueOrMethodGroup)
             {
+#if XSHARP
+                if (RequiresRValueOnly(valueKind) && expr is BoundLocal or BoundParameter or BoundPropertyAccess { PropertySymbol: XsVariableSymbol })
+                    return BindFoxFieldRead(expr, diagnostics);
+#endif
                 return expr;
             }
 

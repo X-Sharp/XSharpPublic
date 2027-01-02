@@ -221,6 +221,7 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string MemVarInit = "__MemVarInit";
         internal const string MemVarDecl = "__MemVarDecl";
         internal const string FieldGet = "__FieldGet";
+        internal const string TryGetField = "__TryGetField";
         internal const string FieldSet = "__FieldSet";
         internal const string FieldGetWa = "__FieldGetWa";
         internal const string FieldSetWa = "__FieldSetWa";

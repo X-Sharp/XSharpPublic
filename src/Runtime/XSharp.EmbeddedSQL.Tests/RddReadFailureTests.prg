@@ -170,6 +170,25 @@ BEGIN NAMESPACE XSharp.EmbeddedSQL.Tests
             Check.True(CoreDb.UseArea(TRUE, driver, path, "faultrows", shared, FALSE))
             RETURN RuntimeState.DataSession:CurrentWorkarea
 
+        #pragma options("fox3", on)
+        [Fact];
+        PUBLIC METHOD FoxFieldReadFailure() AS VOID
+            RunInEmbeddedSqlScope({ =>
+                LOCAL qty := 99 AS INT
+                VAR driver := (ReadFaultRdd)Prepare(TYPEOF(ReadFaultRdd), FALSE)
+                DbGoTo(2)
+                driver:Fault := "field"
+                Check.Throws<IOException>((Action){ => Check.Equal(20, qty) })
+                Check.Equal(1, driver:Hits)
+                Check.Equal(99, m.qty)
+                Check.Equal(20, qty)
+                Check.Equal(2, (INT)RecNo())
+                SELECT qty, m.qty AS saved FROM faultrows WHERE id = 2 INTO CURSOR checkedrow
+                VerifyTable(1, "Field read and caller local after a read failure", TRUE, {{20, 99}})
+            }, FALSE)
+            RETURN
+        #pragma options("fox3", default)
+
         [Theory, InlineData(TRUE), InlineData(FALSE)];
         PUBLIC METHOD FilterDuringJoin(disabled AS LOGIC) AS VOID
             RunInEmbeddedSqlScope({ =>

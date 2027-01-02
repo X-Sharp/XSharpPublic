@@ -43,6 +43,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     // A list keeps the display and execution order the same.
     LOCAL benchmarks := List<KeyValuePair<STRING, Action<INT, INT>>>{} AS List<KeyValuePair<STRING, Action<INT, INT>>>
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"LocalAccess", { warmup, runs => LocalAccessBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"FoxFieldReads", { warmup, runs => FoxFieldReadsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"NtxAccess", { warmup, runs => NtxAccessBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"ResidualScan", { warmup, runs => ResidualScanBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"RepeatedSelect", { warmup, runs => RepeatedSelectBenchmark(warmup, runs) }})
@@ -356,6 +357,48 @@ FUNCTION SampleMedian(samples AS List<REAL8>) AS REAL8
         RETURN (samples[middle - 1] + samples[middle]) / 2
     ENDIF
     RETURN samples[middle]
+
+STATIC FUNCTION FoxFieldReadsBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR reads := 100000
+    LOCAL measure := { label, explicitLocal, expected =>
+        VAR checksum := 0
+        VAR elapsed := MeasureStatement({ => checksum := ReadFoxField(explicitLocal, reads) }, ;
+            NULL, warmups, iterations, FALSE, { =>
+                IF checksum != expected * reads
+                    THROW Exception{i"Unexpected {label} checksum {checksum}"}
+                ENDIF
+            }, NULL)
+        Console.WriteLine(i"  {label}: {reads} reads median {elapsed:F3} ms, checksum {checksum}")
+    } AS Action<STRING, LOGIC, INT>
+
+    DbSelectArea(0)
+    measure("No work area", FALSE, 3)
+    CREATE CURSOR foxmiss (id I)
+    INSERT INTO foxmiss VALUES (7)
+    measure("Field miss", FALSE, 3)
+    CREATE CURSOR foxhit (qty I)
+    INSERT INTO foxhit VALUES (7)
+    measure("Field hit", FALSE, 7)
+    measure("Explicit m.qty", TRUE, 3)
+    RETURN
+
+#pragma options("fox3", on)
+#pragma options("undeclared", on)
+STATIC FUNCTION ReadFoxField(explicitLocal AS LOGIC, reads AS INT) AS INT
+    LOCAL qty := 3 AS INT
+    VAR total := 0
+    IF m.explicitLocal
+        FOR VAR n := 1 TO m.reads
+            total += m.qty
+        NEXT
+    ELSE
+        FOR VAR n := 1 TO m.reads
+            total += qty
+        NEXT
+    ENDIF
+    RETURN total
+#pragma options("undeclared", default)
+#pragma options("fox3", default)
 
 STATIC FUNCTION MacroOverloadsBenchmark(warmups AS INT, iterations AS INT) AS VOID
     LOCAL measure := { expression, expected =>

@@ -71,12 +71,26 @@ FUNCTION  __StringNotEquals(strLHS AS STRING, strRHS AS STRING) AS LOGIC
 /// <exclude />
 FUNCTION __FieldGet( fieldName AS STRING ) AS USUAL
     LOCAL fieldpos := FieldPos( fieldName ) AS DWORD
-    LOCAL ret := NULL AS OBJECT
     IF fieldpos == 0
         THROW Error.VoDbError( EG_ARG, EDB_FIELDNAME, __FUNCTION__,  NAMEOF(fieldName), 1, <OBJECT>{fieldName}  )
-    ELSE
-        _DbThrowErrorOnFailure(__FUNCTION__, CoreDb.FieldGet( fieldpos, REF ret ))
     ENDIF
+    RETURN __ReadField(fieldpos, __FUNCTION__)
+
+/// <exclude />
+FUNCTION __TryGetField(fieldName AS STRING, value OUT USUAL) AS LOGIC
+    // FieldPos clears LastRddError even when the name resolves to a local.
+    VAR rdd := RuntimeState.DataSession:CurrentWorkarea
+    VAR fieldpos := IIF(rdd == NULL, 0, rdd:FieldIndex(fieldName))
+    IF fieldpos <= 0
+        value := NIL
+        RETURN FALSE
+    ENDIF
+    value := __ReadField((DWORD)fieldpos, __FUNCTION__)
+    RETURN TRUE
+
+STATIC FUNCTION __ReadField(fieldpos AS DWORD, caller AS STRING) AS USUAL
+    LOCAL ret := NULL AS OBJECT
+    _DbThrowErrorOnFailure(caller, CoreDb.FieldGet(fieldpos, REF ret))
     IF ret == NULL
         CoreDb.FieldInfo(DBS_BLANK, fieldpos, REF ret)
     ENDIF

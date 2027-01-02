@@ -16,6 +16,14 @@ The 78 UPDATE and DELETE cases in `Vfp9Dml.tsv` check affected rows, `_TALLY`, t
 
 By default the suite also compares ten deterministic seeds each for reads and writes, mutates 250 SQL commands and runs 100 resource checks. Set `$env:XSHARP_SQL_STRESS = '1'` before running the same tests for 200 read seeds, 100 write seeds, 10,000 parser mutations and 10,000 resource iterations. The parser and resource tests run in separate worker processes.
 
+## Field names in compiled FoxPro expressions
+
+With `/fox3+ /undeclared+`, a bare read such as `qty` checks the current work area before a `LOCAL` or routine parameter. A matching field wins even when its value is NULL. Use `m.qty` for direct access to the variable. In a codeblock, the selected area at evaluation time determines the field. `VAR` locals and codeblock parameters keep their lexical binding.
+
+X# keeps the declared type of a typed local or parameter for overload selection and converts a matching field to that type. Use an untyped `LOCAL` or `USUAL` to preserve the field's value type as in Visual FoxPro. With `/fox3+` alone, `items.qty` already prefers an open alias over a `LOCAL` object. Use `items:qty` to force member access. A known member of a `VAR` local stays early bound.
+
+These switches apply to compiled expressions, including host values supplied to INSERT. SQL text, macro compilation and the [standalone optimizer setting](#dbeval-and-for-conditions) have separate name resolution rules. Rebuild callers with a matching XSharp.RT that provides `__TryGetField`.
+
 ## FoxPro string results and NULL
 
 Compiled calls to `STR()`, `PADL()`, `PADR()` and `PADC()` return `STRING`, including calls with a `USUAL` value. These calls preserve the earlier XSharp conversions. For example, `STR(.NULL.)` formats zero, `STR(1,,2)` uses the default width of ten, and an empty padding fill uses a space. Invalid numeric dimensions still raise errors.

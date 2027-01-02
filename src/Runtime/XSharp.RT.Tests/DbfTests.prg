@@ -16,6 +16,33 @@ BEGIN NAMESPACE XSharp.RT.Tests
 
 	CLASS DbfTests
 
+        [Fact, Trait("Category", "DBFFuncs")];
+        METHOD FieldLookupPreservesErrorOnMiss() AS VOID
+            VAR area := VoDbGetSelect()
+            VAR previous := RuntimeState.LastRddError
+            VAR file := Path.Combine(Path.GetTempPath(), Guid.NewGuid():ToString("N") + ".dbf")
+            TRY
+                Assert.True(DbCreate(file, {{"QTY","N",5,0}}, "DBFNTX", TRUE, "fieldtest"))
+                DbAppend()
+                FieldPut(1, 15)
+                VAR failure := IOException{"Previous read failed"}
+                RuntimeState.LastRddError := failure
+                Assert.False(__TryGetField("missing", OUT VAR value))
+                Assert.Same(failure, RuntimeState.LastRddError)
+                Assert.True(IsNil(value))
+                Assert.True(__TryGetField("qty", OUT value))
+                Assert.Equal(15, (INT)value)
+                Assert.Equal((INT)__FieldGet("QTY"), (INT)value)
+            FINALLY
+                IF Used("fieldtest")
+                    DbCloseArea("fieldtest")
+                ENDIF
+                VoDbSetSelect((INT)area)
+                RuntimeState.LastRddError := previous
+                System.IO.File.Delete(file)
+            END TRY
+            RETURN
+
 		[Fact, Trait("Category", "DBFFuncs")];
 		METHOD DBCreate_Tests() AS VOID
 			LOCAL aFields AS ARRAY

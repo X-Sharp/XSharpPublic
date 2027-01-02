@@ -32,8 +32,6 @@ BEGIN NAMESPACE XSharp.RDD
             SELF:ReturnRawData := FALSE
             SELF:_Memo := oFlexMemo := MEMOCLASS{SELF}
 
-            SELF:oFlexMemo:ExportMode := BLOB_EXPORT_APPEND
-
         /// <inheritdoc />
         OVERRIDE PROPERTY Driver AS STRING GET nameof(RDDCLASS)
 
@@ -111,7 +109,7 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
          ENDIF
          IF nOrdinal == DBS_BLOB_TYPE .OR. nOrdinal == DBS_BLOB_LEN .OR. nOrdinal == DBS_BLOB_POINTER
-            USING VAR read := SELF:OpenMemoRead(SELF:oFlexMemo:_area, nFldPos, OUT VAR blockNbr)
+            USING VAR read := SELF:OpenMemoRead(SELF:oFlexMemo:Area, nFldPos, OUT VAR blockNbr)
             SWITCH nOrdinal
             CASE DBS_BLOB_TYPE
                RETURN SELF:oFlexMemo:GetBlockType(blockNbr)
@@ -165,57 +163,10 @@ BEGIN NAMESPACE XSharp.RDD
                 oResult := DB_MEMO_FPT
             CASE DbInfo.DBI_MEMOVERSION
                 oResult := DB_MEMOVER_STD
-            CASE DbInfo.BLOB_GET
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-
-            CASE DbInfo.BLOB_NMODE
-                IF oNewValue IS LONG VAR iExportMode
-                    SELF:oFlexMemo:ExportMode := iExportMode
-                ENDIF
-            CASE DbFieldInfo.DBS_BLOB_DIRECT_TYPE
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbFieldInfo.DBS_BLOB_DIRECT_LEN
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_DIRECT_IMPORT
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_DIRECT_EXPORT
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_DIRECT_GET
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_DIRECT_PUT
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_ROOT_GET
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_ROOT_PUT
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_ROOT_LOCK
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
-            CASE DbInfo.BLOB_ROOT_UNLOCK
-                IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                    oResult := oFlexMemo:BlobInfo(nOrdinal, oBlob)
-                ENDIF
             OTHERWISE
-                oResult := SUPER:Info(nOrdinal, oNewValue)
+                IF !SELF:oFlexMemo:TryBlobInfo(nOrdinal, oNewValue, OUT oResult)
+                    RETURN SUPER:Info(nOrdinal, oNewValue)
+                ENDIF
             END SWITCH
             RETURN oResult
 

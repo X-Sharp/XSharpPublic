@@ -106,6 +106,30 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData(TYPEOF(DBFBLOB)), InlineData(TYPEOF(DBFFPT)), ;
+            InlineData(TYPEOF(DBFMEMO)), InlineData(TYPEOF(DBFMEMOCDX))];
+        PUBLIC METHOD RootDispatch(driver AS System.Type) AS VOID
+            WithBlobs(driver, {table, dir =>
+                VAR request := BlobData{}{Data := FALSE}
+                Assert.Null(table:Info(DbInfo.BLOB_ROOT_GET, request))
+                Assert.Null(table:Info(DbInfo.BLOB_DIRECT_GET, "invalid"))
+                Assert.True((LOGIC)table:Info(DbInfo.BLOB_ROOT_LOCK, request))
+                TRY
+                    Assert.True((LOGIC)table:Info(DbInfo.BLOB_ROOT_PUT, request))
+                    Assert.False((LOGIC)table:Info(DbInfo.BLOB_ROOT_GET, request))
+                    request:Data := Object{}
+                    VAR failure := Assert.Throws<RddError>({ => table:Info(DbInfo.BLOB_ROOT_PUT, request) })
+                    Assert.Equal((DWORD)Gencode.EG_ARG, failure:GenCode)
+                    Assert.False((LOGIC)table:Info(DbInfo.BLOB_ROOT_GET, request))
+                    request:Data := "replacement"
+                    Assert.True((LOGIC)table:Info(DbInfo.BLOB_ROOT_PUT, request))
+                    Assert.Equal(request:Data, table:Info(DbInfo.BLOB_ROOT_GET, request))
+                FINALLY
+                    Assert.True((LOGIC)table:Info(DbInfo.BLOB_ROOT_UNLOCK, request))
+                END TRY
+            })
+            RETURN
+
         [Theory, InlineData(65535, 1), InlineData(65536, 1019)];
         PUBLIC METHOD ImportAndExport(length AS INT, kind AS INT) AS VOID
             WithBlobs(TYPEOF(DBFFPT), {area, dir =>

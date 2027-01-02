@@ -49,7 +49,7 @@ INTERNAL SEALED CLASS FPTMemo INHERIT FlexMemo
 
     INTERNAL METHOD DetachStorage() AS VOID
         SELF:_oStream := NULL
-        SELF:_area:SetStream(NULL)
+        SELF:Area:SetStream(NULL)
         RETURN
 
     OVERRIDE METHOD CloseMemFile() AS LOGIC
@@ -71,7 +71,7 @@ INTERNAL SEALED CLASS FPTMemo INHERIT FlexMemo
                 _oRdd:_dbfError(ERDD.CORRUPT_HEADER, Gencode.EG_CORRUPTION, "FPTMemo.OpenMemFile")
                 RETURN FALSE
             ENDIF
-            RETURN SELF:_area:Open(_oStream)
+            RETURN SELF:Area:Open(_oStream)
         ENDIF
         RETURN !_oRdd:RejectStorageChange(__FUNCTION__) .AND. SUPER:OpenMemFile(info)
 END CLASS

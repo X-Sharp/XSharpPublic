@@ -12,19 +12,19 @@ USING XSharp.RDD.FlexFile
 BEGIN NAMESPACE XSharp.RDD
 
 INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
-    INTERNAL INITONLY _area AS FlexArea
-    INTERNAL PROPERTY ExportMode AS LONG GET _area:ExportMode SET _area:ExportMode := value
+    PRIVATE _blobs AS FlexBlob
+    INTERNAL PROPERTY Area AS FlexArea GET SELF:_blobs:Area
 
     PROTECTED CONSTRUCTOR(oRDD AS DBF)
         SUPER(oRDD)
-        SELF:_area := FlexArea{oRDD}
+        SELF:_blobs := FlexBlob{oRDD}
 
     PROTECTED ABSTRACT METHOD MemoExtension(fileName AS STRING) AS STRING
 
     OVERRIDE METHOD CreateMemFile(info AS DbOpenInfo) AS LOGIC
         SELF:Extension := SELF:MemoExtension(info:FullName)
         IF SUPER:CreateMemFile(info)
-            RETURN SELF:_area:Create(SELF:_oStream, RuntimeState.MemoBlockSize)
+            RETURN SELF:Area:Create(SELF:_oStream, RuntimeState.MemoBlockSize)
         ENDIF
         SELF:Error(FException(), ERDD.CREATE_MEMO, Gencode.EG_CREATE, "FPTMemo.CreateMemFile")
         RETURN FALSE
@@ -32,7 +32,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
     OVERRIDE METHOD OpenMemFile(info AS DbOpenInfo) AS LOGIC
         SELF:Extension := SELF:MemoExtension(info:FullName)
         IF SUPER:OpenMemFile(info)
-            RETURN SELF:_area:Open(SELF:_oStream)
+            RETURN SELF:Area:Open(SELF:_oStream)
         ENDIF
         SELF:Error(FException(), ERDD.OPEN_MEMO, Gencode.EG_OPEN, "FPTMemo.OpenMemFile")
         RETURN FALSE
@@ -43,7 +43,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
 
     INTERNAL METHOD EncodeField(column AS DbfColumn, value AS OBJECT, raw AS LOGIC) AS BYTE[]
         IF !column:IsBinary
-            RETURN _area:Codec:EncodeValue(value)
+            RETURN SELF:Area:Codec:EncodeValue(value)
         ENDIF
         IF raw .OR. !SELF:IsBinaryMemo(column)
             RETURN (BYTE[])value
@@ -65,23 +65,23 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
         IF SELF:IsBinaryMemo(column)
             RETURN FlexValueCodec.Payload(block) ?? <BYTE>{}
         ENDIF
-        RETURN IIF(block == NULL, column:BlankValue(), _area:Codec:DecodeValue(block))
+        RETURN IIF(block == NULL, column:BlankValue(), SELF:Area:Codec:DecodeValue(block))
 
     INTERNAL METHOD DeleteBlock(blockNbr AS LONG) AS LOGIC
-        RETURN _area:DeleteBlock(blockNbr)
+        RETURN SELF:Area:DeleteBlock(blockNbr)
 
     INTERNAL METHOD GetBlockType(blockNbr AS LONG) AS STRING
-        RETURN _area:GetBlockType(blockNbr)
+        RETURN SELF:Area:GetBlockType(blockNbr)
 
     INTERNAL METHOD GetBlockLen(blockNbr AS LONG) AS LONG
-        RETURN _area:GetBlockLen(blockNbr)
+        RETURN SELF:Area:GetBlockLen(blockNbr)
 
     INTERNAL METHOD GetBlockPos(blockNbr AS LONG) AS LONG
-        RETURN _area:GetBlockPos(blockNbr)
+        RETURN SELF:Area:GetBlockPos(blockNbr)
 
     INTERNAL METHOD GetRawValueWithHeader(nFldPos AS INT) AS BYTE[]
-        USING VAR read := SELF:_oRdd:OpenMemoRead(_area, nFldPos, OUT VAR blockNbr)
-        RETURN _area:GetBlock(blockNbr)
+        USING VAR read := SELF:_oRdd:OpenMemoRead(SELF:Area, nFldPos, OUT VAR blockNbr)
+        RETURN SELF:Area:GetBlock(blockNbr)
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValue/*" />
     OVERRIDE METHOD GetValue(nFldPos AS INT) AS OBJECT
@@ -91,7 +91,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
     OVERRIDE METHOD GetValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC
         IF SELF:_oRdd:_isMemoField(nFldPos)
             TRY
-                RETURN _area:WriteBlockToFile(SELF:GetRawValueWithHeader(nFldPos), fileName)
+                RETURN SELF:_blobs:ExportFile(SELF:GetRawValueWithHeader(nFldPos), fileName)
             CATCH ex AS Exception
                 SELF:Error(ex, Subcodes.ERDD_READ, Gencode.EG_READ, "DBFFPT.GetValueFile")
             END TRY
@@ -100,8 +100,8 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValueLength/*" />
     OVERRIDE METHOD GetValueLength(nFldPos AS INT) AS LONG
-        USING VAR read := SELF:_oRdd:OpenMemoRead(_area, nFldPos, OUT VAR blockNbr)
-        RETURN _area:GetDataLen(blockNbr)
+        USING VAR read := SELF:_oRdd:OpenMemoRead(SELF:Area, nFldPos, OUT VAR blockNbr)
+        RETURN SELF:Area:GetDataLen(blockNbr)
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.PutValue/*" />
     OVERRIDE METHOD PutValue(nFldPos AS INT, oValue AS OBJECT) AS LOGIC
@@ -112,7 +112,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
             TRY
 
                 VAR blockNbr := SELF:_oRdd:_getMemoBlockNumber(nFldPos)
-                blockNbr := _area:PutBlock(blockNbr, bytes)
+                blockNbr := SELF:Area:PutBlock(blockNbr, bytes)
                 IF blockNbr < 0
                     RETURN FALSE
                 ENDIF
@@ -133,7 +133,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
             VAR oColumn := SELF:_oRdd:_GetColumn(nFldPos) ASTYPE DbfColumn
             IF oColumn != NULL .AND. oColumn:IsMemo
                 VAR blockNbr := SELF:_oRdd:_getMemoBlockNumber(nFldPos)
-                blockNbr := _area:ReadBlockFromFile(blockNbr, fileName)
+                blockNbr := SELF:_blobs:ImportFile(blockNbr, fileName)
                 IF blockNbr >= 0
                     RETURN SELF:_oRdd:StoreMemoPointer(oColumn, blockNbr)
                 ENDIF
@@ -151,45 +151,42 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
             IF SELF:Shared
                 SELF:Error(FException(), Subcodes.ERDD_SHARED, Gencode.EG_LOCK, "FPTMemo.Zap")
             ENDIF
-            _area:Zap()
+            SELF:Area:Zap()
             RETURN TRUE
         ELSE
             SELF:Error(FException(), Subcodes.EDB_NOTABLE, Gencode.EG_NOTABLE, "FPTMemo.Zap")
         ENDIF
         RETURN FALSE
 
-    METHOD BlobInfo(nOrdinal AS INT, oBlobInfo AS XSharp.RDD.IBlobData) AS OBJECT
-        LOCAL oResult := TRUE AS OBJECT
-        IF nOrdinal == DbInfo.BLOB_DIRECT_IMPORT .OR. ;
-            nOrdinal == DbInfo.BLOB_DIRECT_PUT .OR. ;
-            nOrdinal == DbInfo.BLOB_ROOT_PUT
-            IF !_oRdd:_CheckReadOnlyWrite() .OR. _oRdd:RejectStorageChange(__FUNCTION__)
-                RETURN FALSE
-            ENDIF
-        ENDIF
-        SWITCH nOrdinal
+    INTERNAL METHOD ImportBlock(fileName AS STRING) AS INT
+        RETURN SELF:_blobs:ImportFile(0, fileName)
 
+    INTERNAL METHOD TryBlobInfo(ordinal AS INT, value AS OBJECT, result OUT OBJECT) AS LOGIC
+        result := NULL
+        SWITCH ordinal
+        CASE DbInfo.BLOB_NMODE
+            IF value IS INT VAR mode
+                SELF:_blobs:ExportMode := mode
+            ENDIF
+            RETURN TRUE
         CASE DbInfo.BLOB_GET
-            VAR nFldPos := Convert.ToInt32(oBlobInfo:Data)
-            IF SELF:_oRdd:_isMemoField(nFldPos)
-                VAR rawData := SELF:GetRawValueWithHeader(nFldPos)
-                oResult := _area:Codec:DecodeValue(rawData)
-                IF oResult IS String VAR strResult
-                    VAR nOffset := oBlobInfo:Start
-                    VAR nLen    := oBlobInfo:Length
-                    // Note that nOffSet is a 1 based offset !
-                    nOffset -= 1
-                    if nLen > strResult:Length - nOffset
-                        nLen := strResult:Length - nOffset
-                    endif
-                    oResult := strResult:Substring(nOffset, nLen)
+            IF value IS IBlobData VAR request
+                VAR position := Convert.ToInt32(request:Data)
+                result := TRUE
+                IF SELF:_oRdd:_isMemoField(position)
+                    result := SELF:_blobs:ReadValue(SELF:GetRawValueWithHeader(position), request, FALSE)
                 ENDIF
             ENDIF
-        OTHERWISE
-            oResult := _area:BlobInfo(nOrdinal, oBlobInfo)
+            RETURN TRUE
+        CASE DbInfo.BLOB_DIRECT_IMPORT
+        CASE DbInfo.BLOB_DIRECT_PUT
+        CASE DbInfo.BLOB_ROOT_PUT
+            IF value IS IBlobData .AND. (!SELF:_oRdd:_CheckReadOnlyWrite() .OR. SELF:_oRdd:RejectStorageChange("BlobInfo"))
+                result := FALSE
+                RETURN TRUE
+            ENDIF
         END SWITCH
-
-        RETURN oResult
+        RETURN SELF:_blobs:TryInfo(ordinal, value, OUT result)
 END CLASS
 
 END NAMESPACE

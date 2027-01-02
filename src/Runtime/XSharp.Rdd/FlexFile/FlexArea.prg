@@ -7,7 +7,6 @@
 USING System
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
-USING System.IO
 
 #ifdef DEBUG
 #define BLANK_DELETED
@@ -59,14 +58,12 @@ INTERNAL PARTIAL CLASS FlexArea
     INTERNAL PROPERTY MemoReadLock AS LOGIC AUTO GET PRIVATE SET
     INTERNAL PROPERTY NextFree   AS DWORD GET _nextFree
     INTERNAL PROPERTY IsFlex AS LOGIC GET _isFlex
-    INTERNAL PROPERTY ExportMode as INT AUTO
 
     INTERNAL CONSTRUCTOR(oRdd as Workarea)
         _oRdd  := oRdd
         SELF:_foxHeader   := FoxHeader{oRdd}
         SELF:_flexHeader  := FlexHeader{oRdd}
         SELF:_lockCount   := 0
-        SELF:ExportMode   := BLOB_EXPORT_APPEND
 
     INTERNAL PROPERTY Codec AS FlexValueCodec GET FlexValueCodec{SELF:_oRdd}
 
@@ -198,31 +195,6 @@ INTERNAL PARTIAL CLASS FlexArea
             SELF:Error(FException(), Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.GetBlock")
         ENDIF
         RETURN block
-
-    /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.WriteBlockToFile/*" />
-    INTERNAL METHOD WriteBlockToFile(nBlockNr as INT, FileName as STRING) AS LOGIC
-        RETURN SELF:WriteBlockToFile(SELF:GetBlock(nBlockNr), FileName)
-
-    INTERNAL METHOD WriteBlockToFile(block AS BYTE[], FileName AS STRING) AS LOGIC
-        IF block != NULL
-            TRY
-                // So, extract the "real" Data
-                IF SELF:ExportMode == BLOB_EXPORT_APPEND
-                    LOCAL file := System.IO.File.OpenWrite(FileName) AS FileStream
-                    file:Seek(0, SeekOrigin.End)
-                    file:Write(block, 8, block:Length-8)
-                    file:Close()
-                ELSE
-                    LOCAL file := System.IO.File.Create(FileName) AS FileStream
-                    file:Write(block, 8, block:Length-8)
-                    file:Close()
-                ENDIF
-                RETURN TRUE
-            CATCH e as Exception
-                SELF:Error(e, Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.WriteBlockToFile")
-            END TRY
-        ENDIF
-        RETURN FALSE
 
     INTERNAL METHOD SetBlockPos(blockNbr AS LONG) AS LOGIC
         // Get the raw data length
@@ -380,20 +352,6 @@ INTERNAL PARTIAL CLASS FlexArea
         ENDIF
         RETURN
 
-    INTERNAL METHOD ReadBlockFromFile(nBlock as LONG, cFileName as STRING, direct := FALSE AS LOGIC) AS LONG
-        LOCAL bFile AS BYTE[]
-        IF XSharp.Core.Functions.File(cFileName)
-            TRY
-                cFileName := FPathName()
-                bFile := System.IO.File.ReadAllBytes(cFileName)
-                VAR kind := IIF(bFile:Length > UInt16.MaxValue, FlexFieldType.StringLong, FlexFieldType.String)
-                RETURN SELF:PutBlock(nBlock, FlexValueCodec.EncodeBytes(bFile, kind), direct)
-            CATCH e as Exception
-                SELF:Error(e, Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.ReadBlockFromFile")
-            END TRY
-        ENDIF
-        RETURN -1
-
     INTERNAL METHOD RoundToBlockSize(nSize AS LONG) AS LONG
         IF SELF:_blockSize > 1
             VAR nDiff := nSize % _blockSize
@@ -513,105 +471,35 @@ INTERNAL PARTIAL CLASS FlexArea
         ENDIF
         RETURN "?"
 
-    METHOD BlobInfo(nOrdinal AS INT, oBlobInfo as XSharp.RDD.IBlobData) AS OBJECT
-        LOCAL blockNr as LONG
-        LOCAL oResult := TRUE AS OBJECT
-        local bData   as byte[]
-        SWITCH nOrdinal
+    INTERNAL METHOD ReadRoot() AS BYTE[]
+        IF !SELF:IsFlex .OR. !SELF:LockHeader(TRUE)
+            RETURN NULL
+        ENDIF
+        TRY
+            RETURN SELF:GetBlock(SELF:_flexHeader:Root)
+        FINALLY
+            SELF:UnLockHeader(TRUE)
+        END TRY
 
-        CASE DbFieldInfo.DBS_BLOB_DIRECT_TYPE
-            blockNr := oBlobInfo:Pointer
-            oResult := SELF:GetBlockType(blockNr)
+    // Caller holds the header lock until the replacement pointer is published.
+    INTERNAL METHOD ReplaceRootBlock(data AS BYTE[]) AS LOGIC
+        VAR previous := SELF:_flexHeader:Root
+        VAR block := SELF:PutBlock(previous, data)
+        IF block <= 0
+            RETURN FALSE
+        ENDIF
+        SELF:_flexHeader:Root := block
+        SELF:WriteHeader()
+        IF previous > 0 .AND. previous != block
+            SELF:DeleteBlock(previous)
+        ENDIF
+        RETURN TRUE
 
-        CASE DbFieldInfo.DBS_BLOB_DIRECT_LEN
-            blockNr := oBlobInfo:Pointer
-            oResult := SELF:GetBlockLen(blockNr)
+    INTERNAL METHOD RootLock() AS LOGIC
+        RETURN !SELF:IsFlex .OR. SELF:_flexHeader:RootLock()
 
-        CASE DbInfo.BLOB_DIRECT_IMPORT
-            blockNr := oBlobInfo:Pointer
-            IF oBlobInfo:Data is STRING VAR strValue
-                oResult := SELF:ReadBlockFromFile(blockNr, strValue, TRUE)
-            ENDIF
-        CASE DbInfo.BLOB_DIRECT_EXPORT
-            blockNr := oBlobInfo:Pointer
-            IF oBlobInfo:Data is STRING VAR strValue
-                oResult := SELF:WriteBlockToFile(blockNr, strValue)
-            ENDIF
-        CASE DbInfo.BLOB_DIRECT_GET
-            blockNr := oBlobInfo:Pointer
-            bData   := SELF:GetBlock(blockNr)
-            oResult := SELF:Codec:DecodeValue(bData)
-            if oBlobInfo:Start != 0 .or. oBlobInfo:Length != Int32.MaxValue
-                LOCAL nStart as LONG
-                LOCAL nLen   as LONG
-                IF oResult IS String VAR strValue
-                    IF oBlobInfo:Start >= 0
-                        nStart := oBlobInfo:Start-1
-                    ELSE
-                        nStart := strValue:Length + oBlobInfo:Start
-                    ENDIF
-                    nLen   := Math.Min(strValue:Length - nStart, oBlobInfo:Length)
-                    oResult := strValue:Substring(nStart, nLen)
-                ELSEIF oResult IS Byte[] VAR bytes
-                    IF oBlobInfo:Start >= 0
-                        nStart := oBlobInfo:Start-1
-                    ELSE
-                        nStart := bytes:Length + oBlobInfo:Start
-                    ENDIF
-                    nLen := Math.Min(bytes:Length - nStart, oBlobInfo:Length)
-                    var aResult := Byte[]{nLen}
-                    System.Array.Copy(bytes,nStart,aResult,0, nLen)
-                    oResult :=aResult
-                ENDIF
-            ENDIF
-
-        CASE DbInfo.BLOB_DIRECT_PUT
-            blockNr := oBlobInfo:Pointer
-            bData   := SELF:Codec:EncodeValue(oBlobInfo:Data)
-            oResult := SELF:PutBlock(blockNr, bData, TRUE)
-        CASE DbInfo.BLOB_ROOT_GET
-            oResult := NULL
-            IF SELF:_isFlex .AND. SELF:LockHeader(TRUE)
-                TRY
-                    bData := SELF:GetBlock(SELF:_flexHeader:Root)
-                FINALLY
-                    SELF:UnLockHeader(TRUE)
-                END TRY
-                IF bData != NULL
-                    oResult := SELF:Codec:DecodeValue(bData)
-                ENDIF
-            ENDIF
-        CASE DbInfo.BLOB_ROOT_PUT
-            IF !SELF:_isFlex .OR. !SELF:LockHeader(TRUE)
-                RETURN FALSE
-            ENDIF
-            TRY
-                bData := SELF:Codec:EncodeValue(oBlobInfo:Data)
-                VAR previous := SELF:_flexHeader:Root
-                blockNr := SELF:PutBlock(previous, bData)
-                IF blockNr <= 0
-                    RETURN FALSE
-                ENDIF
-                SELF:_flexHeader:Root := blockNr
-                SELF:WriteHeader()
-                IF previous > 0 .AND. previous != blockNr
-                    SELF:DeleteBlock(previous)
-                ENDIF
-            FINALLY
-                SELF:UnLockHeader()
-            END TRY
-        CASE DbInfo.BLOB_ROOT_LOCK
-            IF SELF:_isFlex
-                oResult := SELF:_flexHeader:RootLock()
-            ENDIF
-        CASE DbInfo.BLOB_ROOT_UNLOCK
-            IF SELF:_isFlex
-                oResult := SELF:_flexHeader:RootUnLock()
-            ENDIF
-        OTHERWISE
-            NOP
-        END SWITCH
-        RETURN oResult
+    INTERNAL METHOD RootUnlock() AS LOGIC
+        RETURN !SELF:IsFlex .OR. SELF:_flexHeader:RootUnLock()
 
 #region constants
     INTERNAL CONST MIN_FOXPRO_BLOCKSIZE     := 32 AS LONG

@@ -34,11 +34,11 @@ PARTIAL CLASS DBFCDX
             THROW Error{"Could not write memo " + column:Name}
         ENDIF
         IF fromFile
-            RETURN memo:_area:ReadBlockFromFile(0, (STRING)value)
+            RETURN memo:ImportBlock((STRING)value)
         ENDIF
         VAR bytes := memo:EncodeField(column, value, SELF:ReturnRawData)
         // Preserve the published row's memo until this write passes validation.
-        VAR block := memo:_area:PutBlock(0, bytes)
+        VAR block := memo:Area:PutBlock(0, bytes)
         TRY
             DbCommitJournal.Probe("stage.memo", SELF:FullPath)
         CATCH

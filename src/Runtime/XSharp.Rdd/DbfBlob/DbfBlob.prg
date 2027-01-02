@@ -10,20 +10,16 @@
 // See License.txt in the project root for license information.
 //
 
-USING System.Text
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
-USING XSharp.RDD.CDX
 USING System.Diagnostics
-USING System.IO
-USING STATIC XSharp.Conversions
-using XSharp.RDD.FlexFile
+USING XSharp.RDD.FlexFile
 
 BEGIN NAMESPACE XSharp.RDD
 /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFBLOB/*" />
 [DebuggerDisplay("{Driver,q} ({Alias,nq})")];
 CLASS DBFBLOB INHERIT Workarea
-    INTERNAL _area              as FlexArea
+    PRIVATE _blobs AS FlexBlob
 
     STATIC PROPERTY DefExt AS STRING AUTO
     STATIC CONSTRUCTOR
@@ -31,8 +27,7 @@ CLASS DBFBLOB INHERIT Workarea
 
     CONSTRUCTOR
         SUPER()
-        SELF:_area := FlexArea{SELF}
-        SELF:_area:ExportMode := BLOB_EXPORT_APPEND
+        SELF:_blobs := FlexBlob{SELF}
 
     INTERNAL METHOD Error(ex AS Exception, iSubCode AS DWORD, iGenCode AS DWORD, strFunction AS STRING) AS VOID
         SELF:_dbfError(ex, iSubCode, iGenCode,strFunction)
@@ -46,7 +41,7 @@ CLASS DBFBLOB INHERIT Workarea
 
         SELF:_hFile    := FOpen(SELF:_FileName, SELF:OpenInfo:FileMode)
         IF SELF:IsOpen
-            isOk := _area:Open(XSharp.IO.DbStream{SELF:_hFile})
+            isOk := SELF:_blobs:Area:Open(XSharp.IO.DbStream{SELF:_hFile})
         ELSE
             SELF:Error( FException(),ERDD.OPEN_FILE, XSharp.Gencode.EG_OPEN ,"DBFBLOB.Open")
             isOk := FALSE
@@ -58,7 +53,7 @@ CLASS DBFBLOB INHERIT Workarea
         local isOk := FALSE as LOGIC
         IF SELF:IsOpen
             isOk := SUPER:Close()
-            isOk := _area:Close() .AND. isOk
+            isOk := SELF:_blobs:Area:Close() .AND. isOk
             SELF:_hFile := F_ERROR
         ENDIF
         RETURN isOk
@@ -70,7 +65,7 @@ CLASS DBFBLOB INHERIT Workarea
         IF SELF:IsOpen
             VAR stream := XSharp.IO.DbStream{SELF:_hFile}
             SELF:_FileName := stream:FileName
-            isOk := _area:Create(stream, 1)
+            isOk := SELF:_blobs:Area:Create(stream, 1)
         ELSE
             SELF:Error( FException(), ERDD.CREATE_FILE, XSharp.Gencode.EG_CREATE, "DBFBLOB.Create")
         ENDIF
@@ -85,53 +80,10 @@ CLASS DBFBLOB INHERIT Workarea
         RETURN TRUE
 
     OVERRIDE METHOD Info(nOrdinal as int, oNewValue as object) AS OBJECT
-        LOCAL oResult := NULL AS OBJECT
-        SWITCH nOrdinal
-        CASE DbInfo.BLOB_DIRECT_PUT
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbInfo.BLOB_DIRECT_GET
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbInfo.BLOB_ROOT_GET
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbInfo.BLOB_ROOT_PUT
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbInfo.BLOB_ROOT_LOCK
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbInfo.BLOB_ROOT_UNLOCK
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbInfo.BLOB_DIRECT_IMPORT
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbInfo.BLOB_DIRECT_EXPORT
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbFieldInfo.DBS_BLOB_DIRECT_TYPE
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        CASE DbFieldInfo.DBS_BLOB_DIRECT_LEN
-            IF oNewValue IS XSharp.RDD.IBlobData VAR oBlob
-                oResult := _area:BlobInfo(nOrdinal, oBlob)
-            ENDIF
-        OTHERWISE
-            oResult := SUPER:Info(nOrdinal, oNewValue)
-        END SWITCH
-        RETURN oResult
-
+        IF SELF:_blobs:TryInfo(nOrdinal, oNewValue, OUT VAR result)
+            RETURN result
+        ENDIF
+        RETURN SUPER:Info(nOrdinal, oNewValue)
 END CLASS
 
 END NAMESPACE

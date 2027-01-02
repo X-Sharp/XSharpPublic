@@ -19,7 +19,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE _inBatch := FALSE AS LOGIC
 
         // Methods for Creating Indices
-        INTERNAL METHOD Create(createInfo AS DbOrderCreateInfo ) AS LOGIC
+        INTERNAL METHOD Create(createInfo AS DbOrderCreateInfo, previous AS CdxTag) AS LOGIC
             LOCAL isOk AS LOGIC
             LOCAL hasForCond AS LOGIC
             SELF:_ordCondInfo := SELF:_oRdd:OrderCondInfo:Clone()
@@ -71,13 +71,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:ThrowException(  Subcodes.EDB_CREATEINDEX, Gencode.EG_ARG,"OrdCreate", "Missing Order Name")
                 RETURN FALSE
             ENDIF
-            // now verify if the order already exists in the bag and when so, then delete it from the orderbag
-            FOREACH VAR tag IN SELF:OrderBag:Tags
-                IF String.Compare(tag:OrderName, SELF:OrderName, TRUE) == 0
-                    SELF:OrderBag:Destroy(tag)
-                    EXIT
-                ENDIF
-            NEXT
+            IF previous != NULL .AND. !SELF:_bag:RemoveForReplacement(previous)
+                RETURN FALSE
+            ENDIF
 
             IF SELF:_keySize > 0
                 SELF:AllocateBuffers()

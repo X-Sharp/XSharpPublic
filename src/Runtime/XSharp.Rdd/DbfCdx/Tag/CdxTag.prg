@@ -24,6 +24,8 @@ BEGIN NAMESPACE XSharp.RDD.CDX
     INTERNAL SEALED PARTIAL CLASS CdxTag
         #region constants
         PRIVATE CONST MAX_KEY_LEN       := 240  AS WORD
+        // A nonblank value survives trimming. The extra byte exposes unbounded results.
+        PRIVATE STATIC INITONLY MemoSample := String{c'~', MAX_KEY_LEN + 1} AS STRING
         #endregion
         #region fields
         PRIVATE _Encoding AS Encoding
@@ -31,6 +33,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE _Conditional  AS LOGIC
         PRIVATE _Descending   AS LOGIC
         INTERNAL PROPERTY Candidate AS LOGIC AUTO
+        INTERNAL PROPERTY MemoKey AS LOGIC AUTO
         PRIVATE _Unique       AS LOGIC
         PRIVATE _Custom       AS LOGIC
         /// <include file="XSharp.RDD.Docs.xml" path="doc/CdxTag._SingleField/*" />
@@ -432,7 +435,6 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         INTERNAL METHOD EvaluateExpressions(lCalculateKeySize as LOGIC) AS LOGIC
             LOCAL evalOk AS LOGIC
             LOCAL oKey := NULL AS OBJECT
-            LOCAL fields := NULL AS List<INT>
             LOCAL nKeySize    as LONG       // calculated key size
             evalOk := TRUE
             SELF:_Valid := TRUE
@@ -445,20 +447,34 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             IF ! evalOk
                 RETURN FALSE
             ENDIF
+            VAR fields := CdxKeyFields{}
+            IF lCalculateKeySize
+                fields:MemoSample := MemoSample
+            ENDIF
+            VAR previous := SELF:_oRdd:_fieldList
             TRY
-                SELF:_oRdd:GoTo(0)
-                SELF:_oRdd:_fieldList := fields := List<INT>{}
+                IF !SELF:_oRdd:GoTo(0)
+                    RETURN FALSE
+                ENDIF
+                SELF:_oRdd:_fieldList := fields
                 oKey := SELF:_oRdd:EvalBlock(SELF:_KeyCodeBlock)
-                SELF:_oRdd:_fieldList := NULL
                 SELF:_indexedFields := fields:ToArray()
             CATCH AS Exception
                 evalOk := FALSE
+            FINALLY
+                SELF:_oRdd:_fieldList := previous
             END TRY
             IF !evalOk
                 SELF:_Valid := FALSE
                 RETURN FALSE
             ENDIF
-            IF oKey IS STRING VAR strKey
+            SELF:MemoKey := fields:HasTextMemo .AND. oKey IS STRING
+            IF SELF:MemoKey
+                IF lCalculateKeySize .AND. SELF:_oRdd:FieldIndex(SELF:_KeyExpr:Trim(c' ', c'(', c')')) > 0
+                    SELF:_oRdd:_dbfError(34u, Gencode.EG_DATATYPE, "DBFVFP.OrderCreate", "Cannot index a memo field directly.", FALSE)
+                    RETURN FALSE
+                ENDIF
+            ELSEIF oKey IS STRING VAR strKey
                 IF strKey:Length > MAX_KEY_LEN
                     SELF:_oRdd:_dbfError(Subcodes.EDB_EXPR_WIDTH,Gencode.EG_SYNTAX,  "DBFCDX.EvaluateExpressions", FALSE)
                     return FALSE
@@ -569,7 +585,12 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 IF SELF:_NullableKey
                     nKeySize += 1
                 ENDIF
-                IF SELF:Header != NULL .AND. SELF:Header:KeySize != nKeySize
+                // A stored memo key may have a native VFP width or a legacy X# width.
+                // Transaction copies have the same physical size without a header.
+                IF SELF:MemoKey .AND. !lCalculateKeySize
+                    nKeySize := SELF:_keySize
+                    isOk := SELF:RiWidth > 0
+                ELSEIF SELF:Header != NULL .AND. SELF:Header:KeySize != nKeySize
                     IF SELF:_Collation != NULL
                         nKeySize := SELF:Header:KeySize
                     ELSE
@@ -580,6 +601,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
              ENDIF
             IF SELF:Candidate .AND. SELF:_Collation != NULL .AND. lCalculateKeySize
                 nKeySize *= 2
+            ENDIF
+            IF SELF:MemoKey .AND. (!isOk .OR. nKeySize > MAX_KEY_LEN)
+                SELF:_oRdd:_dbfError(112u, Gencode.EG_LIMIT, "DBFVFP.EvaluateExpressions", "Invalid key length.", FALSE)
+                RETURN FALSE
             ENDIF
             IF lCalculateKeySize
                 SELF:_keySize := (WORD) nKeySize

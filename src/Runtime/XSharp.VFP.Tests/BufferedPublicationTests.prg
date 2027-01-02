@@ -309,7 +309,7 @@ CLASS BufferedPublicationTests
             CREATE TABLE sample FREE (qty I, payload M)
             INSERT INTO sample VALUES (7, "original")
             INSERT INTO sample VALUES (8, "second")
-            INDEX ON PADR(LEFT(payload, 10), 10) TAG bynote
+            INDEX ON LEFT(payload, 10) TAG bynote
             SET ORDER TO bynote
             Check.True(DbSeek("original"))
             USE

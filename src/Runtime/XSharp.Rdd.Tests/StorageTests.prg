@@ -1929,6 +1929,52 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             }, driver)
             RETURN
 
+        [Theory, InlineData(4), InlineData(10)];
+        PUBLIC METHOD StoredMemoExpressionWidth(width AS INT) AS VOID
+            WithCdxFields(<RddFieldInfo>{RddFieldInfo{"Payload", "M", 4, 0}}, {table, name, indexName =>
+                FOREACH VAR text IN <STRING>{"same-BBBBB-tail", "same-AAAAA-tail"}
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, text))
+                NEXT
+                // Build real four-byte (legacy X#) or ten-byte keys. The equal-length
+                // expression swap leaves the CDX header offsets and compressed keys intact.
+                VAR seed := IIF(width == 4, "PADR(PAYLOAD, 4)", "PADR(PAYLOAD,10)")
+                VAR expression := "LEFT(PAYLOAD,10)"
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "bymemo", Expression := seed}))
+                Assert.True(RuntimeState.Workareas:CloseArea(table))
+                VAR bytes := File.ReadAllBytes(indexName)
+                VAR offset := System.Text.Encoding.ASCII:GetString(bytes):IndexOf(seed, StringComparison.Ordinal)
+                Assert.True(offset >= 512)
+                Assert.Equal(width, (INT)BitConverter.ToUInt16(bytes, offset - 512 + 12))
+                Assert.Equal(expression:Length + 1, (INT)BitConverter.ToUInt16(bytes, offset - 2))
+                System.Text.Encoding.ASCII:GetBytes(expression):CopyTo(bytes, offset)
+                File.WriteAllBytes(indexName, bytes)
+
+                FOREACH VAR rebuild IN <LOGIC>{TRUE, FALSE}
+                    Assert.True(CoreDb.UseArea(TRUE, TYPEOF(DBFVFP), name, "cities", FALSE, FALSE))
+                    VAR reader := RuntimeState.Workareas:CurrentWorkarea
+                    Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "bymemo"}))
+                    Assert.Equal(expression, (STRING)reader:OrderInfo(DBOI_EXPRESSION, DbOrderInfo{}))
+                    Assert.Equal(width, Convert.ToInt32(reader:OrderInfo(DBOI_KEYSIZE, DbOrderInfo{})))
+                    AssertCdxSeek(reader, IIF(width == 4, "same", "same-AAAAA"), (DWORD)IIF(width == 4, 1, 2))
+                    IF rebuild
+                        Assert.True(reader:OrderListRebuild())
+                    ENDIF
+                    Assert.True(RuntimeState.Workareas:CloseArea(reader))
+                NEXT
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD ClassicCdxRejectsEmptyMemoKey() AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.False(table:OrderCreate(DbOrderCreateInfo{}{Order := "bycity", Expression := "LEFT(CITY,10)"}))
+                VAR failure := Assert.IsType<RddError>(RuntimeState.LastRddError)
+                Assert.Equal((DWORD)Subcodes.EDB_EXPRESSION, failure:SubCode)
+                Assert.Equal((DWORD)Gencode.EG_SYNTAX, failure:GenCode)
+            }, "DBFCDX", TRUE)
+            RETURN
+
         [Theory, InlineData("F", 4, FALSE), InlineData("F:N", 5, TRUE), InlineData("F", 8, TRUE), ;
             InlineData("F", 12, FALSE), InlineData("B", 8, TRUE), InlineData("B:N", 8, FALSE)];
         PUBLIC METHOD FloatingPointCdx(fieldType AS STRING, width AS INT, populated AS LOGIC) AS VOID

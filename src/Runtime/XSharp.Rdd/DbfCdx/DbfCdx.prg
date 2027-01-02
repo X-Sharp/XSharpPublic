@@ -25,6 +25,12 @@ DEFINE MISSING_RECNO := 0xFFFFFFFF AS DWORD
 #endif
 
 BEGIN NAMESPACE XSharp.RDD
+    // Per-evaluation state, including repeated reads of the same field.
+    INTERNAL SEALED CLASS CdxKeyFields INHERIT List<INT>
+        INTERNAL MemoSample AS STRING
+        INTERNAL HasTextMemo AS LOGIC
+    END CLASS
+
     // Inherits all standard DBF and Memo behavior
     // Only adds Order Handling
     /// <include file="XSharp.RDD.Docs.xml" path="doc/DBFCDX/*" />
@@ -36,9 +42,7 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL PROPERTY CurrentOrder AS CdxTag GET _indexList:CurrentOrder
         OVERRIDE PROPERTY Driver  AS STRING GET nameof(DBFCDX)
         INTERNAL PROPERTY MustForceRel AS LOGIC GET _RelInfoPending != NULL
-        // this is used to monitor which fields are using during index creation
-        // so we can deduce if there is a nullable field in the index
-        INTERNAL _fieldList AS List<INT>
+        INTERNAL _fieldList AS CdxKeyFields
 
         PROTECTED VIRTUAL METHOD IsPrimaryOrderTag(tagName AS STRING) AS LOGIC
             RETURN FALSE
@@ -134,13 +138,18 @@ BEGIN NAMESPACE XSharp.RDD
 
 
             #region Order Support
-            // GetValue is overridden so we can keep track of the fields
-            // that are using in calculating an index expression.
-            // _fieldList will only be set when the code to evaluate index expressions
-            // is running
             OVERRIDE METHOD GetValue(nFldPos as LONG) AS OBJECT
                 IF SELF:_fieldList != NULL
                     SELF:_fieldList:Add(nFldPos)
+                    IF SELF IS DBFVFP .AND. !SELF:ReturnRawData .AND. nFldPos > 0 .AND. nFldPos <= SELF:FieldCount
+                        VAR field := SELF:_Fields[nFldPos - 1]
+                        IF field:FieldType == DbFieldType.Memo .AND. !field:IsBinary
+                            SELF:_fieldList:HasTextMemo := TRUE
+                            IF SELF:_fieldList:MemoSample != NULL .AND. SELF:EoF
+                                RETURN SELF:_fieldList:MemoSample
+                            ENDIF
+                        ENDIF
+                    ENDIF
                 ENDIF
                 RETURN SUPER:GetValue(nFldPos)
             OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT

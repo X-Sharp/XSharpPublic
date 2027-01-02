@@ -158,33 +158,40 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 // Exception ?
                 RETURN FALSE
             ENDIF
-            VAR oTag := SELF:_FindTagByName(cTag)
-            VAR lOk := TRUE
-            IF oTag != NULL_OBJECT
-                IF oTag:Candidate
-                    THROW Error{"Cannot replace key constraint tag " + cTag}
-                ENDIF
-                VAR last := SELF:_tagList:Tags:Count == 1
-                IF last .AND. !SELF:IsPersistent
-                    SELF:CheckTemporaryPath(SELF:FullPath)
-                ENDIF
-                IF !SELF:Destroy(oTag)
+            VAR previous := SELF:_FindTagByName(cTag)
+            IF previous != NULL .AND. previous:Candidate
+                THROW Error{"Cannot replace key constraint tag " + cTag}
+            ENDIF
+            // DBFVFP must validate the expression before dropping the old tag.
+            IF previous != NULL .AND. !(SELF:_oRdd IS DBFVFP)
+                IF !SELF:RemoveForReplacement(previous)
                     RETURN FALSE
                 ENDIF
-                IF last
-                    IF !SELF:CreateBag(SELF:FullPath, SELF:ClosedFile)
-                        RETURN FALSE
-                    ENDIF
-                    SELF:_oRdd:_indexList:_AddBag(SELF)
-                ENDIF
+                previous := NULL
             ENDIF
-            oTag := CdxTag{SELF}
-            lOk := oTag:Create(info)
+            VAR oTag := CdxTag{SELF}
+            VAR lOk := oTag:Create(info, previous)
             IF lOk
                 oTag := CdxTag{SELF, oTag:Header:PageNo, oTag:OrderName, oTag:Candidate, oTag:Custom}
                 SELF:AddTag(oTag)
             ENDIF
             RETURN lOk
+
+        INTERNAL METHOD RemoveForReplacement(tag AS CdxTag) AS LOGIC
+            VAR last := SELF:_tagList:Tags:Count == 1
+            IF last .AND. !SELF:IsPersistent
+                SELF:CheckTemporaryPath(SELF:FullPath)
+            ENDIF
+            IF !SELF:Destroy(tag)
+                RETURN FALSE
+            ENDIF
+            IF last
+                IF !SELF:CreateBag(SELF:FullPath, SELF:ClosedFile)
+                    RETURN FALSE
+                ENDIF
+                SELF:_oRdd:_indexList:_AddBag(SELF)
+            ENDIF
+            RETURN TRUE
 
 
         METHOD AddTag(oTag AS CdxTag) AS LOGIC

@@ -61,8 +61,7 @@ PARTIAL CLASS DBF
         IF SELF:_pendingMemoChanges == NULL
             SELF:_BufferValid := FALSE
         ENDIF
-        IF SELF:_HasMemo .AND. ((SELF:_Memo IS FPTMemo VAR fpt .AND. fpt:_area:IsFlex) .OR. ;
-                (SELF:_Memo IS DBVMemo VAR dbv .AND. dbv:_area:IsFlex))
+        IF SELF:_HasMemo .AND. SELF:_Memo IS FlexMemo VAR memo .AND. memo:_area:IsFlex
             SELF:_InvalidateInputBuffer()
         ENDIF
         RETURN

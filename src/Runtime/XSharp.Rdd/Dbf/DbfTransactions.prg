@@ -276,7 +276,7 @@ END CLASS
                         IF rdd != NULL .AND. rdd:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
                             FOREACH VAR block IN SELF:_operationAllocatedMemo
                                 frame:AllocatedMemoBlocks:Remove(block)
-                                memo:_area:DeleteBlock(block)
+                                memo:DeleteBlock(block)
                             NEXT
                         ENDIF
                     ENDIF

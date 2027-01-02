@@ -75,10 +75,7 @@ PARTIAL CLASS DBF
     PRIVATE PROTECTED _pendingMemoChanges AS List<ValueTuple<INT, INT>>
 
     INTERNAL VIRTUAL METHOD RetireMemoBlock(block AS INT) AS LOGIC
-        IF SELF:_Memo IS FPTMemo VAR memo
-            RETURN memo:_area:DeleteBlock(block)
-        ENDIF
-        RETURN ((DBVMemo)SELF:_Memo):_area:DeleteBlock(block)
+        RETURN ((FlexMemo)SELF:_Memo):DeleteBlock(block)
 
     INTERNAL METHOD StoreMemoPointer(column AS DbfColumn, replacement AS INT, isNull := FALSE AS LOGIC) AS LOGIC
         VAR prior := column:GetValue(SELF:_RecordBuffer)

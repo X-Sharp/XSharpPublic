@@ -88,6 +88,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 64) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesLarge", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoReplacements", { warmup, runs => TemporaryMemoReplacementsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"FlexMemoConstruction", { warmup, runs => FlexMemoConstructionBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"FlexMemoReuse", { warmup, runs => FlexMemoReuseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"FlexMemoShared", { warmup, runs => FlexMemoSharedBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
@@ -737,6 +738,21 @@ STATIC FUNCTION TemporaryMemoReplacementsBenchmark(warmups AS INT, iterations AS
         IF allocations:Count > 0
             Console.WriteLine(i"  Median {SampleMedian(allocations):F0} allocated bytes")
         ENDIF
+    NEXT
+    RETURN
+
+STATIC FUNCTION FlexMemoConstructionBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    FOREACH VAR createDriver IN <Func<XSharp.RDD.DBF>>{ ;
+        { => XSharp.RDD.DBFFPT{} }, { => XSharp.RDD.DBFCDX{} }, ;
+        { => XSharp.RDD.DBFMEMO{} }, { => XSharp.RDD.DBFMEMOCDX{} }}
+        USING VAR sample := createDriver()
+        Console.WriteLine("  " + sample:Driver)
+        VAR elapsed := MeasureStatement({ =>
+            FOR VAR i := 1 TO 1000
+                USING VAR driver := createDriver()
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { => }, NULL)
+        Console.WriteLine(i"  1000 driver constructions, median {elapsed:F3} ms")
     NEXT
     RETURN
 

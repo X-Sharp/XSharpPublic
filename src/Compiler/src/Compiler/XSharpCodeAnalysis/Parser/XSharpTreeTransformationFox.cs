@@ -965,6 +965,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     name = entity.ShortName;
                     var super = GenerateSuper();
                     var member = MakeSimpleMemberAccess(super, GenerateSimpleName(name));
+                    member.XNode = context;     // the binder needs this to recognize DODEFAULT()
                     ArgumentListSyntax argList;
                     if (context.ArgList != null)
                     {
@@ -978,6 +979,14 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                             argList = EmptyArgumentList();
                     }
                     expr = _syntaxFactory.InvocationExpression(member, argList);
+                    if (string.Equals(name, "Refresh", StringComparison.OrdinalIgnoreCase) && argList.Arguments.Count == 0 &&
+                        (context.Parent is XP.ExpressionStmtContext || context.Parent is XP.FoxexpressionStmtContext))
+                    {
+                        // The Refresh() of a Form or control has default code, but it also calls the handler of the event, which is this method
+                        var lambda = _syntaxFactory.ParenthesizedLambdaExpression(default, default, null, EmptyParameterList(),
+                            SyntaxFactory.MakeToken(SyntaxKind.EqualsGreaterThanToken), null, expr);
+                        expr = GenerateMethodCall(XSharpSpecialNames.FoxDoDefault, MakeArgumentList(MakeArgument(GenerateSelf()), MakeArgument(lambda)));
+                    }
                     context.Put(expr);
                     return;
                 }
@@ -1064,17 +1073,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
 
         public ExpressionSyntax createAddObject(XP.FoxaddobjectclauseContext context)
         {
-            InitializerExpressionSyntax init = null;
-            if (context._FieldsInits.Count > 0)
+            // The Init event must see the values of the WITH clause. So the runtime sets the values, and waits with the Init event
+            // until the object is added to its parent:
+            //    (Type) FoxObjectCreator.Create(typeof(Type), {|| Type{} }, "Name", value, ...)
+            var type = context.Type.Get<TypeSyntax>();
+            var lambda = _syntaxFactory.ParenthesizedLambdaExpression(default, default, null, EmptyParameterList(),
+                SyntaxFactory.MakeToken(SyntaxKind.EqualsGreaterThanToken), null, CreateObject(type, EmptyArgumentList()));
+            var args = new List<ArgumentSyntax>() { MakeArgument(MakeTypeOf(type)), MakeArgument(lambda) };
+            foreach (var field in context._FieldsInits)
             {
-                init = _syntaxFactory.InitializerExpression(
-                    SyntaxKind.ObjectInitializerExpression,
-                    SyntaxFactory.OpenBraceToken,
-                    MakeSeparatedList<ExpressionSyntax>(context._FieldsInits),
-                    SyntaxFactory.CloseBraceToken);
-
+                args.Add(MakeArgument(GenerateLiteral(field.Name.GetText())));
+                args.Add(MakeArgument(MakeCastTo(UsualType, field.Expr.Get<ExpressionSyntax>())));
             }
-            return CreateObject(context.Type.Get<TypeSyntax>(), EmptyArgumentList(), init);
+            return MakeCastTo(type, GenerateMethodCall(XSharpSpecialNames.FoxAddMember, MakeArgumentList(args.ToArray())));
         }
 
         public override void ExitFoxclassvars([NotNull] XP.FoxclassvarsContext context)
@@ -1498,6 +1509,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     }
                 }
             }
+            // The objects are added after the properties have their values. The binder uses these calls only for a Custom
+            foreach (var member in context._Members)
+            {
+                if (member is XP.FoxaddobjectContext added)
+                    stmts.Add(createAddObjectCall(added));
+            }
             if (stmts.Count == 0)
                 return null;
             var super = _syntaxFactory.InvocationExpression(
@@ -1610,6 +1627,19 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             }
         }
 
+        // SELF:__FoxAddObject("Name", SELF:Name)
+        private StatementSyntax createAddObjectCall(XP.FoxaddobjectContext context)
+        {
+            var addobject = context.Member;
+            var name = addobject.Id.GetText();
+            var prop = MakeSimpleMemberAccess(GenerateSelf(), GenerateSimpleName(name));
+            var mcall = GenerateThisMethodCall(XSharpSpecialNames.FoxAddObject,
+                MakeArgumentList(MakeArgument(GenerateLiteral(name)), MakeArgument(prop)));
+            var stmt = GenerateExpressionStatement(mcall, context, true);
+            stmt.XNode = addobject;
+            return stmt;
+        }
+
         private ConstructorDeclarationSyntax createConstructor(XP.FoxclassContext context, SyntaxListBuilder<MemberDeclarationSyntax> members,
             List<string> fieldNames, ConstructorDeclarationSyntax existingctor)
         {
@@ -1635,21 +1665,24 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 }
                 else if (member is XP.FoxaddobjectContext fac)
                 {
-                    // generate object creation and addobject call
-                    // AddObject(SELF:Property)
-                    var addobject = fac.Member;
-                    var name = addobject.Id.GetText();
-                    var prop = MakeSimpleMemberAccess(GenerateSelf(), GenerateSimpleName(name));
-                    var arg1 = MakeArgument(GenerateLiteral(name));
-                    var arg2 = MakeArgument(prop);
-                    var mcall = GenerateThisMethodCall(XSharpSpecialNames.AddObject, MakeArgumentList(arg1, arg2));
-                    var stmt = GenerateExpressionStatement(mcall, fac);
-                    stmt.XNode = addobject;
-                    stmts.Add(stmt);
-
+                    stmts.Add(createAddObjectCall(fac));
                 }
             }
-            if (stmts.Count > 0 || hasInit || existingctor != null)
+            // The generated calls for a Form or control. The binder leaves these out for a class that inherits from Custom
+            void addCreateCalls(params ArgumentSyntax[] initArgs)
+            {
+                if (context.TypeParameters != null)
+                    return;
+                var begin = GenerateExpressionStatement(GenerateThisMethodCall(XSharpSpecialNames.FoxBeginCreate, EmptyArgumentList()), context, true);
+                begin.XGenerated = true;
+                stmts.Insert(0, begin);
+                var endArgs = new List<ArgumentSyntax>() { MakeArgument(MakeTypeOf(GenerateSimpleName(context.Id.GetText()))) };
+                endArgs.AddRange(initArgs);
+                var end = GenerateExpressionStatement(GenerateThisMethodCall(XSharpSpecialNames.FoxEndCreate, MakeArgumentList(endArgs.ToArray())), context, true);
+                end.XGenerated = true;
+                stmts.Add(end);
+            }
+            if (hasInit || existingctor != null)
             {
                 var argList = new List<ArgumentSyntax>();
                 for (int i = 0; i < initparams.Parameters.Count; i++)
@@ -1661,6 +1694,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 if (existingctor != null)
                 {
                     stmts.AddRange(existingctor.Body.Statements.Nodes);
+                    addCreateCalls();
                     var body = MakeBlock(stmts);
                     ctor = existingctor.Update(existingctor.AttributeLists, existingctor.Modifiers, existingctor.Identifier,
                         existingctor.ParameterList, existingctor.Initializer, body, existingctor.ExpressionBody, existingctor.SemicolonToken);
@@ -1675,6 +1709,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                     var mods = TokenList(SyntaxKind.PublicKeyword);
                     var id = context.Id.Get<SyntaxToken>();
                     GenerateAttributeList(attributeLists, SystemQualifiedNames.CompilerGenerated);
+                    addCreateCalls(argList.ToArray());
                     var body = MakeBlock(stmts);
                     ctor = _syntaxFactory.ConstructorDeclaration(attributeLists, mods, id, initparams, chain, body, null, null);
                     ctor.XGenerated = true;
@@ -1699,6 +1734,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
                 var id = context.Id.Get<SyntaxToken>();
                 GenerateAttributeList(attributeLists, SystemQualifiedNames.CompilerGenerated);
                 attributeLists.Add(MakeClipperCallingConventionAttribute(new List<ExpressionSyntax>()));
+                addCreateCalls(arg);
                 var body = MakeBlock(stmts);
                 ctor = _syntaxFactory.ConstructorDeclaration(attributeLists, mods, id, pars, chain, body, null, null);
                 ctor.XGenerated = true;

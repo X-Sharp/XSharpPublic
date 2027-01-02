@@ -173,8 +173,12 @@ namespace Microsoft.CodeAnalysis.CSharp
         internal const string RTCompilerOptionFox2 = "CompilerOptionFox2";
         internal const string RTCompilerOptionFox3 = "CompilerOptionFox3";
         internal const string RTCompilerOptionOvf = "CompilerOptionOvf";
-        internal const string AddObject = "AddObject";
         internal const string FoxInitProperties = "_InitProperties";
+        internal const string FoxAddObject = "__FoxAddObject";
+        internal const string FoxBeginCreate = "__FoxBeginCreate";
+        internal const string FoxEndCreate = "__FoxEndCreate";
+        internal const string FoxDoDefault = "XSharp.VFP.FoxObjectCreator.DoDefault";
+        internal const string FoxAddMember = "XSharp.VFP.FoxObjectCreator.Create";
         internal const string GetProperty = "_GetProperty";
         internal const string SetProperty = "_SetProperty";
 

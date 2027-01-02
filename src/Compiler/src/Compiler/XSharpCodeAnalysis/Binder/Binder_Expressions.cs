@@ -16,6 +16,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.PooledObjects;
 using Microsoft.CodeAnalysis.Syntax;
 using static LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
+using XP = LanguageService.CodeAnalysis.XSharp.SyntaxParser.XSharpParser;
 
 namespace Microsoft.CodeAnalysis.CSharp
 {
@@ -30,10 +31,60 @@ namespace Microsoft.CodeAnalysis.CSharp
         /// </summary>
         private bool XsSkipFoxInitProperty(ExpressionStatementSyntax node)
         {
+            if (node.XGenerated && node.Expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax call })
+            {
+                switch (call.Name.Identifier.ValueText)
+                {
+                    case XSharpSpecialNames.FoxBeginCreate:
+                    case XSharpSpecialNames.FoxEndCreate:
+                        // The calls that create a Form or a control. Custom does not have these methods.
+                        return !ContainingType.InheritsFromVfpControl();
+                    case XSharpSpecialNames.FoxAddObject:
+                        // This call is generated twice. The Init of a Custom is called by the constructor of the base class, so
+                        // the objects must be added before that, in _InitProperties. The other classes do it in their constructor.
+                        if (node.Parent?.Parent is MethodDeclarationSyntax)
+                            return ContainingType.InheritsFromVfpControl();
+                        return !ContainingType.InheritsFromVfpControl() && node.Parent?.Parent?.Parent is ClassDeclarationSyntax cls &&
+                            cls.HasFoxInitProperties();
+                }
+            }
             return node.GetFoxInitPropertyName() is { } name
                 && !SourceMemberContainerTypeSymbol.XsSetsInheritedProperty(ContainingType, (CSharpSyntaxNode)node.Parent.Parent.Parent, name);
         }
 
+
+        /// <summary>
+        /// DODEFAULT() in the handler of an event, such as PROCEDURE Click, when the parent class is the Form or control itself.
+        /// There is no default code then, and the method Click() of the control would call the handler again. The result is .T.
+        /// </summary>
+        private bool XsIsControlDoDefault(InvocationExpressionSyntax node)
+        {
+            if (node.Expression is not MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax, XNode: XP.MethodCallContext call } member ||
+                !string.Equals(call.Expr.GetText(), XSharpIntrinsicNames.DoDefault, StringComparison.OrdinalIgnoreCase))
+                return false;
+            var baseType = ContainingType?.BaseTypeNoUseSiteDiagnostics;
+            if (baseType is null || !baseType.InheritsFromVfpControl())
+                return false;
+            var name = member.Name.Identifier.ValueText;
+            var isMethod = false;
+            for (var type = baseType; type is { }; type = type.BaseTypeNoUseSiteDiagnostics)
+            {
+                foreach (var symbol in type.GetMembersUnordered())
+                {
+                    if (symbol is MethodSymbol && string.Equals(symbol.Name, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!symbol.IsVfpControlMember())
+                            return false;           // the method of a parent class in the program
+                        isMethod = true;
+                    }
+                    else if (symbol is PropertySymbol && string.Equals(symbol.Name, "vfp" + name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;                // an event
+                    }
+                }
+            }
+            return !isMethod;
+        }
 
         private BoundExpression BindXsQualifiedName(QualifiedNameSyntax node, BindingDiagnosticBag diagnostics)
         {

@@ -67,6 +67,9 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
         {
             if (!syntax.XGenerated)
                 return false;
+            // A Form or control has a constructor with PARAMS USUAL[]. The arguments are needed for Init
+            if (type.XsIsFoxClass() && type.BaseTypeNoUseSiteDiagnostics.InheritsFromVfpControl())
+                return false;
             var baseCtor = type.BaseConstructor();
             if (baseCtor == null || !baseCtor.HasClipperCallingConvention())
             {

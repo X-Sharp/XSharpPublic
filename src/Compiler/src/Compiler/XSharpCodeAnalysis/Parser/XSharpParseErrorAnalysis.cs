@@ -535,10 +535,6 @@ namespace Microsoft.CodeAnalysis.CSharp.Syntax.InternalSyntax
             {
                 _parseErrors.Add(new ParseErrorData(context.NoInit, ErrorCode.WRN_FoxUnsupportedClause, context.NoInit.Text));
             }
-            if (context.W != null)
-            {
-                _parseErrors.Add(new ParseErrorData(context.W, ErrorCode.WRN_FoxUnsupportedClause, context.W.Text));
-            }
         }
 
         public override void ExitFoxpemcomattrib([NotNull] XSharpParser.FoxpemcomattribContext context)

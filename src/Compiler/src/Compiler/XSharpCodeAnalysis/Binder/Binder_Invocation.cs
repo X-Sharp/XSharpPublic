@@ -124,6 +124,10 @@ namespace Microsoft.CodeAnalysis.CSharp
             InvocationExpressionSyntax node,
             BindingDiagnosticBag diagnostics)
         {
+            if (XsIsControlDoDefault(node))
+            {
+                return new BoundLiteral(node, ConstantValue.True, GetSpecialType(SpecialType.System_Boolean, diagnostics, node));
+            }
             // Handle PCall() and Chr() in this special method
             BoundExpression result;
             var originalErrors = diagnostics.DiagnosticBag?.AsEnumerable().ToArray();

@@ -749,6 +749,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             Debug.Assert(overriddenOrHiddenMembers != null);
 
             suppressAccessors = false;
+#if XSHARP
+            if (XsHandlesControlEvent(overridingMember, overriddenOrHiddenMembers))
+            {
+                return;
+            }
+#endif
 
             var overridingMemberIsMethod = overridingMember.Kind == SymbolKind.Method;
             var overridingMemberIsProperty = overridingMember.Kind == SymbolKind.Property;
@@ -1618,6 +1624,12 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             var hidingMemberLocation = hidingMember.GetFirstLocation();
 
             Debug.Assert(overriddenOrHiddenMembers != null);
+#if XSHARP
+            if (XsHandlesControlEvent(hidingMember, overriddenOrHiddenMembers))
+            {
+                return;
+            }
+#endif
 #if !XSHARP
             Debug.Assert(!overriddenOrHiddenMembers.OverriddenMembers.Any()); //since hidingMethod.IsOverride is false
 #endif

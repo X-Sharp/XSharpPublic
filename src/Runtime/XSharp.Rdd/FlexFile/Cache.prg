@@ -4,278 +4,174 @@
 // See License.txt in the project root for license information.
 //
 
-#ifDEF FLEXFILE_DEADBLOCKS
 USING System
 USING System.Collections.Generic
-USING System.Text
-using XSharp.RDD.Enums
-using System.IO
-using System.Diagnostics
+
 BEGIN NAMESPACE XSharp.RDD.FlexFile
-internal class CacheBlock
-    internal Node as IndexNode
-    internal ulFilepos as DWord
-    internal uiLockCount as DWord
-    internal uiAccessCount as DWord
-    internal constructor(area as FlexArea)
-        self:Node := IndexNode{area, 0}
-end class
 
-internal class Cache
-    private lpBlocks as CacheBlock[]
-    private m_area as FlexArea
+// Keep changes private until both trees agree and FlexArea has prepared
+// storage for the new pages. Shared handles reload under the header lock.
+INTERNAL SEALED PARTIAL CLASS FlexFreeIndex
+    PRIVATE INITONLY _area AS FlexArea
+    PRIVATE INITONLY _pages := Dictionary<DWORD, IndexNode>{} AS Dictionary<DWORD, IndexNode>
+    PRIVATE INITONLY _references := List<DWORD>{} AS List<DWORD>
+    PRIVATE _detached AS Stack<DWORD>
+    PRIVATE _location AS IndexNode
+    PRIVATE _length AS IndexNode
+    PRIVATE _end AS INT64
 
-    internal constructor(area as FlexArea )
-        self:m_area := area
-        self:Clear()
-    property Stream as XSharp.IO.DbStream GET m_area:Stream
-    destructor()
-        self:lpBlocks := NULL
+    INTERNAL PROPERTY Valid AS LOGIC AUTO GET PRIVATE SET
+    INTERNAL PROPERTY Changed AS LOGIC AUTO GET PRIVATE SET
+    INTERNAL PROPERTY PageSize AS INT AUTO GET PRIVATE SET
+    INTERNAL PROPERTY EndPosition AS INT64
+        GET
+            RETURN SELF:_end
+        END GET
+        SET
+            VAR count := SELF:_references:Count
+            IF count > 0 .AND. (INT64)SELF:_references[count - 1] + SELF:PageSize > VALUE
+                SELF:Valid := FALSE
+                RETURN
+            ENDIF
+            SELF:_end := VALUE
+        END SET
+    END PROPERTY
 
-    private method FindBlock(ulFilepos as DWord ) as Long
-        var result := NO_FIND
-        for var i := 0 to CACHE_BLOCKS - 1
-            if self:lpBlocks[i]:ulFilepos == ulFilepos
-                result := i
-                exit
-            endif
-        next
-        return result
+    INTERNAL CONSTRUCTOR(area AS FlexArea)
+        SELF:_area := area
+        SELF:_end := (INT64)area:NextFree * area:BlockSize
+        SELF:PageSize := area:RoundToBlockSize(IndexNode.INDEXNODE_SIZE)
+        SELF:Valid := area:IsFlex .AND. area:BlockSize != 0
+        IF !SELF:Valid .OR. (area:LocIndexRoot == 0 .AND. area:LenIndexRoot == 0)
+            RETURN
+        ENDIF
+        SELF:Valid := SELF:Reference(area:LocIndexRoot) .AND. SELF:Reference(area:LenIndexRoot)
+        IF SELF:Valid
+            SELF:_location := SELF:Load(area:LocIndexRoot, FALSE)
+            SELF:_length := SELF:Load(area:LenIndexRoot, TRUE)
+            IF SELF:Valid .AND. SELF:_location:Count != SELF:_length:Count .AND. ;
+                    (SELF:_location:Count == 0 .OR. SELF:_length:Count == 0 .OR. (SELF:_location:Leaf .AND. SELF:_length:Leaf))
+                SELF:Valid := FALSE
+            ENDIF
+        ENDIF
+        RETURN
 
+    PRIVATE METHOD Invalid() AS LOGIC
+        SELF:Valid := FALSE
+        RETURN FALSE
 
-    private method FindBlock(lpNode as IndexNode ) as Long
-        var result := NO_FIND
-        for var i := 0 to CACHE_BLOCKS - 1
-            if self:lpBlocks[i]:Node == lpNode
-                result := i
-                exit
-            endif
-        next
-        return result
+    PRIVATE METHOD InBounds(pos AS DWORD, size AS DWORD) AS LOGIC
+        VAR block := SELF:_area:BlockSize
+        RETURN pos >= FoxHeader.FOXHEADER_LENGTH + FlexHeader.FLEXHEADER_LENGTH .AND. pos % block == 0 .AND. ;
+            size >= FlexMemoToken.TokenLength .AND. size % block == 0 .AND. ;
+            (INT64)size - FlexMemoToken.TokenLength <= Int32.MaxValue .AND. (INT64)pos + size <= SELF:_end
 
+    PRIVATE METHOD OutsidePages(pos AS DWORD, size AS DWORD, index OUT INT) AS LOGIC
+        index := SELF:_references:BinarySearch(pos)
+        IF index >= 0
+            RETURN FALSE
+        ENDIF
+        index := -index - 1
+        RETURN (index == 0 .OR. (INT64)SELF:_references[index - 1] + SELF:PageSize <= pos) .AND. ;
+            (index == SELF:_references:Count .OR. (INT64)pos + size <= SELF:_references[index])
 
-    private method LRUBlock() as Long
-        //
-        var count       := UInt32.MaxValue
-        var iBlockNo    := NO_FIND
-        for var i := 0 to CACHE_BLOCKS - 1
-            if self:lpBlocks[i]:uiLockCount == 0
-                if self:lpBlocks[i]:uiAccessCount == 0
-                    iBlockNo := i
-                    exit
-                endif
-                if self:lpBlocks[i]:uiAccessCount < count
-                    count := self:lpBlocks[i]:uiAccessCount
-                    iBlockNo := i
-                endif
-            endif
-        next
-        return iBlockNo
+    // Register child offsets before following them, rejecting cycles, duplicate
+    // references and pages that could overwrite headers or other index nodes.
+    PRIVATE METHOD Reference(pos AS DWORD) AS LOGIC
+        IF !SELF:InBounds(pos, (DWORD)SELF:PageSize) .OR. !SELF:OutsidePages(pos, (DWORD)SELF:PageSize, OUT VAR index)
+            RETURN FALSE
+        ENDIF
+        SELF:_references:Insert(index, pos)
+        RETURN TRUE
 
+    PRIVATE METHOD Load(pos AS DWORD, byLength AS LOGIC) AS IndexNode
+        IF !SELF:Valid
+            RETURN NULL
+        ENDIF
+        IF SELF:_pages:TryGetValue(pos, OUT VAR cached)
+            RETURN cached
+        ENDIF
+        VAR node := IndexNode{pos, byLength, FALSE}
+        IF (INT64)pos + IndexNode.INDEXNODE_SIZE > SELF:_area:Stream:Length .OR. !node:Read(SELF:_area)
+            SELF:Valid := FALSE
+            RETURN NULL
+        ENDIF
+        VAR previous := IndexKey{}
+        FOR VAR i := 0 TO node:Count - 1
+            VAR key := node:KeyAt(i)
+            VAR start := IIF(byLength, key:Second, key:First)
+            VAR size := IIF(byLength, key:First, key:Second)
+            IF key:Compare(previous) <= 0 .OR. !SELF:InBounds(start, size) .OR. ;
+                    (!byLength .AND. (INT64)previous:First + previous:Second > start) .OR. ;
+                    (!node:Leaf .AND. !SELF:Reference(key:Child))
+                SELF:Valid := FALSE
+                RETURN NULL
+            ENDIF
+            previous := key
+        NEXT
+        SELF:_pages:Add(pos, node)
+        RETURN node
 
-    private method IncrementAccessCount(iBlockNo as Long ) as void
-        local uiLowestAccessCount as DWord
-#ifdef DEBUG
-            Debug.Assert(iBlockNo != NO_FIND)
-            Debug.Assert(iBlockNo < CACHE_BLOCKS)
-#endif
+    PRIVATE METHOD Child(parent AS IndexNode, index AS INT) AS IndexNode
+        VAR key := parent:KeyAt(index)
+        VAR node := SELF:Load(key:Child, parent:ByLength)
+        IF node == NULL .OR. node:Count == 0 .OR. node:HighKey():Compare(key) != 0 .OR. ;
+                (index > 0 .AND. node:KeyAt(0):Compare(parent:KeyAt(index - 1)) <= 0)
+            SELF:Valid := FALSE
+            RETURN NULL
+        ENDIF
+        RETURN node
 
-        if self:lpBlocks[iBlockNo]:uiAccessCount == UInt32.MaxValue
-            uiLowestAccessCount := UInt32.MaxValue
-            for var i := 0 to CACHE_BLOCKS - 1
-                if (self:lpBlocks[i]:uiAccessCount != 0) .AND. (self:lpBlocks[i]:uiAccessCount < uiLowestAccessCount)
-                    uiLowestAccessCount := self:lpBlocks[i]:uiAccessCount
-                endif
-            next
+    PRIVATE METHOD Reserve(byLength AS LOGIC, leaf AS LOGIC) AS IndexNode
+        IF !SELF:PopDetached(OUT VAR pos)
+            IF SELF:_end > UInt32.MaxValue .OR. (SELF:_end + SELF:PageSize) / SELF:_area:BlockSize > Int32.MaxValue
+                SELF:Valid := FALSE
+                RETURN NULL
+            ENDIF
+            pos := (DWORD)SELF:_end
+            SELF:_end += SELF:PageSize
+        ENDIF
+        IF !SELF:Reference(pos)
+            SELF:Valid := FALSE
+            RETURN NULL
+        ENDIF
+        VAR node := IndexNode{pos, byLength, leaf}
+        SELF:_pages:Add(pos, node)
+        RETURN node
 
-            for var i := 0 to CACHE_BLOCKS - 1
-                if self:lpBlocks[i]:uiAccessCount != 0
-                    self:lpBlocks[i]:uiAccessCount -= uiLowestAccessCount
-                endif
-            next
-        else
-            self:lpBlocks[iBlockNo]:uiAccessCount++
-        endif
+    PRIVATE METHOD Detach(node AS IndexNode) AS VOID
+        SELF:_pages:Remove(node:Position)
+        SELF:_references:Remove(node:Position)
+        SELF:_detached ??= Stack<DWORD>{}
+        SELF:_detached:Push(node:Position)
+        RETURN
 
+    INTERNAL METHOD PopDetached(pos OUT DWORD) AS LOGIC
+        IF SELF:_detached != NULL .AND. SELF:_detached:Count != 0
+            pos := SELF:_detached:Pop()
+            RETURN TRUE
+        ENDIF
+        pos := 0u
+        RETURN FALSE
 
+    INTERNAL METHOD Flush() AS LOGIC
+        IF !SELF:Valid .OR. !SELF:Changed
+            RETURN SELF:Valid
+        ENDIF
+        FOREACH VAR node IN SELF:_pages:Values
+            IF node:Dirty .AND. !node:Write(SELF:_area)
+                RETURN FALSE
+            ENDIF
+            node:Dirty := FALSE
+        NEXT
+        IF SELF:_area:LocIndexRoot != SELF:_location:Position
+            SELF:_area:LocIndexRoot := SELF:_location:Position
+        ENDIF
+        IF SELF:_area:LenIndexRoot != SELF:_length:Position
+            SELF:_area:LenIndexRoot := SELF:_length:Position
+        ENDIF
+        SELF:Changed := FALSE
+        RETURN TRUE
+END CLASS
 
-
-    internal method Get(ulFilepos as DWord , bLock as Logic ) as IndexNode
-        local num as Long
-        local IndexNode as IndexNode
-
-#ifdef DEBUG
-            Debug.Assert(ulFilepos % m_area.BlockSize == 0)
-#endif
-        //
-        num := self:FindBlock(ulFilepos)
-        if num == NO_FIND
-            num := self:LRUBlock()
-            self:Flush(num)
-            self:m_area:Stream:Seek(ulFilepos, SeekOrigin.Begin)
-            IndexNode := IndexNode{m_area, ulFilepos}
-            if IndexNode:Read()
-                IndexNode:bIsHot := false
-                self:lpBlocks[num]:Node := IndexNode
-                self:lpBlocks[num]:ulFilepos := ulFilepos
-                self:lpBlocks[num]:uiLockCount := IIF(bLock , 1u , 0u)
-                self:lpBlocks[num]:uiAccessCount := 1u
-#ifdef DEBUG
-//                     if (lpBlocks[iEntry].Node.bIsLeafNode)
-//                     {
-//                         if (lpBlocks[iEntry].Node.usKeyCount > IndexNode.KEYS_PER_LEAF)
-//                         {
-//                             FLEX_THROW("Corruption in data structure; use v_Recover()", "Cache::Get()");
-//                         }
-//                     }
-//                     else
-//                     {
-//                         if (lpBlocks[iEntry].Node.usKeyCount > IndexNode.KEYS_PER_BRANCH)
-//                         {
-//                             FLEX_THROW("Corruption in data structure; use v_Recover()", "Cache::Get()");
-//                         }
-//                     }
-                #endif
-            else
-                nop
-                // Read Error
-            endif
-        else
-            self:IncrementAccessCount(num)
-            if bLock
-                self:lpBlocks[num]:uiLockCount++
-            endif
-        endif
-        var lpNode := self:lpBlocks[num]:Node
-#ifdef DEBUG
-        Debug.Assert(lpNode != null)
-#endif
-        return lpNode
-
-
-    internal method Lock(lpNode as IndexNode ) as void
-        var iEntry := self:FindBlock(lpNode)
-        if iEntry != NO_FIND
-            self:lpBlocks[iEntry]:uiLockCount++
-            self:IncrementAccessCount(iEntry)
-        endif
-
-
-    internal method New(ulpDataPos ref DWord , lBranch as LOGIC) as IndexNode
-        local ulFilePos as DWORD
-        local uiBlockPad as INT64
-        local ulFileEnd as INT64
-        //
-        var iEntry := self:LRUBlock()
-        self:Flush(iEntry)
-
-        if self:m_area:DeadIndexBlocks:Count > 0
-            ulFilePos := self:m_area:DeadIndexBlocks:PopSmallest()
-        else
-            ulFilePos := (DWORD) self:m_area:RoundToBlockSize((WORD) self:m_area:Stream:Length)
-            uiBlockPad := self:m_area:CalculateFillerSpace(IndexNode.INDEXNODE_SIZE)
-            ulFileEnd := ulFilePos + IndexNode.INDEXNODE_SIZE + uiBlockPad
-#ifdef DEBUG
-                Debug.Assert(ulFileEnd % m_area.BlockSize == 0)
-#endif
-            try
-                self:m_area:Stream:SetLength(ulFileEnd)
-                self:m_area:SetNewFileLength(ulFileEnd)
-
-#ifdef DEBUG
-                Debug.Assert(m_area.Stream.Length == m_area:NextFree * m_area:BlockSize)
-#endif
-            catch e as Exception
-                self:m_area:Error(e,EG_WRITE, EG_WRITE, __ENTITY__)
-            end try
-        endif
-        var node := IndexNode{m_area, ulFilePos}
-        node:bIsHot := true
-        node:Init(lBranch)
-        self:lpBlocks[iEntry]:Node := node
-        self:lpBlocks[iEntry]:ulFilepos := ulFilePos
-        self:lpBlocks[iEntry]:uiLockCount := 1u
-        self:lpBlocks[iEntry]:uiAccessCount := 1u
-        ulpDataPos := ulFilePos
-        return self:lpBlocks[iEntry]:Node
-
-
-    internal method Unlock(lpData as IndexNode , bGoHot as Logic ) as void
-        var iEntry := self:FindBlock(lpData)
-        if iEntry != NO_FIND
-#ifdef DEBUG
-            Debug.Assert(lpBlocks[iEntry].uiLockCount > 0)
-#endif
-            self:lpBlocks[iEntry]:uiLockCount--
-            if bGoHot
-                self:lpBlocks[iEntry]:Node:bIsHot := true
-            endif
-        endif
-
-
-    internal method GoHot(lpNode as IndexNode ) as void
-        var iEntry := self:FindBlock(lpNode)
-        if iEntry != NO_FIND
-            self:lpBlocks[iEntry]:Node:bIsHot := true
-            self:IncrementAccessCount(iEntry)
-        endif
-
-
-    internal method Flush(iEntry as Long ) as void
-        local iEnd as Long
-        if iEntry == CACHE_FLUSH_ALL
-            iEntry := 0
-            iEnd := CACHE_BLOCKS - 1
-        else
-            iEnd := iEntry
-        endif
-        //Init
-        for var i := iEntry to iEnd
-            if self:lpBlocks[i]:ulFilepos != 0
-#ifdef DEBUG
-                Debug.Assert(lpBlocks[i].uiLockCount == 0)
-#endif
-                IF self:lpBlocks[i]:Node != null .AND. self:lpBlocks[i]:Node:bIsHot
-                    self:m_area:Stream:Seek(self:lpBlocks[i]:ulFilepos, SeekOrigin.Begin)
-                    if self:lpBlocks[i]:Node:Write()
-                        self:lpBlocks[i]:Node:bIsHot := false
-                    endif
-                ENDIF
-
-            endif
-        next
-
-
-    internal method Clear() as void
-        self:lpBlocks := CacheBlock[]{CACHE_BLOCKS }
-        for var i := 0 to CACHE_BLOCKS - 1
-            self:lpBlocks[i] := CacheBlock{m_area}
-        next
-
-
-    internal method Kill(ulFilepos as DWord ) as void
-        var iBlockNo := self:FindBlock(ulFilepos)
-#ifdef DEBUG
-            Debug.Assert(iBlockNo != NO_FIND)
-#endif
-        if iBlockNo != NO_FIND
-            var block := self:lpBlocks[iBlockNo]
-            block:Node:bIsHot := false
-            block:ulFilepos := 0u
-            block:uiLockCount := 0u
-            block:uiAccessCount := 0u
-        endif
-
-#region Constants
-    internal const CACHE_BLOCKS     := 3 as Long        // must be at least 3
-    internal const CACHE_FLUSH_ALL  := -1 as Long
-    internal const CACHE_GO_HOT     := 1 as Long        // for UnLock
-    internal const CACHE_LOCK       := 1 as Long        // for Get
-    internal const NO_FIND          := -1 as Long
-    internal const UINT_MAX         := UInt32.MaxValue as DWord
-#endregion
-
-end class
-
-END NAMESPACE // XSharp.RDD.FlexFile
-#endif
+END NAMESPACE

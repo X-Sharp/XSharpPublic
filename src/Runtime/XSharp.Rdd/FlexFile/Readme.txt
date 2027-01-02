@@ -25,9 +25,17 @@ frees the replacement. Transactions defer the decision until completion.
 Deleting a DBF row leaves its memos available for RECALL.
 
 Shared handles refresh free-space metadata under the memo header lock.
-An ordinary shared reader rereads the stored pointer under the same lock
-before copying the memo. Upgrade all sharing clients together. Older
-readers can hold stale pointers to space that has since been reused.
+RuntimeState.MemoReadLock defaults to FALSE, so ordinary shared field
+reads skip the extra lock and record read. With MemoReadLock enabled,
+a reader refreshes the stored pointer and copies the memo under the
+header lock, even when MemoReuse is disabled. An unlocked reader can
+retain a stale pointer until the record is refreshed. If it encounters
+a deleted block, it treats the field as empty.
+
+Enable shared reuse only when every concurrent reader in every process
+uses compatible locking. Otherwise a cached pointer can return another
+record's memo.
+
 Direct BLOB callers must keep the returned pointer and synchronize access
 to it. Do not copy raw memo pointers between records or modify the file
 through a separate stream.
@@ -39,7 +47,8 @@ fit with ties broken by offset. The location tree orders (offset, size)
 to find both neighbors. Offsets and sizes are in bytes, aligned to the
 memo block size. The allocator checks both trees and the on-disk deleted
 token before reuse. A split must leave at least eight bytes for a token.
-Adjacent extents merge and free space at the end can be truncated.
+Adjacent extents merge. Only handles allowed to reuse space can truncate
+free space at the end.
 
 The two roots are byte offsets in the Flex header at file positions 524
 and 528. A page occupies 1,018 bytes rounded up to a memo block boundary.

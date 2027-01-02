@@ -28,7 +28,7 @@ PARTIAL CLASS DBF
     // navigation, index lookups or DBF locks are allowed inside this scope.
     INTERNAL METHOD OpenMemoRead(area AS FlexArea, position AS INT, block OUT INT) AS FlexMemoRead
         block := SELF:_getMemoBlockNumber(position)
-        IF !area:Shared .OR. !area:IsFlex .OR. SELF:_Hot .OR. SELF:_NewRecord .OR. ;
+        IF !area:MemoReadLock .OR. !area:Shared .OR. !area:IsFlex .OR. SELF:_Hot .OR. SELF:_NewRecord .OR. ;
                 (SELF:_sortRecNo == 0 .AND. (SELF:_EoF .OR. !SELF:_BufferValid .OR. SELF:_RecNo == 0))
             RETURN FlexMemoRead{}
         ENDIF

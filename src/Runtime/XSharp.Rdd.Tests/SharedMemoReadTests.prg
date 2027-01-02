@@ -29,9 +29,11 @@ BEGIN NAMESPACE XSharp.RDD.Tests
 
                 VAR reuse := RuntimeState.MemoReuse
                 VAR readLock := RuntimeState.MemoReadLock
+                VAR tries := RuntimeState.LockTries
                 TRY
                     work(name)
                 FINALLY
+                    RuntimeState.LockTries := tries
                     RuntimeState.MemoReadLock := readLock
                     RuntimeState.MemoReuse := reuse
                 END TRY
@@ -83,6 +85,38 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.Equal("other", (STRING)reader:GetValue(1))
                 Assert.True(reader:Close())
                 Assert.True(writer:Close())
+            })
+            RETURN
+
+        [Theory, InlineData(TRUE, FALSE), InlineData(FALSE, FALSE), InlineData(TRUE, TRUE), InlineData(FALSE, TRUE)];
+        PUBLIC METHOD MemoReadLockAtOpen(reuse AS LOGIC, readLock AS LOGIC) AS VOID
+            WithNotes(TYPEOF(DBFVFP), 4, {name =>
+                USING VAR reader := DBFVFP{}
+                RuntimeState.MemoReuse := reuse
+                RuntimeState.MemoReadLock := readLock
+                Assert.True(reader:Open(DbOpenInfo{name, "reader", 1, TRUE, TRUE}))
+                RuntimeState.MemoReuse := !reuse
+                RuntimeState.MemoReadLock := !readLock
+                RuntimeState.LockTries := 1
+                Assert.True(reader:GoTop())
+                VAR memo := (FileStream)reader:Info(DbInfo.DBI_MEMOSTREAM, NULL)
+                USING VAR blocker := FileStream{memo:Name, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite}
+                blocker:Lock(0, 1)
+                TRY
+                    IF readLock
+                        VAR failure := Assert.Throws<RddError>({ => reader:GetValue(1) })
+                        Assert.Equal((DWORD)Gencode.EG_LOCK_TIMEOUT, failure:GenCode)
+                        RuntimeState.LastRddError := NULL
+                    ELSE
+                        Assert.Equal("original", (STRING)reader:GetValue(1))
+                        Assert.Equal(8, reader:GetValueLength(1))
+                        Assert.Equal(16, (INT)reader:FieldInfo(1, DbFieldInfo.DBS_BLOB_LEN, NULL))
+                    ENDIF
+                FINALLY
+                    blocker:Unlock(0, 1)
+                END TRY
+                Assert.Equal("original", (STRING)reader:GetValue(1))
+                Assert.True(reader:Close())
             })
             RETURN
     END CLASS

@@ -89,6 +89,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesLarge", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoReplacements", { warmup, runs => TemporaryMemoReplacementsBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"FlexMemoReuse", { warmup, runs => FlexMemoReuseBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"FlexMemoShared", { warmup, runs => FlexMemoSharedBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedInOptimization", { warmup, runs => CorrelatedInOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MembershipBitmap", { warmup, runs => MembershipBitmapBenchmark(warmup, runs) }})
@@ -739,16 +740,60 @@ STATIC FUNCTION TemporaryMemoReplacementsBenchmark(warmups AS INT, iterations AS
     NEXT
     RETURN
 
-STATIC FUNCTION FlexMemoReuseBenchmark(warmups AS INT, iterations AS INT) AS VOID
-    CREATE TABLE flexbench FREE (Notes M, Marker M)
+STATIC FUNCTION FlexMemoSharedBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    VAR reuse := RuntimeState.MemoReuse
+    VAR readLock := RuntimeState.MemoReadLock
+    TRY
+        RuntimeState.MemoReuse := TRUE
+        FOREACH VAR locked IN <LOGIC>{FALSE, TRUE}
+            RuntimeState.MemoReadLock := locked
+            Console.WriteLine(i"  Shared DBFVFP, MemoReadLock = {locked}, MemoReuse = True")
+            FlexMemoReuseBenchmark(warmups, iterations, TRUE)
+            DbCloseArea()
+        NEXT
+    FINALLY
+        RuntimeState.MemoReadLock := readLock
+        RuntimeState.MemoReuse := reuse
+    END TRY
+    RETURN
+
+STATIC FUNCTION FlexMemoReuseBenchmark(warmups AS INT, iterations AS INT, shared := FALSE AS LOGIC) AS VOID
+    VAR tableName := IIF(shared .AND. RuntimeState.MemoReadLock, "flexlock", "flexbench")
+    CREATE TABLE (tableName) FREE (Notes M, Marker M)
     VAR small := STRING{c'x', 4088}
     VAR large := STRING{c'y', 8184}
-    VAR writer := RuntimeState.Workareas:CurrentWorkarea
     FOR VAR row := 1 TO 256
         VAR initial := IIF(row % 2 == 0, small, large)
         VAR marker := "keep-" + row:ToString()
-        INSERT INTO flexbench VALUES (initial, marker)
+        INSERT INTO (tableName) VALUES (initial, marker)
     NEXT
+    IF shared
+        VAR path := (STRING)DbInfo(DBI_FULLPATH)
+        DbCloseArea()
+        IF !DbUseArea(TRUE, "DBFVFP", path, tableName, TRUE, FALSE)
+            THROW InvalidOperationException{"Cannot open shared memo table"}
+        ENDIF
+    ENDIF
+    VAR writer := RuntimeState.Workareas:CurrentWorkarea
+    IF shared
+        // Keep the row stationary to isolate the cost of refreshing its memo pointer.
+        DbGoTop()
+        VAR total := 0
+        VAR reads := MeasureStatement({ =>
+            total := 0
+            FOR VAR n := 1 TO 500
+                total += ((STRING)writer:GetValue(1)):Length
+            NEXT
+        }, NULL, warmups, iterations, FALSE, { =>
+            IF total != 500 * large:Length .OR. !(large == (STRING)writer:GetValue(1))
+                THROW InvalidOperationException{"Unexpected shared memo contents"}
+            ENDIF
+        }, NULL)
+        Console.WriteLine(i"  500 repeated memo reads, median {reads:F3} ms")
+        IF !FLock()
+            THROW InvalidOperationException{"Cannot lock shared memo table for replacements"}
+        ENDIF
+    ENDIF
     VAR stream := (System.IO.FileStream)writer:Info(DBI_MEMOSTREAM, NULL)
     VAR length := stream:Length
     VAR pass := 0

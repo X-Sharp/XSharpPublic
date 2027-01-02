@@ -233,6 +233,34 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData(TYPEOF(DBFFPT)), InlineData(TYPEOF(DBFMEMO)), InlineData(TYPEOF(DBFVFP))];
+        PUBLIC METHOD CachedPointerToFreeRange(driver AS System.Type) AS VOID
+            WithMemo(driver, 64, {table, info, path =>
+                VAR first := AppendMemo(table, "one")
+                AppendMemo(table, "two")
+                Assert.True(table:Close())
+                USING VAR reader := (DBF)Activator.CreateInstance(driver)
+                Assert.True(reader:Open(DbOpenInfo{info:FullName, "reader", 2, TRUE, TRUE}))
+                TRY
+                    Assert.True(reader:GoTop())
+                    Assert.Equal(first, reader:_getMemoBlockNumber(1))
+                    OpenForUpdate(table, info, TRUE)
+                    ClearMemo(table, 1)
+                    ClearMemo(table, 2)
+                    Assert.True(table:Flush())
+
+                    // A reader may still have the pointer to what is now a merged free range.
+                    Assert.Equal(0, reader:GetValueLength(1))
+                    Assert.Equal("", (STRING)reader:GetValue(1))
+                    VAR output := System.IO.Path.ChangeExtension(path, "txt")
+                    Assert.False(reader:GetValueFile(1, output))
+                    Assert.False(File.Exists(output))
+                FINALLY
+                    reader:Close()
+                END TRY
+            })
+            RETURN
+
         [Fact];
         PUBLIC METHOD IndependentMemoReopen() AS VOID
             WithMemo(TYPEOF(DBFFPT), 64, {table, info, path =>
@@ -397,12 +425,13 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Theory, InlineData(2), InlineData(0)];
-        PUBLIC METHOD SharedSortedMemoCopy(limit AS INT) AS VOID
+        [Theory, InlineData(2, FALSE), InlineData(0, FALSE), InlineData(2, TRUE), InlineData(0, TRUE)];
+        PUBLIC METHOD SharedSortedMemoCopy(limit AS INT, readLock AS LOGIC) AS VOID
             WithMemo(TYPEOF(DBFFPT), 64, {table, info, path =>
                 AppendMemo(table, "first")
                 AppendMemo(table, "second")
                 Assert.True(table:Close())
+                RuntimeState.MemoReadLock := readLock
                 Assert.True(table:Open(DbOpenInfo{info:FullName, "source", 1, TRUE, TRUE}))
                 USING VAR target := DBFFPT{}
                 target:SetFieldExtent(1)
@@ -517,6 +546,10 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     VAR small := BlobData{}{Data := FALSE, Length := Int32.MaxValue}
                     small:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, small))
                     Assert.Equal(!shared .OR. readLock, small:Pointer == first)
+                    IF shared .AND. !readLock
+                        VAR stale := BlobData{}{Pointer := first, Length := Int32.MaxValue}
+                        Assert.Null(table:Info(DbInfo.BLOB_DIRECT_GET, stale))
+                    ENDIF
                     root:Data := String{c'b', 4096}
                     Assert.True((LOGIC)table:Info(DbInfo.BLOB_ROOT_PUT, root))
                     VAR reused := BlobData{}{Data := "next", Length := Int32.MaxValue}

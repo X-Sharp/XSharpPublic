@@ -288,6 +288,11 @@ INTERNAL PARTIAL CLASS FlexArea
             SELF:Error(NULL, Subcodes.ERDD_READ, Gencode.EG_CORRUPTION, "FlexArea.GetDataLen")
             RETURN 0
         ENDIF
+        // A shared reader can still have a pointer to a merged free range.
+        IF SELF:Shared .AND. SELF:IsFlex .AND. token:DataType == FlexFieldType.Delete
+            complete := FALSE
+            RETURN 0
+        ENDIF
         RETURN length
 
     INTERNAL METHOD GetBlockLen(blockNbr AS LONG, forWrite := FALSE AS LOGIC) AS LONG
@@ -686,6 +691,9 @@ INTERNAL PARTIAL CLASS FlexArea
         RETURN oResult
     /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.DecodeValue/*" />
     INTERNAL METHOD DecodeValue(bData AS BYTE[]) AS OBJECT
+        IF bData == NULL
+            RETURN NULL_OBJECT
+        ENDIF
         // bData includes the header
         LOCAL offset AS LONG
         VAR token := FlexMemoToken{bData, _oStream}

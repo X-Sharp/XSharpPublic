@@ -34,6 +34,12 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// is attached to a <see cref="System.Windows.Forms.DataGridView"/>.
 	/// </summary>
 	PARTIAL CLASS Column INHERIT System.Windows.Forms.DataGridViewTextBoxColumn IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPOwner
+#include "Headers/DefineClass.xh"
+
+		/// <summary>The arguments are for the Init of a DEFINE CLASS</summary>
+		CONSTRUCTOR( args PARAMS USUAL[] )
+			SELF()
+			RETURN
 
 		CONSTRUCTOR(  )
             SUPER()

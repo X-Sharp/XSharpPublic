@@ -48,7 +48,7 @@ DbCloseArea()
 
 RETURN
 
-FUNCTION EvalFunc(n AS DWORD) AS VOID
+FUNCTION EvalFunc(n AS INT) AS VOID
 gcTest += n:ToString()
 ? n
 RETURN 

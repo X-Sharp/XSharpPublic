@@ -56,6 +56,9 @@ CLASS VFPOverride
     /// </summary>
     METHOD Call( args AS USUAL[] ) AS USUAL
         //
+        IF XSharp.VFP.FoxObjectCreator.IsDoDefault( _owner, _sendTo )
+            RETURN NULL
+        ENDIF
         TRY
             SELF:InCall := TRUE
             IF _owner != NULL .AND. _sendTo != NULL
@@ -80,6 +83,9 @@ CLASS VFPOverride
     /// </summary>
     METHOD Call( ) AS USUAL
         //
+        IF XSharp.VFP.FoxObjectCreator.IsDoDefault( _owner, _sendTo )
+            RETURN NULL
+        ENDIF
         TRY
             SELF:InCall := TRUE
             IF _owner != NULL .AND. _sendTo != NULL

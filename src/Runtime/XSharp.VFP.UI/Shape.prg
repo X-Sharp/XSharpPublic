@@ -27,6 +27,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// independently of <see cref="FillStyle"/>.
 	/// </summary>
 	PARTIAL CLASS Shape INHERIT System.Windows.Forms.UserControl
+		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
 
 		// Note: VFPObject.xh is included by Shape.generated.prg — do not include again here.
 

@@ -15,7 +15,10 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// Maps to System.Windows.Forms.ToolStripSeparator.
 	/// In VFP, Separator is used inside ToolBars to visually divide groups of buttons.
 	/// </summary>
-	PARTIAL CLASS Separator INHERIT System.Windows.Forms.ToolStripSeparator
+	PARTIAL CLASS Separator INHERIT System.Windows.Forms.ToolStripSeparator IMPLEMENTS IDynamicProperties
+		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
+#include "Headers/DefineClass.xh"
 
 		// Note: VFPObject.xh is included by Separator.generated.prg — do not include again here.
 

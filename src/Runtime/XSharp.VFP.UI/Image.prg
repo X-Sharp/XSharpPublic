@@ -22,6 +22,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// and exposes a VFP-numeric <see cref="BorderStyle"/> (0=None, 1=FixedSingle).
 	/// </summary>
 	PARTIAL CLASS Image INHERIT System.Windows.Forms.PictureBox
+		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
 
 		// Common properties that all VFP Objects support
 		#include "Headers/VFPObject.xh"

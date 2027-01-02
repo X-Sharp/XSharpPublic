@@ -89,19 +89,12 @@ BEGIN NAMESPACE XSharp.RDD
                         IF SELF:HasMemo
                             VAR isNull := oValue == NULL .OR. oValue == DBNull.Value
                             IF isNull .OR. oValue IS STRING VAR cValue .AND. cValue:Length == 0
-                                VAR oldValue := oColumn:GetValue(SELF:_RecordBuffer)
-                                IF oldValue IS LONG VAR block .AND. block > 0
-                                    SELF:oFlexMemo:DeleteBlock(block)
-                                ENDIF
-                                IF isNull
-                                    RETURN oColumn:PutValue(NULL, SELF:_RecordBuffer)
-                                ENDIF
-                                RETURN oColumn:PutValue(0, SELF:_RecordBuffer)
+                                RETURN SELF:StoreMemoPointer(oColumn, 0, isNull)
                             ENDIF
                             VAR bData := SELF:oFlexMemo:EncodeField(oColumn, oValue, SELF:ReturnRawData)
                             IF SELF:oFlexMemo:PutValue(nFldPos, bData)
                                 // Update the Field Info with the new MemoBlock Position
-                                RETURN oColumn:PutValue(SELF:oFlexMemo:LastWrittenBlockNumber, SELF:_RecordBuffer)
+                                RETURN SELF:StoreMemoPointer(oColumn, SELF:oFlexMemo:LastWrittenBlockNumber)
                             ENDIF
                         ELSE
                             RETURN SUPER:PutValue(nFldPos, oValue)
@@ -117,19 +110,17 @@ BEGIN NAMESPACE XSharp.RDD
          if !SELF:_isMemoField(nFldPos)
             RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
          ENDIF
-         SWITCH nOrdinal
-         CASE DBS_BLOB_TYPE
-            VAR blockNbr := SELF:_getMemoBlockNumber( nFldPos )
-            RETURN SELF:oFlexMemo:GetBlockType(blockNbr)
-         CASE DBS_BLOB_LEN
-            VAR blockNbr := SELF:_getMemoBlockNumber( nFldPos )
-            RETURN SELF:oFlexMemo:GetBlockLen(blockNbr)
-         CASE DBS_BLOB_POINTER
-            var blockNbr := SELF:_getMemoBlockNumber( nFldPos )
-            var blockPos := SELF:oFlexMemo:GetBlockPos(blockNbr)
-            RETURN blockPos + 8
-         END SWITCH
-
+         IF nOrdinal == DBS_BLOB_TYPE .OR. nOrdinal == DBS_BLOB_LEN .OR. nOrdinal == DBS_BLOB_POINTER
+            USING VAR read := SELF:OpenMemoRead(SELF:oFlexMemo:_area, nFldPos, OUT VAR blockNbr)
+            SWITCH nOrdinal
+            CASE DBS_BLOB_TYPE
+               RETURN SELF:oFlexMemo:GetBlockType(blockNbr)
+            CASE DBS_BLOB_LEN
+               RETURN SELF:oFlexMemo:GetBlockLen(blockNbr)
+            CASE DBS_BLOB_POINTER
+               RETURN SELF:oFlexMemo:GetBlockPos(blockNbr) + 8
+            END SWITCH
+         ENDIF
          RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
 
             /// <inheritdoc />

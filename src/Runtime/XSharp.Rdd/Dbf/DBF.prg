@@ -743,7 +743,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             SELF:_dbfError(FException(), Subcodes.ERDD_WRITE_LOCK,Gencode.EG_LOCK_ERROR,  "DBF._lockFile", FALSE)
         ELSE
             // Force Re-Read
-            SELF:_BufferValid := FALSE
+            SELF:InvalidateLockedRecord()
         ENDIF
         RETURN locked
 
@@ -825,7 +825,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
             IF !SELF:_Locks:Contains(recordNbr)
                 SELF:_Locks:Add(recordNbr)
             ENDIF
-            SELF:_BufferValid := FALSE
+            SELF:InvalidateLockedRecord()
             RETURN TRUE
         ENDIF
 
@@ -834,7 +834,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF locked
             SELF:_Locks:Add( recordNbr )
             // Force Re-Read
-            SELF:_BufferValid := FALSE
+            SELF:InvalidateLockedRecord()
             //? CurrentThreadId, "Locked record ", recordNbr
         ELSE
             //? CurrentThreadId, "Failed to Lock record ", recordNbr
@@ -1136,6 +1136,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         FINALLY
             SELF:_hFile := F_ERROR
             SELF:_oStream := NULL
+            SELF:_pendingMemoChanges := NULL
 #ifdef INPUTBUFFER
             SELF:_inBuffer?:Close()
             SELF:_inBuffer := NULL
@@ -2023,6 +2024,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         ENDIF
         SELF:_Hot := FALSE
         SELF:_BufferValid := FALSE
+        IF SELF:_pendingMemoChanges != NULL
+            SELF:ReleasePendingMemoBlocks(FALSE)
+        ENDIF
         IF SELF:_NewRecord
             VAR nCount := SELF:RecCount
             SELF:_NewRecord  := FALSE
@@ -2042,7 +2046,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         IF SELF:_Hot
             BEGIN LOCK SELF
                 //? CurrentThreadId, "GoCold Recno", SELF:RecNo
-                ret := SELF:_writeRecord()
+                ret := IIF(SELF:_pendingMemoChanges == NULL, SELF:_writeRecord(), SELF:WriteMemoRecord())
                 IF ret
                     SELF:_NewRecord := FALSE
                     SELF:_Hot := FALSE
@@ -2457,6 +2461,9 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
                     SELF:_BufferValid := FALSE
                 ENDIF
                 SELF:_Hot := FALSE
+                IF SELF:_pendingMemoChanges != NULL
+                    SELF:ReleasePendingMemoBlocks(FALSE)
+                ENDIF
             ENDIF
         CASE DbInfo.DBI_PASSWORD
             oResult := NULL

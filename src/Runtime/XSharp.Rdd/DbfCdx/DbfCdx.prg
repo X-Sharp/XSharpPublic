@@ -147,9 +147,6 @@ BEGIN NAMESPACE XSharp.RDD
                 CASE DbInfo.DBI_ROLLBACK WHEN SELF:_storageContext != NULL .AND. SELF:_NewRecord .AND. SELF:_Hot .AND. SELF:_indexList:First != NULL
                     // A cancelled append has no saved key. Remove its provisional row too.
                     SELF:Refresh()
-                CASE DbInfo.DBI_ROLLBACK WHEN SELF:_pendingMemoChanges != NULL
-                    oResult := SUPER:Info(nOrdinal, oNewValue)
-                    SELF:ReleasePendingMemoBlocks(FALSE)
                 CASE DbInfo.DBI_DIRTYREAD
                     oResult := SELF:_dirtyRead
                     IF oNewValue IS LOGIC VAR lValue

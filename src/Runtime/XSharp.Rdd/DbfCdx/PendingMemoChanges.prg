@@ -9,13 +9,6 @@ USING System.Collections.Generic
 BEGIN NAMESPACE XSharp.RDD
 
 PARTIAL CLASS DBFCDX
-    INTERNAL VIRTUAL METHOD RetireMemoBlock(block AS INT) AS LOGIC
-        RETURN ((FPTMemo)SELF:_Memo):_area:DeleteBlock(block)
-
-    // Keep old and replacement pointers on the writer. The last reader can
-    // close while the writer still has an uncommitted record.
-    PRIVATE _pendingMemoChanges AS List<ValueTuple<INT, INT>>
-
     INTERNAL VIRTUAL PROPERTY StageMemoWrites AS LOGIC GET SELF:_storageContext != NULL .OR. SELF:IsParticipatingInTransaction
 
     OVERRIDE METHOD PutValue(nFldPos AS LONG, value AS OBJECT) AS LOGIC
@@ -66,41 +59,65 @@ PARTIAL CLASS DBFCDX
             RETURN FALSE
         ENDIF
         VAR txn := SELF:GetActiveTxnTable(TRUE)
-        VAR oldValue := column:GetValue(SELF:_RecordBuffer)
+        VAR isNull := value == NULL .OR. value == DBNull.Value
         LOCAL newBlock := 0 AS INT
-        LOCAL replacement := NULL AS OBJECT
-        IF fromFile .OR. (value != NULL .AND. value != DBNull.Value)
-            IF fromFile .OR. !(value IS STRING VAR text .AND. text:Length == 0)
-                newBlock := SELF:WriteMemoBlock(column, value, fromFile)
-                IF newBlock <= 0
-                    RETURN FALSE
-                ENDIF
+        IF fromFile .OR. (!isNull .AND. !(value IS STRING VAR text .AND. text:Length == 0))
+            newBlock := SELF:WriteMemoBlock(column, value, fromFile)
+            IF newBlock <= 0
+                RETURN FALSE
             ENDIF
-            replacement := newBlock
-        ELSEIF !column:IsNullable .AND. SELF:_storageContext != NULL
-            // A ten-byte pointer must be cleared explicitly on a non-nullable memo.
-            replacement := 0
         ENDIF
-        IF !column:PutValue(replacement, SELF:_RecordBuffer)
-            IF newBlock > 0 .AND. SELF:_Memo IS FPTMemo VAR memo
-                memo:DeleteBlock(newBlock)
+        RETURN SELF:StoreMemoPointer(column, newBlock, isNull, txn)
+END CLASS
+
+PARTIAL CLASS DBF
+    // A replacement may be visible in the hot record before its pointer is saved.
+    PRIVATE PROTECTED _pendingMemoChanges AS List<ValueTuple<INT, INT>>
+
+    INTERNAL VIRTUAL METHOD RetireMemoBlock(block AS INT) AS LOGIC
+        IF SELF:_Memo IS FPTMemo VAR memo
+            RETURN memo:_area:DeleteBlock(block)
+        ENDIF
+        RETURN ((DBVMemo)SELF:_Memo):_area:DeleteBlock(block)
+
+    INTERNAL METHOD StoreMemoPointer(column AS DbfColumn, replacement AS INT, isNull := FALSE AS LOGIC, ;
+            txn := NULL AS DbfTransactionTable) AS LOGIC
+        VAR prior := column:GetValue(SELF:_RecordBuffer)
+        VAR previous := IIF(prior IS INT VAR block, block, 0)
+        IF !column:PutValue(IIF(isNull .AND. column:IsNullable, NULL, (OBJECT)replacement), SELF:_RecordBuffer)
+            IF replacement > 0 .AND. replacement != previous
+                SELF:RetireMemoBlock(replacement)
             ENDIF
             RETURN FALSE
         ENDIF
-        VAR prior := IIF(oldValue IS INT VAR previous, previous, 0)
-        IF SELF:_storageContext != NULL .OR. txn == NULL
-            // A cancelled or rejected edit must never retire the previous memo at commit.
-            IF SELF:_storageContext != NULL
-                SELF:_storageContext:HoldWriter := TRUE
-            ENDIF
-            SELF:_pendingMemoChanges ??= List<ValueTuple<INT, INT>>{}
-            SELF:_pendingMemoChanges:Add(ValueTuple.Create(prior, newBlock))
+        IF SELF:_storageContext != NULL
+            // The final reader can close before the writer saves or cancels.
+            SELF:_storageContext:HoldWriter := TRUE
         ELSEIF txn != NULL
             VAR level := DbTransactionManager.CurrentLevel
-            txn:TrackAllocatedMemo(newBlock, level)
-            txn:TrackReplacedMemo(prior, level)
+            txn:TrackAllocatedMemo(replacement, level)
+            txn:TrackReplacedMemo(previous, level)
+            RETURN TRUE
+        ELSEIF previous == replacement
+            RETURN TRUE
         ENDIF
+        SELF:_pendingMemoChanges ??= List<ValueTuple<INT, INT>>{}
+        SELF:_pendingMemoChanges:Add(ValueTuple.Create(previous, replacement))
         RETURN TRUE
+
+    PRIVATE METHOD WriteMemoRecord() AS LOGIC
+        SELF:_recordWritten := FALSE
+        LOCAL saved := FALSE AS LOGIC
+        TRY
+            saved := SELF:_writeRecord()
+            RETURN saved
+        FINALLY
+            // CDX drains after publishing its index generation. A shared
+            // header failure can follow an already accepted record.
+            IF SELF:_recordWritten .AND. (!saved .OR. !(SELF IS DBFCDX))
+                SELF:ReleasePendingMemoBlocks(TRUE)
+            ENDIF
+        END TRY
 
     PRIVATE PROTECTED METHOD ReleasePendingMemoBlocks(committed AS LOGIC) AS VOID
         VAR changes := SELF:_pendingMemoChanges
@@ -111,7 +128,7 @@ PARTIAL CLASS DBFCDX
                 SELF:_storageContext := NULL
             ENDIF
         ENDIF
-        VAR txn := IIF(committed, SELF:GetActiveTxnTable(FALSE), NULL)
+        VAR txn := IIF(committed .AND. SELF IS DBFCDX VAR cdx, cdx:GetActiveTxnTable(FALSE), NULL)
         FOREACH VAR change IN changes
             IF txn != NULL
                 VAR level := DbTransactionManager.CurrentLevel
@@ -123,18 +140,12 @@ PARTIAL CLASS DBFCDX
             VAR block := IIF(committed, change:Item1, change:Item2)
             IF block > 0
                 IF !SELF:RetireMemoBlock(block)
-                    SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBFCDX.ReleasePendingMemoBlocks", FALSE)
+                    SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBF.ReleasePendingMemoBlocks", FALSE)
                 ENDIF
             ENDIF
         NEXT
         RETURN
 
-    OVERRIDE METHOD Refresh() AS LOGIC
-        VAR refreshed := SUPER:Refresh()
-        IF SELF:_pendingMemoChanges != NULL .AND. !SELF:_Hot
-            SELF:ReleasePendingMemoBlocks(FALSE)
-        ENDIF
-        RETURN refreshed
 END CLASS
 
 END NAMESPACE

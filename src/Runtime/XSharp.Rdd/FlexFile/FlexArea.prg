@@ -176,7 +176,7 @@ INTERNAL CLASS FlexArea
             SELF:UnLockHeader(TRUE)
         ENDIF
 
-    PRIVATE METHOD LockHeader(refreshHeaders AS LOGIC) AS LOGIC
+    INTERNAL METHOD LockHeader(refreshHeaders AS LOGIC) AS LOGIC
         IF SELF:Shared .AND. SELF:_lockCount == 0 .AND. !_oStream:TryMemoLock(0, !SELF:_oRdd:CheckedMemoAccess(), OUT VAR failure)
             IF RddExtensions.IsMemoContention(failure)
                 SELF:Error(failure, Subcodes.ERDD_WRITE_LOCK_TIMEOUT, Gencode.EG_LOCK_TIMEOUT, "FlexArea.LockHeader")
@@ -186,7 +186,7 @@ INTERNAL CLASS FlexArea
             RETURN FALSE
         ENDIF
         SELF:_lockCount++
-        IF SELF:Shared .AND. refreshHeaders
+        IF SELF:Shared .AND. refreshHeaders .AND. SELF:_lockCount == 1
             TRY
                 SELF:ReadHeader()
 #ifdef DELETEDBLOCKS
@@ -202,7 +202,7 @@ INTERNAL CLASS FlexArea
         ENDIF
         RETURN TRUE
 
-    PRIVATE METHOD UnLockHeader(updated AS LOGIC) AS LOGIC
+    INTERNAL METHOD UnLockHeader(updated AS LOGIC, reading := FALSE AS LOGIC) AS LOGIC
         SELF:_hotHeader := SELF:_hotHeader .OR. updated
         SELF:_lockCount--
         IF SELF:_lockCount > 0
@@ -210,10 +210,10 @@ INTERNAL CLASS FlexArea
         ENDIF
         LOCAL saved := FALSE AS LOGIC
         TRY
-            IF SELF:_hotHeader
+            IF !reading .AND. SELF:_hotHeader
                 SELF:WriteHeader()
             ENDIF
-            IF SELF:Shared
+            IF !reading .AND. SELF:Shared
                 _oStream:Flush()
             ENDIF
             saved := TRUE
@@ -251,8 +251,9 @@ INTERNAL CLASS FlexArea
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.WriteBlockToFile/*" />
     INTERNAL METHOD WriteBlockToFile(nBlockNr as INT, FileName as STRING) AS LOGIC
-        local block as byte[]
-        block := SELF:GetBlock(nBlockNr)
+        RETURN SELF:WriteBlockToFile(SELF:GetBlock(nBlockNr), FileName)
+
+    INTERNAL METHOD WriteBlockToFile(block AS BYTE[], FileName AS STRING) AS LOGIC
         IF block != NULL
             TRY
                 // So, extract the "real" Data
@@ -323,6 +324,9 @@ INTERNAL CLASS FlexArea
 
     INTERNAL METHOD WriteFiller(nToWrite AS LONG, fillByte as Byte) AS LOGIC
         local lOk := TRUE as LOGIC
+        IF nToWrite == 0
+            RETURN TRUE
+        ENDIF
         nToWrite -= 1
         if nToWrite > 0
             var bytes := BYTE[]{nToWrite}
@@ -493,7 +497,7 @@ INTERNAL CLASS FlexArea
 
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.PutBlock/*" />
-    INTERNAL METHOD PutBlock(nOldPtr as INT, bytes as BYTE[]) AS INT
+    INTERNAL METHOD PutBlock(nOldPtr as INT, bytes as BYTE[], direct := FALSE AS LOGIC) AS INT
         IF !SELF:LockHeader(TRUE)
             RETURN -1
         ENDIF
@@ -509,7 +513,7 @@ INTERNAL CLASS FlexArea
         FINALLY
             SELF:UnLockHeader(blockNr > 0)
         END TRY
-        IF nOldPtr != 0 .AND. blockNr > 0 .AND. nOldPtr != blockNr
+        IF direct .AND. nOldPtr != 0 .AND. blockNr > 0 .AND. nOldPtr != blockNr
             SELF:DeleteBlock(nOldPtr)
         ENDIF
         RETURN blockNr
@@ -609,7 +613,7 @@ INTERNAL CLASS FlexArea
 #endif
         RETURN blockNr
 
-    INTERNAL METHOD ReadBlockFromFile(nBlock as LONG, cFileName as STRING) AS LONG
+    INTERNAL METHOD ReadBlockFromFile(nBlock as LONG, cFileName as STRING, direct := FALSE AS LOGIC) AS LONG
         LOCAL bFile AS BYTE[]
         IF XSharp.Core.Functions.File(cFileName)
             TRY
@@ -624,7 +628,7 @@ INTERNAL CLASS FlexArea
                 ENDIF
                 token:Length   := bFile:Length
                 System.Array.Copy(bFile,0, bData,8, bFile:Length)
-                nBlock     := SELF:PutBlock(nBlock, bData)
+                nBlock     := SELF:PutBlock(nBlock, bData, direct)
                 RETURN nBlock
             CATCH e as Exception
                 SELF:Error(e, Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.ReadBlockFromFile")
@@ -824,7 +828,7 @@ INTERNAL CLASS FlexArea
         CASE DbInfo.BLOB_DIRECT_IMPORT
             blockNr := oBlobInfo:Pointer
             IF oBlobInfo:Data is STRING VAR strValue
-                oResult := SELF:ReadBlockFromFile(blockNr, strValue)
+                oResult := SELF:ReadBlockFromFile(blockNr, strValue, TRUE)
             ENDIF
         CASE DbInfo.BLOB_DIRECT_EXPORT
             blockNr := oBlobInfo:Pointer
@@ -862,28 +866,38 @@ INTERNAL CLASS FlexArea
         CASE DbInfo.BLOB_DIRECT_PUT
             blockNr := oBlobInfo:Pointer
             bData   := SELF:EncodeValue(oBlobInfo:Data)
-            oResult := SELF:PutBlock(blockNr, bData)
+            oResult := SELF:PutBlock(blockNr, bData, TRUE)
         CASE DbInfo.BLOB_ROOT_GET
             oResult := NULL
-            IF SELF:_isFlex
-                blockNr := SELF:_flexHeader:Root
-                if blockNr != 0
-                    bData   := SELF:GetBlock(blockNr)
+            IF SELF:_isFlex .AND. SELF:LockHeader(TRUE)
+                TRY
+                    bData := SELF:GetBlock(SELF:_flexHeader:Root)
+                FINALLY
+                    SELF:UnLockHeader(FALSE, TRUE)
+                END TRY
+                IF bData != NULL
                     oResult := SELF:DecodeValue(bData)
-                endif
-
+                ENDIF
             ENDIF
         CASE DbInfo.BLOB_ROOT_PUT
-            IF SELF:_isFlex
-                bData   := SELF:EncodeValue(oBlobInfo:Data)
-                blockNr := SELF:_flexHeader:Root
-                blockNr := SELF:PutBlock(blockNr, bData)
+            IF !SELF:_isFlex .OR. !SELF:LockHeader(TRUE)
+                RETURN FALSE
+            ENDIF
+            TRY
+                bData := SELF:EncodeValue(oBlobInfo:Data)
+                VAR previous := SELF:_flexHeader:Root
+                blockNr := SELF:PutBlock(previous, bData)
+                IF blockNr <= 0
+                    RETURN FALSE
+                ENDIF
                 SELF:_flexHeader:Root := blockNr
                 SELF:WriteHeader()
-                oResult := TRUE
-            ELSE
-                oResult := FALSE
-            ENDIF
+                IF previous > 0 .AND. previous != blockNr
+                    SELF:DeleteBlock(previous)
+                ENDIF
+            FINALLY
+                SELF:UnLockHeader(FALSE)
+            END TRY
         CASE DbInfo.BLOB_ROOT_LOCK
             IF SELF:_isFlex
                 oResult := SELF:_flexHeader:RootLock()

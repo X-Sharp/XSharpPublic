@@ -118,7 +118,8 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       RETURN FPT_MEMOEXT
 #endif
    INTERNAL METHOD GetRawValueWithHeader(nFldPos as INT) AS BYTE[]
-      RETURN _area:GetBlock(SELF:_oRdd:_getMemoBlockNumber(nFldPos))
+      USING VAR read := SELF:_oRdd:OpenMemoRead(_area, nFldPos, OUT VAR blockNbr)
+      RETURN _area:GetBlock(blockNbr)
 
    /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValue/*" />
    OVERRIDE METHOD GetValue(nFldPos AS INT) AS OBJECT
@@ -137,8 +138,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
       IF SELF:_oRdd:_isMemoField( nFldPos )
          // At this level, the return value is the raw Data, in BYTE[]
          TRY
-            VAR blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
-            RETURN _area:WriteBlockToFile(blockNbr, fileName)
+            RETURN _area:WriteBlockToFile(SELF:GetRawValueWithHeader(nFldPos), fileName)
          CATCH ex AS Exception
             SELF:Error(ex, Subcodes.ERDD_READ, Gencode.EG_READ, "DBFFPT.GetValueFile")
          END TRY
@@ -147,7 +147,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValueLength/*" />
    OVERRIDE METHOD GetValueLength(nFldPos AS INT) AS LONG
-      var blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
+      USING VAR read := SELF:_oRdd:OpenMemoRead(_area, nFldPos, OUT VAR blockNbr)
       RETURN _area:GetDataLen(blockNbr)
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.PutValue/*" />
@@ -184,7 +184,7 @@ INTERNAL CLASS MEMOCLASS INHERIT AbstractMemo IMPLEMENTS IMemo
             var blockNbr := SELF:_oRdd:_getMemoBlockNumber( nFldPos )
             blockNbr := _area:ReadBlockFromFile(blockNbr, fileName)
             IF blockNbr >= 0
-               RETURN oColumn:PutValue(blockNbr, SELF:_oRdd:RecordBuffer)
+               RETURN SELF:_oRdd:StoreMemoPointer(oColumn, blockNbr)
             ENDIF
          ENDIF
       CATCH ex AS Exception

@@ -916,7 +916,7 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
             ENDIF
             IF fromFile .OR. (value != NULL .AND. value != DBNull.Value)
                 value := SELF:AllocateStagedMemo(column, value, REF SELF:_newMemoBlocks, fromFile)
-            ELSEIF !column:IsNullable .AND. SELF:_storageContext != NULL
+            ELSEIF !column:IsNullable
                 value := 0
             ENDIF
         ENDIF

@@ -858,7 +858,7 @@ Support covers local DBFVFP tables and cursors. Disable buffering before raw rec
 
 A rejected checked record write restores its native image and CDX keys before releasing locks or restoring the cursor position. The buffered edit stays available for correction, an explicit `TABLEUPDATE()` retry or `TABLEREVERT()`. Cleanup does not retry the rejected write.
 
-A save can accept a record before header, memo or lock cleanup fails. `TABLEUPDATE()` then returns false and reports the cleanup error, but accepted rows are clean and cannot be reverted. Later rows in a batch remain pending. A subsequent `TABLEUPDATE()`, including at EOF or with no pending rows, retries unfinished cleanup without writing accepted rows again. This also applies when an implicit cascading transaction has committed before its cleanup fails. The injected storage-failure tests establish X# recovery behavior; equivalent VFP storage failures have not been compared.
+A save can accept a record before header, memo or lock cleanup fails. `TABLEUPDATE()` then returns false and reports the cleanup error, but accepted rows are clean and cannot be reverted. Later rows in a batch remain pending. A subsequent `TABLEUPDATE()`, including at EOF or with no pending rows, retries unfinished cleanup without writing accepted rows again. This also applies when an implicit cascading transaction has committed before its cleanup fails. A memo release that reported an error is never retried by block address because another writer may already have reused it. A failure before release can therefore leave space unreclaimed. The injected storage-failure tests establish X# recovery behavior; equivalent VFP storage failures have not been compared.
 
 ## Transactions
 

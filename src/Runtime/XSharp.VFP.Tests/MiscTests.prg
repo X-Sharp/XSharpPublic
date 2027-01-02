@@ -438,6 +438,7 @@ BEGIN NAMESPACE XSharp.VFP.Tests
 
         [Fact, Trait("Category", "Database")];
         METHOD IsMemoFetched_NoTableTest() AS VOID
+            SELECT 0
             Assert.False(IsMemoFetched("memoField"))
         END METHOD
 

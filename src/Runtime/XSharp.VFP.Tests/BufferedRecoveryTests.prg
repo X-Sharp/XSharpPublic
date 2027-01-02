@@ -52,7 +52,7 @@ PUBLIC CLASS BufferedRecoveryTests
 
     [Theory, InlineData(2, FALSE), InlineData(2, TRUE), InlineData(3, FALSE), InlineData(3, TRUE), ;
         InlineData(4, FALSE), InlineData(4, TRUE), InlineData(5, FALSE), InlineData(5, TRUE)];
-    PUBLIC METHOD AcceptedMemoSaveRetriesOnlyCleanup(mode AS INT, eofRetry AS LOGIC) AS VOID
+    PUBLIC METHOD AcceptedMemoSaveDoesNotRetryReleasedBlock(mode AS INT, eofRetry AS LOGIC) AS VOID
         RunInEmbeddedSqlScope({ =>
             OpenMemoPair(mode)
             VAR table := (DBFVFP)RuntimeState.Workareas:CurrentWorkarea
@@ -61,16 +61,19 @@ PUBLIC CLASS BufferedRecoveryTests
                 REPLACE note WITH "second"
                 BEGIN USING VAR fault := StorageWriteFault.MemoBlock(table, first)
                     Check.False(TableUpdate())
-                    Check.True(fault:Attempts > 0)
+                    LOCAL ARRAY errors[1]
+                    Check.Equal(1, (INT)AError(errors))
+                    Check.Equal((INT)Subcodes.ERDD_WRITE, (INT)errors[1])
+                    VAR attempts := fault:Attempts
+                    Check.True(attempts > 0)
                     Check.Equal("111", (STRING)GetFldState(-1))
                     IF mode >= 4
                         Check.Equal(0, (INT)GetNextModified(0, "edits", TRUE))
                     ENDIF
                     Check.Equal("second", (STRING)CurVal("note"))
-                    Check.False(TableUpdate())
-                    LOCAL ARRAY errors[1]
-                    Check.Equal(1, (INT)AError(errors))
-                    Check.Equal((INT)Subcodes.ERDD_WRITE, (INT)errors[1])
+                    // An unlock can fail after release. The block may already belong to another memo.
+                    Check.True(TableUpdate())
+                    Check.Equal(attempts, fault:Attempts)
                 END USING
                 BEGIN USING VAR counter := DbfWriteFault{table, 0}
                     IF eofRetry

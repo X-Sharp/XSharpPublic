@@ -152,7 +152,7 @@ INTERNAL ABSTRACT PARTIAL CLASS FlexMemo INHERIT AbstractMemo
     INTERNAL METHOD ImportBlock(fileName AS STRING) AS INT
         RETURN SELF:_blobs:ImportFile(0, fileName)
 
-    PRIVATE METHOD TryBlobInfo(ordinal AS INT, value AS OBJECT, result OUT OBJECT) AS LOGIC
+    INTERNAL METHOD TryBlobInfo(ordinal AS INT, value AS OBJECT, result OUT OBJECT) AS LOGIC
         result := NULL
         SWITCH ordinal
         CASE DbInfo.BLOB_NMODE

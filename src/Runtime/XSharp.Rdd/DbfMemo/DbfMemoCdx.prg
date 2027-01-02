@@ -12,12 +12,8 @@ BEGIN NAMESPACE XSharp.RDD
 /// <summary>DBF tables with CDX indexes and DBV memos.</summary>
 [DebuggerDisplay("{Driver,q} ({Alias,nq})")];
 CLASS DBFMEMOCDX INHERIT DBFCDX IMPLEMENTS IRawData
-    PRIVATE INITONLY _flexMemo AS FlexMemo
-
     CONSTRUCTOR()
-        SUPER()
-        SELF:_flexMemo := DBVMemo{SELF}
-        SELF:_Memo := SELF:_flexMemo
+        SUPER(TRUE)
 
     OVERRIDE PROPERTY Driver AS STRING GET nameof(DBFMEMOCDX)
 
@@ -48,7 +44,7 @@ CLASS DBFMEMOCDX INHERIT DBFCDX IMPLEMENTS IRawData
         RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
 
     OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
-        IF SELF:_flexMemo:TryInfo(nOrdinal, oNewValue, OUT VAR result)
+        IF SELF:TryFlexInfo(SELF:_flexMemo, nOrdinal, oNewValue, OUT VAR result)
             RETURN result
         ENDIF
         RETURN SUPER:Info(nOrdinal, oNewValue)

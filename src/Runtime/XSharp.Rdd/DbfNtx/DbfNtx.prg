@@ -19,7 +19,10 @@ BEGIN NAMESPACE XSharp.RDD
         INTERNAL PROPERTY CurrentOrder AS NtxOrder GET _indexList:CurrentOrder
         OVERRIDE PROPERTY Driver AS STRING GET nameof(DBFNTX)
         CONSTRUCTOR()
-            SUPER()
+            SELF(FALSE)
+
+        INTERNAL CONSTRUCTOR(useDbv AS LOGIC)
+            SUPER(useDbv)
             SELF:_indexList := NtxOrderList{SELF}
             SELF:_oIndex 	:= NULL
             RETURN

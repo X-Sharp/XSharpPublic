@@ -73,6 +73,34 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        // AbstractMemo reads virtual owner properties before the driver can assign its memo.
+        PRIVATE CLASS DerivedFpt INHERIT DBFFPT
+            OVERRIDE PROPERTY ReadOnly AS LOGIC GET (LOGIC)SELF:Info(DbInfo.DBI_ISREADONLY, NULL)
+        END CLASS
+
+        PRIVATE CLASS DerivedDbv INHERIT DBFMEMO
+            OVERRIDE PROPERTY ReadOnly AS LOGIC GET (LOGIC)SELF:Info(DbInfo.DBI_ISREADONLY, NULL)
+        END CLASS
+
+        PRIVATE CLASS DerivedCdx INHERIT DBFMEMOCDX
+            OVERRIDE PROPERTY ReadOnly AS LOGIC
+                GET
+                    Assert.Equal(".FPT", SELF:Info(DbInfo.DBI_MEMOEXT, NULL))
+                    RETURN (LOGIC)SELF:Info(DbInfo.DBI_ISREADONLY, NULL)
+                END GET
+            END PROPERTY
+        END CLASS
+
+        [Fact];
+        PUBLIC METHOD InfoDuringConstruction() AS VOID
+            USING VAR fpt := DerivedFpt{}
+            USING VAR dbv := DerivedDbv{}
+            USING VAR cdx := DerivedCdx{}
+            Assert.False(fpt:ReadOnly)
+            Assert.False(dbv:ReadOnly)
+            Assert.False(cdx:ReadOnly)
+            RETURN
+
         [Fact];
         PUBLIC METHOD ClosedMemoInfo() AS VOID
             USING VAR fpt := DBFFPT{}

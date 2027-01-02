@@ -1,4 +1,18 @@
-﻿Recycling deleted blocks in FlexFile
+﻿FlexFile storage and memo drivers
+
+DBFFPT, DBFMEMO and DBFMEMOCDX delegate memo operations to FlexMemo.
+FPTMemo handles FoxPro file extensions and attached cursor streams.
+DBVMemo selects DBV storage. DBFMEMO and DBFMEMOCDX retain their NTX
+and CDX parent drivers and construct only the DBV memo handler.
+
+FlexValueCodec translates values and block bytes using the work area's
+encoding. FlexBlob handles import, export and direct BLOB operations.
+DBFBLOB shares this code and manages its own file without a DBF.
+FlexArea owns block allocation, header updates and locking. AbstractMemo
+closes table memo streams. An attached cursor detaches its borrowed
+stream without closing it.
+
+Recycling deleted blocks
 
 X# tracks free space in writable FlexFile3 version 2.8 FPT and DBV files.
 A native FPT can store data at byte 512 and never receives a Flex header.

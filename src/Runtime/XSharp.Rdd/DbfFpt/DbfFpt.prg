@@ -12,12 +12,19 @@ BEGIN NAMESPACE XSharp.RDD
 /// <summary>DBF tables with FPT memos.</summary>
 [DebuggerDisplay("{Driver,q} ({Alias,nq})")];
 CLASS DBFFPT INHERIT DBF IMPLEMENTS IRawData
-    PRIVATE INITONLY _flexMemo AS FlexMemo
+    PRIVATE PROTECTED INITONLY _flexMemo AS FlexMemo
     PROPERTY ReturnRawData AS LOGIC AUTO
 
     CONSTRUCTOR()
+        SELF(FALSE)
+
+    INTERNAL CONSTRUCTOR(useDbv AS LOGIC)
         SUPER()
-        SELF:_flexMemo := FPTMemo{SELF}
+        IF useDbv
+            SELF:_flexMemo := DBVMemo{SELF}
+        ELSE
+            SELF:_flexMemo := FPTMemo{SELF}
+        ENDIF
         SELF:_Memo := SELF:_flexMemo
 
     OVERRIDE PROPERTY Driver AS STRING GET nameof(DBFFPT)
@@ -44,7 +51,7 @@ CLASS DBFFPT INHERIT DBF IMPLEMENTS IRawData
         RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
 
     OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
-        IF SELF:_flexMemo:TryInfo(nOrdinal, oNewValue, OUT VAR result)
+        IF SELF:TryFlexInfo(SELF:_flexMemo, nOrdinal, oNewValue, OUT VAR result)
             RETURN result
         ENDIF
         RETURN SUPER:Info(nOrdinal, oNewValue)

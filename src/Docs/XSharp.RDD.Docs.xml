@@ -599,7 +599,7 @@
         <summary>Controls the types of Advantage Database Servers to which the client application can connect.</summary>
     </DBFAXSAdsSetServerType>
     <DBFBLOB>
-    <summary>DBFFPT RDD. For DBF/FPT. No index support at this level</summary>
+    <summary>Standalone DBV driver for direct BLOB operations.</summary>
   </DBFBLOB>
   <DBFCDX>
     <summary>DBFCDX RDD. For DBF/FPT/CDX.</summary>
@@ -827,17 +827,8 @@
     <param name="oValue">Data to write. Should be BYTE[] and include the header with the type</param>
   </Flex.PutValue>
   <FlexArea>
-        <summary>FlexArea class. Implements the FTP support.</summary>
+        <summary>Manages physical blocks, headers and locks for FPT and DBV files.</summary>
     </FlexArea>
-    <FlexArea.DecodeValue>
-        <summary>Decode the contents of a block, including the block header</summary>
-        <param name="bData">The raw block including the 8 byte header</param>
-    </FlexArea.DecodeValue>
-    <FlexArea.EncodeValue>
-        <summary>Encode a value into a FTP block</summary>
-        <param name="oValue">The value to encode. Allowed are at this moment, String, Logic and byte[]</param>
-        <returns>Byte array including the 8 byte header with the block length and type</returns>
-    </FlexArea.EncodeValue>
     <FlexArea.GetBlock>
         <summary>Return the raw data of a block including the 8 byte token </summary>
     </FlexArea.GetBlock>
@@ -847,9 +838,6 @@
         <param name="bytes">The data to write, including the 8 byte header</param>
         <returns>The address of the original block (when it fits) or the address of the new block </returns>
     </FlexArea.PutBlock>
-    <FlexArea.WriteBlockToFile>
-        <summary>Export a block to an external file</summary>
-    </FlexArea.WriteBlockToFile>
     <FlexMemoToken.Length>
         This includes the length of the token
     </FlexMemoToken.Length>
@@ -858,9 +846,6 @@
         The handle can be used to call any Advantage Client Engine API directly.</summary>
         <returns>An Advantage Client Engine index order handle or 0 if no index was found.</returns>
     </GetAceIndexHandle>
-    <MEMOCLASS>
-    <summary>Flex Memo class. Implements the FTP support.</summary>
-  </MEMOCLASS>
   <NsxIndex>
         <summary>DBFNSX worker class that implements the NSX support.</summary>
     </NsxIndex>
@@ -887,9 +872,6 @@
     <OsCodepage>
         <summary>OS Codepages as used in DBF files.</summary>
     </OsCodepage>
-    <RDDCLASS>
-    <summary>FlexFile RDD. RDD with Flex Memo</summary>
-  </RDDCLASS>
   <SDF>
     <summary>SDF RDD. For reading and writing text files.</summary>
   </SDF>

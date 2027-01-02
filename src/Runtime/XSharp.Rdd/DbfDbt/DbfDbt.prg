@@ -14,8 +14,14 @@ BEGIN NAMESPACE XSharp.RDD
         PROPERTY ReturnRawData as LOGIC AUTO
 
         CONSTRUCTOR
+            SELF(FALSE)
+
+        INTERNAL CONSTRUCTOR(useDbv AS LOGIC)
             SUPER()
-            SELF:_Memo := _oDbtMemo := DBTMemo{SELF}
+            // DBFMEMO installs its own DBV handler after NTX initialization.
+            IF !useDbv
+                SELF:_Memo := _oDbtMemo := DBTMemo{SELF}
+            ENDIF
 
         OVERRIDE PROPERTY Driver AS STRING GET nameof(DBFDBT)
         // Return the memo content as STRING
@@ -47,7 +53,7 @@ BEGIN NAMESPACE XSharp.RDD
         OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
             LOCAL oResult AS OBJECT
             SWITCH nOrdinal
-            CASE DbInfo.DBI_MEMOSTREAM WHEN SELF:_Memo == SELF:_oDbtMemo .AND. !SELF:_oDbtMemo:IsOpen
+            CASE DbInfo.DBI_MEMOSTREAM WHEN SELF:_oDbtMemo != NULL .AND. SELF:_Memo == SELF:_oDbtMemo .AND. !SELF:_oDbtMemo:IsOpen
                 oResult := IntPtr.Zero
             CASE DbInfo.DBI_MEMOEXT
                 IF ( SELF:_oDbtMemo != NULL .AND. SELF:_oDbtMemo:IsOpen)

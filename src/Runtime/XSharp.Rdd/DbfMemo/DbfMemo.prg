@@ -15,7 +15,7 @@ CLASS DBFMEMO INHERIT DBFNTX IMPLEMENTS IRawData
     PRIVATE INITONLY _flexMemo AS FlexMemo
 
     CONSTRUCTOR()
-        SUPER()
+        SUPER(TRUE)
         SELF:_flexMemo := DBVMemo{SELF}
         SELF:_Memo := SELF:_flexMemo
 
@@ -47,7 +47,7 @@ CLASS DBFMEMO INHERIT DBFNTX IMPLEMENTS IRawData
         RETURN SUPER:FieldInfo(nFldPos, nOrdinal, oNewValue)
 
     OVERRIDE METHOD Info(nOrdinal AS INT, oNewValue AS OBJECT) AS OBJECT
-        IF SELF:_flexMemo:TryInfo(nOrdinal, oNewValue, OUT VAR result)
+        IF SELF:TryFlexInfo(SELF:_flexMemo, nOrdinal, oNewValue, OUT VAR result)
             RETURN result
         ENDIF
         RETURN SUPER:Info(nOrdinal, oNewValue)

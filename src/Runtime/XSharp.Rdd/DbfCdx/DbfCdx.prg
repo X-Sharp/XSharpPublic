@@ -107,7 +107,10 @@ BEGIN NAMESPACE XSharp.RDD
             RETURN FALSE
 
         CONSTRUCTOR()
-            SUPER()
+            SELF(FALSE)
+
+        INTERNAL CONSTRUCTOR(useDbv AS LOGIC)
+            SUPER(useDbv)
             _indexList := CdxOrderBagList{SELF}
             _dirtyRead := !RuntimeState.GetValue<LOGIC>(Set.StrictRead)
             RETURN

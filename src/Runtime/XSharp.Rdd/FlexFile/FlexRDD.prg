@@ -46,6 +46,43 @@ PARTIAL CLASS DBF
 
     PRIVATE PROTECTED METHOD PutFlexFile(memo AS FlexMemo, position AS INT, fileName AS STRING) AS LOGIC
         RETURN SELF:_CheckReadOnlyWrite() .AND. SELF:PrepareFlexWrite() .AND. memo:PutValueFile(position, fileName)
+
+    // A subclass can query Info from Shared or ReadOnly while AbstractMemo
+    // is still constructing the handler.
+    PRIVATE PROTECTED METHOD TryFlexInfo(memo AS FlexMemo, ordinal AS INT, value AS OBJECT, result OUT OBJECT) AS LOGIC
+        SWITCH ordinal
+        CASE DbInfo.DBI_MEMOEXT
+            // Closed DBV and FPT drivers have always shared this default.
+            result := IIF(memo != NULL .AND. memo:IsOpen, System.IO.Path.GetExtension(memo:FileName), FPTMemo.DefExt)
+            IF value IS STRING VAR extension
+                FPTMemo.DefExt := extension
+            ENDIF
+        CASE DbInfo.DBI_MEMOBLOCKSIZE WHEN memo != NULL
+        CASE DbInfo.DBI_MEMOFIELD
+            VAR blockSize := ordinal == DbInfo.DBI_MEMOBLOCKSIZE
+            result := IIF(blockSize, (OBJECT)memo:BlockSize, "")
+            IF value != NULL
+                TRY
+                    VAR number := Convert.ToInt32(value)
+                    IF blockSize
+                        memo:BlockSize := (WORD)number
+                    ELSE
+                        result := SELF:GetValue(number)
+                    ENDIF
+                CATCH ex AS Exception
+                    result := ""
+                    SELF:_dbfError(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "Info")
+                END TRY
+            ENDIF
+        CASE DbInfo.DBI_MEMOTYPE
+            result := DB_MEMO_FPT
+        CASE DbInfo.DBI_MEMOVERSION
+            result := DB_MEMOVER_STD
+        OTHERWISE
+            result := NULL
+            RETURN memo != NULL .AND. memo:TryBlobInfo(ordinal, value, OUT result)
+        END SWITCH
+        RETURN TRUE
 END CLASS
 
 INTERNAL ABSTRACT PARTIAL CLASS FlexMemo
@@ -82,40 +119,6 @@ INTERNAL ABSTRACT PARTIAL CLASS FlexMemo
             result := SELF:Area:GetBlockLen(block)
         CASE DBS_BLOB_POINTER
             result := SELF:Area:GetBlockPos(block) + FlexMemoToken.TokenLength
-        END SWITCH
-        RETURN TRUE
-
-    INTERNAL METHOD TryInfo(ordinal AS INT, value AS OBJECT, result OUT OBJECT) AS LOGIC
-        SWITCH ordinal
-        CASE DbInfo.DBI_MEMOEXT
-            // Closed DBV and FPT drivers have always shared this default.
-            result := IIF(SELF:IsOpen, System.IO.Path.GetExtension(SELF:FileName), FPTMemo.DefExt)
-            IF value IS STRING VAR extension
-                FPTMemo.DefExt := extension
-            ENDIF
-        CASE DbInfo.DBI_MEMOBLOCKSIZE
-        CASE DbInfo.DBI_MEMOFIELD
-            VAR size := ordinal == DbInfo.DBI_MEMOBLOCKSIZE
-            result := IIF(size, (OBJECT)SELF:BlockSize, "")
-            IF value != NULL
-                TRY
-                    VAR number := Convert.ToInt32(value)
-                    IF size
-                        SELF:BlockSize := (WORD)number
-                    ELSE
-                        result := SELF:_oRdd:GetValue(number)
-                    ENDIF
-                CATCH ex AS Exception
-                    result := ""
-                    SELF:Error(ex, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, "Info")
-                END TRY
-            ENDIF
-        CASE DbInfo.DBI_MEMOTYPE
-            result := DB_MEMO_FPT
-        CASE DbInfo.DBI_MEMOVERSION
-            result := DB_MEMOVER_STD
-        OTHERWISE
-            RETURN SELF:TryBlobInfo(ordinal, value, OUT result)
         END SWITCH
         RETURN TRUE
 END CLASS

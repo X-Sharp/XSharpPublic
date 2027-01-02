@@ -632,7 +632,7 @@ For DBFVFP, `ISTRANSACTABLE()` reflects the table's status on every alias. You c
 
 While readers are attached, memo edits use replacement blocks. Readers see pending edits, and cancelling an unsaved edit with `DBI_ROLLBACK` or `Refresh()` restores the previous memo. This protection lasts until the edit is saved or cancelled, even if the last reader closes first. Once released, those blocks can serve later edits.
 
-FlexFile3 version 2.8 FPT and DBV files capture two per-thread settings when opened or created. Reopen the memo to apply changes. Native VFP memo files retain their existing layout.
+[FlexFile3 version 2.8 FPT and DBV files](../XSharp.Rdd/FlexFile/Readme.txt) capture two per-thread settings when opened or created. Reopen the memo to apply changes. Native VFP memo files retain their existing layout.
 
 - `RuntimeState.MemoReuse` defaults to `TRUE`. Exclusive handles reuse released space. Shared handles track releases for later reuse and append new allocations without trimming the file. Setting it to `FALSE` stops tracking and reuse while preserving existing indexes.
 - `RuntimeState.MemoReadLock` defaults to `FALSE`. Enabling it locks ordinary shared memo reads and refreshes the record pointer, even with tracking off. Enabling both options permits shared reuse and truncation. **Only enable shared reuse when all concurrent readers use compatible locking.** A cached pointer can otherwise return another record's memo.

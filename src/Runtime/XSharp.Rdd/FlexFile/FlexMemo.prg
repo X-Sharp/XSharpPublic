@@ -11,7 +11,7 @@ USING XSharp.RDD.FlexFile
 
 BEGIN NAMESPACE XSharp.RDD
 
-INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
+INTERNAL ABSTRACT PARTIAL CLASS FlexMemo INHERIT AbstractMemo
     PRIVATE _blobs AS FlexBlob
     INTERNAL PROPERTY Area AS FlexArea GET SELF:_blobs:Area
 
@@ -70,16 +70,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
     INTERNAL METHOD DeleteBlock(blockNbr AS LONG) AS LOGIC
         RETURN SELF:Area:DeleteBlock(blockNbr)
 
-    INTERNAL METHOD GetBlockType(blockNbr AS LONG) AS STRING
-        RETURN SELF:Area:GetBlockType(blockNbr)
-
-    INTERNAL METHOD GetBlockLen(blockNbr AS LONG) AS LONG
-        RETURN SELF:Area:GetBlockLen(blockNbr)
-
-    INTERNAL METHOD GetBlockPos(blockNbr AS LONG) AS LONG
-        RETURN SELF:Area:GetBlockPos(blockNbr)
-
-    INTERNAL METHOD GetRawValueWithHeader(nFldPos AS INT) AS BYTE[]
+    PRIVATE METHOD GetRawValueWithHeader(nFldPos AS INT) AS BYTE[]
         USING VAR read := SELF:_oRdd:OpenMemoRead(SELF:Area, nFldPos, OUT VAR blockNbr)
         RETURN SELF:Area:GetBlock(blockNbr)
 
@@ -161,7 +152,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
     INTERNAL METHOD ImportBlock(fileName AS STRING) AS INT
         RETURN SELF:_blobs:ImportFile(0, fileName)
 
-    INTERNAL METHOD TryBlobInfo(ordinal AS INT, value AS OBJECT, result OUT OBJECT) AS LOGIC
+    PRIVATE METHOD TryBlobInfo(ordinal AS INT, value AS OBJECT, result OUT OBJECT) AS LOGIC
         result := NULL
         SWITCH ordinal
         CASE DbInfo.BLOB_NMODE

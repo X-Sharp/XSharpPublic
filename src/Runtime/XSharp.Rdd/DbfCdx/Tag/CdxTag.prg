@@ -487,9 +487,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             ENDIF
             VAR previous := SELF:_oRdd:_fieldList
             TRY
-                IF !SELF:_oRdd:GoTo(0)
-                    RETURN FALSE
-                ENDIF
+                SELF:_oRdd:GoTo(0)
                 SELF:_oRdd:_fieldList := fields
                 oKey := SELF:_oRdd:EvalBlock(SELF:_KeyCodeBlock)
                 SELF:_indexedFields := fields:ToArray()

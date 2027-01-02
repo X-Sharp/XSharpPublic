@@ -943,6 +943,12 @@ namespace Microsoft.CodeAnalysis.CSharp
                 && Compilation.Options.HasOption(CompilerOption.UndeclaredMemVars, syntax);
         }
 
+        // FOR reuses its assignment target in the generated comparison and increment.
+        private static bool IsForControlVariable(XSharpParserRuleContext context)
+        {
+            return context.Parent?.Parent is ForStmtContext loop && loop.AssignExpr?.GetChild(0) == context;
+        }
+
         // A missing REF modifier can be inferred only after overload resolution.
         private static BoundExpression FoxFieldReadTarget(BoundExpression argument)
         {
@@ -968,9 +974,8 @@ namespace Microsoft.CodeAnalysis.CSharp
                 InvocationExpressionSyntax or ConditionalAccessExpressionSyntax)
                 return variable;
 
-            // FOR reuses its assignment target in the generated comparison and increment.
             var context = syntax.XRuleContext;
-            if (context.Parent?.Parent is ForStmtContext loop && loop.AssignExpr?.GetChild(0) == context)
+            if (IsForControlVariable(context))
                 return variable;
 
             var symbol = variable.ExpressionSymbol;
@@ -1337,12 +1342,8 @@ namespace Microsoft.CodeAnalysis.CSharp
                 var type = Compilation.RuntimeFunctionsType();
                 bool declared = false;
                 string alias = null;
-                var get = GetCandidateMembers(type, ReservedNames.VarGet, LookupOptions.MustNotBeInstance, this);
-                if (bindSafe)
-                {
-                    get = GetCandidateMembers(type, ReservedNames.VarGetSafe, LookupOptions.MustNotBeInstance, this);
-                }
-                var set = GetCandidateMembers(type, ReservedNames.VarPut, LookupOptions.MustNotBeInstance, this);
+                var getter = bindSafe ? ReservedNames.VarGetSafe : ReservedNames.VarGet;
+                var setter = ReservedNames.VarPut;
                 if (!memvarorfield)
                 {
                     // see if we can find the field in the current member. If so get its full name
@@ -1387,28 +1388,32 @@ namespace Microsoft.CodeAnalysis.CSharp
                         name = parts[1];
                         if (parts[0] == XSharpSpecialNames.MemVarPrefix)
                         {
-                            if (bindSafe)
-                            {
-                                get = GetCandidateMembers(type, ReservedNames.MemVarGetSafe, LookupOptions.MustNotBeInstance, this);
-                            }
-                            else
-                            {
-                                get = GetCandidateMembers(type, ReservedNames.MemVarGet, LookupOptions.MustNotBeInstance, this);
-                            }
-                            set = GetCandidateMembers(type, ReservedNames.MemVarPut, LookupOptions.MustNotBeInstance, this);
+                            getter = bindSafe ? ReservedNames.MemVarGetSafe : ReservedNames.MemVarGet;
+                            setter = ReservedNames.MemVarPut;
                         }
                         else if (parts[0] == XSharpSpecialNames.FieldPrefix)
                         {
-                            get = GetCandidateMembers(type, ReservedNames.FieldGet, LookupOptions.MustNotBeInstance, this);
-                            set = GetCandidateMembers(type, ReservedNames.FieldSet, LookupOptions.MustNotBeInstance, this);
+                            getter = ReservedNames.FieldGet;
+                            setter = ReservedNames.FieldSet;
                         }
                         else
                         {
-                            get = GetCandidateMembers(type, ReservedNames.FieldGetWa, LookupOptions.MustNotBeInstance, this);
-                            set = GetCandidateMembers(type, ReservedNames.FieldSetWa, LookupOptions.MustNotBeInstance, this);
+                            getter = ReservedNames.FieldGetWa;
+                            setter = ReservedNames.FieldSetWa;
                             alias = parts[0];
                         }
                     }
+                }
+                else if (!Compilation.Options.MacroScript && FoxImplicitFields(node))
+                {
+                    // A bare assignment writes memory even when the right side reads a field.
+                    setter = ReservedNames.MemVarPut;
+                    if (IsForControlVariable(node.XRuleContext) ||
+                        node.Parent is AssignmentExpressionSyntax assignment && assignment.Left == node ||
+                        node.Parent.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression or
+                            SyntaxKind.PostIncrementExpression or SyntaxKind.PostDecrementExpression or SyntaxKind.AddressOfExpression ||
+                        node.Parent is ArgumentSyntax { RefKindKeyword.RawKind: not 0 })
+                        getter = bindSafe ? ReservedNames.MemVarGetSafe : ReservedNames.MemVarGet;
                 }
                 var warning = ErrorCode.WRN_UndeclaredVariable;
 
@@ -1430,6 +1435,8 @@ namespace Microsoft.CodeAnalysis.CSharp
                 }
                 else if (Compilation.Options.HasOption(CompilerOption.UndeclaredMemVars, node) || declared || isFoxMemberAccess)
                 {
+                    var get = GetCandidateMembers(type, getter, LookupOptions.MustNotBeInstance, this);
+                    var set = GetCandidateMembers(type, setter, LookupOptions.MustNotBeInstance, this);
                     if (get.Length == 1 && set.Length == 1 && get[0] is MethodSymbol getsym && set[0] is MethodSymbol setsym)
                     {
                         XsVariableSymbol ps;

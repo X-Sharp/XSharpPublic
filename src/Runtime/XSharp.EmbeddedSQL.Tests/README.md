@@ -20,6 +20,10 @@ By default the suite also compares ten deterministic seeds each for reads and wr
 
 With `/fox3+ /undeclared+`, a bare read such as `qty` checks the current work area before a `LOCAL` or routine parameter. A matching field wins even when its value is NULL. Use `m.qty` for direct access to the variable. In a codeblock, the selected area at evaluation time determines the field. `VAR` locals and codeblock parameters keep their lexical binding.
 
+Under both switches, `qty = qty + 1` reads a matching field and assigns the result to the local, parameter or memory variable. The same applies to `:=` and `STORE`. Code that previously updated a field through an undeclared name should use `REPLACE qty WITH ...` or `items->qty := ...`. X# retains its existing dotted assignment behavior. When `items` is an open alias, `items.qty := ...` can still update the field, unlike Visual FoxPro object assignment.
+
+X# keeps variable targets for compound assignments, increments and by-reference arguments. Visual FoxPro raises error 11 for `@qty` when a field shadows the variable. Use `@m.qty` for portable by-reference calls.
+
 X# keeps the declared type of a typed local or parameter for overload selection and converts a matching field to that type. Use an untyped `LOCAL` or `USUAL` to preserve the field's value type as in Visual FoxPro. With `/fox3+` alone, `items.qty` already prefers an open alias over a `LOCAL` object. Use `items:qty` to force member access. A known member of a `VAR` local stays early bound.
 
 These switches apply to compiled expressions, including host values supplied to INSERT. SQL text, macro compilation and the [standalone optimizer setting](#dbeval-and-for-conditions) have separate name resolution rules. Rebuild callers with a matching XSharp.RT that provides `__TryGetField`.

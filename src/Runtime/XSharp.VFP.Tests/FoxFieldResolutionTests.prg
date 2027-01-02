@@ -43,6 +43,9 @@ CLASS FoxFieldResolutionTests
     PRIVATE METHOD CheckParameter(qty AS INT) AS VOID
         Assert.Equal(20, qty)
         Assert.Equal(11, m.qty)
+        qty := qty + 1
+        Assert.Equal(21, m.qty)
+        Assert.Equal(20, qty)
 
     PRIVATE METHOD CheckLParameter()
         LPARAMETERS qty
@@ -54,6 +57,9 @@ CLASS FoxFieldResolutionTests
         PARAMETERS qty
         Assert.Equal(20, (INT)qty)
         Assert.Equal(13, (INT)m.qty)
+        qty := qty + 2
+        Assert.Equal(22, (INT)m.qty)
+        Assert.Equal(20, (INT)qty)
         RETURN NIL
 
     [Fact];
@@ -121,14 +127,59 @@ CLASS FoxFieldResolutionTests
             FOR qty := 1 TO 3
                 visits++
                 Assert.Equal(2, qty)
-                IF visits > 3
-                    EXIT
-                ENDIF
+                Assert.True(visits <= 3)
             NEXT
             Assert.Equal(3, visits)
             Assert.Equal(4, m.qty)
             Assert.Equal(2, (INT)srcrows->qty)
         }, FALSE)
+
+    #pragma warnings (9073, off) // Deliberately undeclared variables
+    [Fact];
+    METHOD UndeclaredWriteTargets() AS VOID
+        RunInEmbeddedSqlScope({ =>
+            FIELD declaredqty
+            CREATE CURSOR fieldrows (wrqty I, declaredqty I)
+            INSERT INTO fieldrows VALUES (20, 1)
+            declaredqty := 2
+            Assert.Equal(2, (INT)FieldGet(2))
+            wrqty = wrqty + 1
+            Assert.Equal(20, (INT)FieldGet(1))
+            Assert.Equal(21, (INT)m.wrqty)
+            STORE wrqty + 2 TO wrqty
+            Assert.Equal(22, (INT)m.wrqty)
+            wrqty := 23
+            Assert.Equal(23, (INT)m.wrqty)
+            Assert.Equal(20, (INT)wrqty)
+            REPLACE wrqty WITH m.wrqty
+            Assert.Equal(23, (INT)FieldGet(1))
+            fieldrows->wrqty := 24
+            Assert.Equal(24, (INT)wrqty)
+            Assert.Equal(23, (INT)m.wrqty)
+            wrqty += 2
+            wrqty++
+            Assert.Equal(26, (INT)m.wrqty)
+            FoxFieldResolutionTests.IncrementArgument(@wrqty)
+            Assert.Equal(27, (INT)m.wrqty)
+            Assert.Equal(24, (INT)wrqty)
+            VAR visits := 0
+            FOR wrqty := 1 TO 3
+                visits++
+                Assert.Equal(24, (INT)wrqty)
+                Assert.True(visits <= 3)
+            NEXT
+            Assert.Equal(3, visits)
+            Assert.Equal(4, (INT)m.wrqty)
+            SELECT 0
+            Assert.Equal(4, (INT)wrqty)
+            wrqty := 25
+            Assert.Equal(25, (INT)m.wrqty)
+        }, FALSE)
+    #pragma warnings (9073, default)
+
+    PRIVATE STATIC METHOD IncrementArgument(arg)
+        arg := arg + 1
+        RETURN NIL
 
     #pragma options("undeclared", off)
 
@@ -160,9 +211,13 @@ CLASS FoxFieldResolutionTests
     METHOD LocalWithoutFox3() AS VOID
         RunInEmbeddedSqlScope({ =>
             LOCAL qty := 10 AS INT
-            CREATE CURSOR fieldrows (qty I)
-            INSERT INTO fieldrows VALUES (20)
+            CREATE CURSOR fieldrows (qty I, wrqty I)
+            INSERT INTO fieldrows VALUES (20, 30)
             Assert.Equal(10, qty)
+            #pragma warnings (9073, off)
+            wrqty := 31
+            Assert.Equal(31, (INT)FieldGet(2))
+            #pragma warnings (9073, default)
         }, FALSE)
 
     #pragma options("undeclared", default)

@@ -49,6 +49,7 @@
     <Project Path="Tests/CdxValidator/CdxValidator.xsproj" Id="30caf4a3-698a-4bf6-93d5-43e2abb22e6e" />
     <Project Path="Tests/CursorAdapterTests/CursorAdapterTests.xsproj" Id="15f2f105-c135-48eb-88bd-7014d12512aa" />
     <Project Path="Tests/DbcTest/FoxTest.xsproj" Id="4bc29963-3419-4d9a-a301-bb63870381ae" />
+    <Project Path="Tests/EmbeddedSql.Durability/EmbeddedSql.Durability.xsproj" Id="defbe34f-0ca9-4c67-bebe-6be60b753984" />
     <Project Path="Tests/EmbeddedSql.TransactionWorker/EmbeddedSql.TransactionWorker.xsproj" Id="d4e10c6b-35d2-425f-9521-c4597a5ce371" />
     <Project Path="Tests/FoxSqlTest/FoxSqlTest.xsproj" Id="32ab85f9-be37-46fc-8063-229aa373515a" />
     <Project Path="Tests/General/GeneralTests.xsproj" Id="1f7d08f0-fafc-415e-852f-153ad39f1c96" />

@@ -16,11 +16,15 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.RDD.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS FlexRecyclingTests
-        PRIVATE STATIC METHOD WithMemo(driver AS System.Type, size AS INT, work AS Action<DBF, DbOpenInfo, STRING>) AS VOID
+        PRIVATE STATIC METHOD WithMemo(driver AS System.Type, size AS INT, work AS Action<DBF, DbOpenInfo, STRING>, reuse := TRUE AS LOGIC) AS VOID
             WithRddDirectory({dir =>
                 VAR previous := RuntimeState.MemoBlockSize
+                VAR oldReuse := RuntimeState.MemoReuse
+                VAR oldLock := RuntimeState.MemoReadLock
                 TRY
                     RuntimeState.MemoBlockSize := (WORD)size
+                    RuntimeState.MemoReuse := reuse
+                    RuntimeState.MemoReadLock := FALSE
                     USING VAR table := (DBF)Activator.CreateInstance(driver)
                     VAR info := DbOpenInfo{Path.Combine(dir, "notes.dbf"), "notes", 1, FALSE, FALSE}
                     VAR width := IIF(driver == TYPEOF(DBFVFP), 4, 10)
@@ -34,6 +38,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     END TRY
                 FINALLY
                     RuntimeState.MemoBlockSize := previous
+                    RuntimeState.MemoReuse := oldReuse
+                    RuntimeState.MemoReadLock := oldLock
                 END TRY
             })
             RETURN
@@ -145,6 +151,109 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        PRIVATE STATIC METHOD OpenForUpdate(table AS DBF, info AS DbOpenInfo, shared AS LOGIC) AS VOID
+            Assert.True(table:Open(DbOpenInfo{info:FullName, info:Alias, 1, shared, FALSE}))
+            IF shared
+                // A temporary file lock must not change the recycling policy.
+                VAR fileLock := DbLockInfo{}
+                fileLock:@@Method := DbLockInfo.LockMethod.File
+                Assert.True(table:Lock(REF fileLock))
+            ENDIF
+            RETURN
+
+        [Theory, InlineData(FALSE, FALSE, FALSE), InlineData(FALSE, FALSE, TRUE), ;
+            InlineData(FALSE, TRUE, FALSE), InlineData(FALSE, TRUE, TRUE), ;
+            InlineData(TRUE, FALSE, FALSE), InlineData(TRUE, FALSE, TRUE), ;
+            InlineData(TRUE, TRUE, FALSE), InlineData(TRUE, TRUE, TRUE)];
+        PUBLIC METHOD MemoPolicyAtOpen(shared AS LOGIC, reuse AS LOGIC, readLock AS LOGIC) AS VOID
+            WithMemo(TYPEOF(DBFFPT), 64, {table, info, path =>
+                VAR first := AppendMemo(table, "free")
+                AppendMemo(table, "keep")
+                VAR second := AppendMemo(table, String{c'b', 120})
+                AppendMemo(table, "guard")
+                ClearMemo(table, 1)
+                Assert.True(table:Close())
+                VAR original := File.ReadAllBytes(path)
+                RuntimeState.MemoReuse := reuse
+                RuntimeState.MemoReadLock := readLock
+                OpenForUpdate(table, info, shared)
+                RuntimeState.MemoReuse := !reuse
+                RuntimeState.MemoReadLock := !readLock
+                VAR canReuse := reuse .AND. (!shared .OR. readLock)
+                Assert.Equal(canReuse, AppendMemo(table, "new") == first)
+                ClearMemo(table, 3)
+                VAR tail := AppendMemo(table, String{c'x', 248})
+                ClearMemo(table, 6)
+                Assert.True(table:Close())
+                VAR bytes := File.ReadAllBytes(path)
+                Assert.Equal(tail * 64 + IIF(canReuse, 0, 256), bytes:Length)
+                Assert.Equal(0, (INT)bytes[523])
+                IF !reuse
+                    FOREACH VAR header IN <INT>{524, 528}
+                        VAR root := BitConverter.ToInt32(original, header)
+                        Assert.Equal(root, BitConverter.ToInt32(bytes, header))
+                        Assert.Equal(ArraySegment<BYTE>{original, root, 1018}, ArraySegment<BYTE>{bytes, root, 1018})
+                    NEXT
+                ENDIF
+                RuntimeState.MemoReuse := TRUE
+                RuntimeState.MemoReadLock := FALSE
+                Assert.True(table:Open(info))
+                IF !canReuse
+                    Assert.Equal(first, AppendMemo(table, "original hole"))
+                ENDIF
+                Assert.Equal(reuse, AppendMemo(table, String{c'y', 120}) == second)
+                IF shared .AND. reuse .AND. !readLock
+                    Assert.Equal(tail, AppendMemo(table, String{c'z', 248}))
+                ENDIF
+                CheckMemo(table, 2, "keep")
+                CheckMemo(table, 4, "guard")
+                CheckMemo(table, 5, "new")
+            })
+            RETURN
+
+        [Theory, InlineData(TYPEOF(DBFFPT)), InlineData(TYPEOF(DBFMEMO)), InlineData(TYPEOF(DBFVFP))];
+        PUBLIC METHOD SharedShrinkAndMerge(driver AS System.Type) AS VOID
+            WithMemo(driver, 64, {table, info, path =>
+                VAR start := AppendMemo(table, String{c'a', 120})
+                AppendMemo(table, "last")
+                Assert.True(table:Close())
+                OpenForUpdate(table, info, TRUE)
+                Assert.True(table:GoTop())
+                Assert.True(table:PutValue(1, "short"))
+                Assert.True(table:GoCold())
+                Assert.Equal(start, table:_getMemoBlockNumber(1))
+                ClearMemo(table, 2)
+                VAR replacement := String{c'z', 120}
+                Assert.True(AppendMemo(table, replacement) > start + 2)
+                Assert.True(table:Close())
+                Assert.True(table:Open(info))
+                Assert.Equal(start + 1, AppendMemo(table, replacement))
+                CheckMemo(table, 1, "short")
+                CheckMemo(table, 3, replacement)
+            })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD IndependentMemoReopen() AS VOID
+            WithMemo(TYPEOF(DBFFPT), 64, {table, info, path =>
+                RuntimeState.MemoReuse := TRUE
+                AppendMemo(table, "one")
+                VAR second := AppendMemo(table, "two")
+                AppendMemo(table, "guard")
+                ClearMemo(table, 1)
+                Assert.True(table:CloseMemFile())
+                // Tracking was disabled at creation. Reopening only the memo picks up both settings.
+                Assert.Equal(0, BitConverter.ToInt32(File.ReadAllBytes(path), 524))
+                Assert.True(table:OpenMemFile(DbOpenInfo{info:FullName, info:Alias, 1, TRUE, FALSE}))
+                ClearMemo(table, 2)
+                Assert.True(AppendMemo(table, "shared") > second)
+                Assert.True(table:CloseMemFile())
+                Assert.True(table:OpenMemFile(info))
+                Assert.Equal(second, AppendMemo(table, "exclusive"))
+                CheckMemo(table, 3, "guard")
+            }, FALSE)
+            RETURN
+
         [Fact];
         PUBLIC METHOD LargeTailAndRecall() AS VOID
             WithMemo(TYPEOF(DBFMEMO), 100, {table, info, path =>
@@ -166,10 +275,12 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD CrossLeafBoundary() AS VOID
+        [Theory, InlineData(FALSE), InlineData(TRUE)];
+        PUBLIC METHOD CrossLeafBoundary(shared AS LOGIC) AS VOID
             WithMemo(TYPEOF(DBFCDX), 64, {table, info, path =>
                 VAR blocks := INT[]{127}
+                Assert.True(table:Close())
+                OpenForUpdate(table, info, shared)
                 FOR VAR i := 0 TO blocks:Length - 1
                     blocks[i] := AppendMemo(table, "free")
                     AppendMemo(table, "keep-" + i:ToString())
@@ -183,7 +294,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     VAR root := BitConverter.ToInt32(bytes, header)
                     Assert.Equal(126, (INT)BitConverter.ToUInt16(bytes, root + 8) >> 2)
                 NEXT
-                Assert.True(table:Open(info))
+                OpenForUpdate(table, info, shared)
                 ClearMemo(table, 1)
                 Assert.True(table:Close())
                 bytes := File.ReadAllBytes(path)
@@ -356,6 +467,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 AppendMemo(table, "keep")
                 ClearMemo(table, 1)
                 Assert.True(table:Close())
+                RuntimeState.MemoReadLock := TRUE
                 VAR endBefore := FileInfo{path}:Length
                 Assert.True(table:Open(DbOpenInfo{info:FullName, "writer", 1, TRUE, FALSE}))
                 Assert.True(table:Append(TRUE))
@@ -381,13 +493,19 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
-        [Fact];
-        PUBLIC METHOD DirectAndRootBlocks() AS VOID
+        [Theory, InlineData(FALSE, FALSE), InlineData(TRUE, FALSE), InlineData(TRUE, TRUE)];
+        PUBLIC METHOD DirectAndRootBlocks(shared AS LOGIC, readLock AS LOGIC) AS VOID
             WithRddDirectory({dir =>
                 USING VAR table := DBFBLOB{}
                 VAR info := DbOpenInfo{Path.Combine(dir, "direct.dbv"), "direct", 1, FALSE, FALSE}
                 Assert.True(table:Create(info))
+                VAR previous := RuntimeState.MemoReadLock
                 TRY
+                    IF shared
+                        Assert.True(table:Close())
+                        RuntimeState.MemoReadLock := readLock
+                        Assert.True(table:Open(DbOpenInfo{info:FullName, info:Alias, 1, TRUE, FALSE}))
+                    ENDIF
                     VAR data := BlobData{}{Data := TRUE, Length := Int32.MaxValue}
                     VAR first := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, data))
                     VAR root := BlobData{}{Data := "root", Length := Int32.MaxValue}
@@ -398,12 +516,12 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     Assert.NotEqual(first, data:Pointer)
                     VAR small := BlobData{}{Data := FALSE, Length := Int32.MaxValue}
                     small:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, small))
-                    Assert.Equal(first, small:Pointer)
+                    Assert.Equal(!shared .OR. readLock, small:Pointer == first)
                     root:Data := String{c'b', 4096}
                     Assert.True((LOGIC)table:Info(DbInfo.BLOB_ROOT_PUT, root))
                     VAR reused := BlobData{}{Data := "next", Length := Int32.MaxValue}
                     reused:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, reused))
-                    Assert.Equal(first + 8, reused:Pointer)
+                    Assert.Equal(!shared .OR. readLock, reused:Pointer == first + 8)
                     Assert.True(table:Close())
                     Assert.True(table:Open(info))
                     Assert.Equal(root:Data, table:Info(DbInfo.BLOB_ROOT_GET, root))
@@ -411,6 +529,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                         Assert.Equal(item:Data, table:Info(DbInfo.BLOB_DIRECT_GET, item))
                     NEXT
                 FINALLY
+                    RuntimeState.MemoReadLock := previous
                     table:Close()
                 END TRY
             })

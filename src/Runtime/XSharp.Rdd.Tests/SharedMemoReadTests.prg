@@ -14,10 +14,7 @@ USING XSharp.RDD.Support
 BEGIN NAMESPACE XSharp.RDD.Tests
     [Trait("Suite", "EmbeddedSQL")];
     PUBLIC CLASS SharedMemoReadTests
-        [Theory, InlineData(TYPEOF(DBFFPT), 10), InlineData(TYPEOF(DBFCDX), 10), ;
-            InlineData(TYPEOF(DBFMEMO), 10), InlineData(TYPEOF(DBFMEMOCDX), 10), ;
-            InlineData(TYPEOF(DBFVFP), 4), InlineData(TYPEOF(DBFVFP), 10)];
-        PUBLIC METHOD CachedMemoPointer(driver AS System.Type, width AS INT) AS VOID
+        PRIVATE STATIC METHOD WithNotes(driver AS System.Type, width AS INT, work AS Action<STRING>) AS VOID
             WithRddDirectory({dir =>
                 VAR name := Path.Combine(dir, "notes.dbf")
                 USING VAR creator := (DBF)Activator.CreateInstance(driver)
@@ -30,10 +27,32 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 NEXT
                 Assert.True(creator:Close())
 
+                VAR reuse := RuntimeState.MemoReuse
+                VAR readLock := RuntimeState.MemoReadLock
+                TRY
+                    work(name)
+                FINALLY
+                    RuntimeState.MemoReadLock := readLock
+                    RuntimeState.MemoReuse := reuse
+                END TRY
+            })
+            RETURN
+
+        [Theory, InlineData(TYPEOF(DBFFPT), 10, TRUE), InlineData(TYPEOF(DBFCDX), 10, TRUE), ;
+            InlineData(TYPEOF(DBFMEMO), 10, TRUE), InlineData(TYPEOF(DBFMEMOCDX), 10, TRUE), ;
+            InlineData(TYPEOF(DBFVFP), 4, TRUE), InlineData(TYPEOF(DBFVFP), 10, TRUE), ;
+            InlineData(TYPEOF(DBFVFP), 4, FALSE)];
+        PUBLIC METHOD CachedMemoPointer(driver AS System.Type, width AS INT, readerReuse AS LOGIC) AS VOID
+            WithNotes(driver, width, {name =>
                 USING VAR writer := (DBF)Activator.CreateInstance(driver)
                 USING VAR reader := (DBF)Activator.CreateInstance(driver)
+                RuntimeState.MemoReadLock := TRUE
+                RuntimeState.MemoReuse := TRUE
                 Assert.True(writer:Open(DbOpenInfo{name, "writer", 1, TRUE, FALSE}))
+                RuntimeState.MemoReuse := readerReuse
                 Assert.True(reader:Open(DbOpenInfo{name, "reader", 2, TRUE, TRUE}))
+                RuntimeState.MemoReadLock := FALSE
+                RuntimeState.MemoReuse := FALSE
                 Assert.True(reader:GoTop())
                 Assert.Equal("original", (STRING)reader:GetValue(1))
                 VAR original := reader:_getMemoBlockNumber(1)
@@ -55,7 +74,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.Equal(replacement:Length, reader:GetValueLength(1))
                 Assert.Equal(replacement, (STRING)reader:GetValue(1))
                 Assert.Equal(replacement:Length + 8, (INT)reader:FieldInfo(1, DbFieldInfo.DBS_BLOB_LEN, NULL))
-                VAR output := Path.Combine(dir, "export.txt")
+                VAR output := Path.ChangeExtension(name, ".txt")
                 Assert.True(reader:GetValueFile(1, output))
                 Assert.Equal(replacement, File.ReadAllText(output))
                 Assert.True(reader:GoTo(2))

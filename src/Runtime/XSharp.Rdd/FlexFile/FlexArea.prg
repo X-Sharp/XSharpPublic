@@ -28,6 +28,7 @@ INTERNAL PARTIAL CLASS FlexArea
     PRIVATE _lockCount  AS LONG
     PRIVATE _nextFree   AS DWORD
     PRIVATE _hotHeader AS LOGIC
+    PRIVATE _memoReuse AS LOGIC
     PRIVATE _freeIndex AS FlexFreeIndex
     PRIVATE _indexGeneration AS INT64
     PRIVATE _oStream   AS XSharp.IO.DbStream
@@ -57,7 +58,8 @@ INTERNAL PARTIAL CLASS FlexArea
     INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET _oStream
     INTERNAL PROPERTY IsOpen     AS LOGIC GET SELF:_oStream != NULL
     INTERNAL PROPERTY ReadOnly   AS LOGIC GET _oRdd:ReadOnly
-    INTERNAL PROPERTY Shared     AS LOGIC GET _oRdd:Shared
+    INTERNAL PROPERTY Shared AS LOGIC AUTO GET PRIVATE SET
+    INTERNAL PROPERTY MemoReadLock AS LOGIC AUTO GET PRIVATE SET
     INTERNAL PROPERTY NextFree   AS DWORD GET _nextFree
     INTERNAL PROPERTY IsFlex AS LOGIC GET _isFlex
     INTERNAL PROPERTY ExportMode as INT AUTO
@@ -96,6 +98,12 @@ INTERNAL PARTIAL CLASS FlexArea
         SELF:_freeIndex := NULL
         SELF:_hotHeader := FALSE
         SELF:_isFlex := FALSE
+        IF oStream != NULL
+            // The memo can be reopened shared independently of its table.
+            SELF:Shared := _oRdd:Shared .OR. (_oRdd:Memo IS AbstractMemo VAR memo .AND. memo:Shared)
+            SELF:_memoReuse := RuntimeState.MemoReuse
+            SELF:MemoReadLock := RuntimeState.MemoReadLock
+        ENDIF
         _oStream := oStream
         SELF:_flexHeader:Stream := oStream
         SELF:_foxHeader:Stream  := oStream
@@ -363,7 +371,7 @@ INTERNAL PARTIAL CLASS FlexArea
             IF prior >= needed
                 VAR pos := (INT64)nOldPtr * _blockSize
                 SELF:WriteBlockAt(pos, bytes)
-                IF prior - needed >= FlexMemoToken.TokenLength .AND. SELF:CanRecycle
+                IF prior - needed >= FlexMemoToken.TokenLength .AND. SELF:CanTrack
                     SELF:ReleaseSpace(pos + needed, prior - needed)
                 ENDIF
                 blockNr := nOldPtr

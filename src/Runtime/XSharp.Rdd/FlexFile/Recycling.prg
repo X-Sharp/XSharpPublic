@@ -13,9 +13,11 @@ BEGIN NAMESPACE XSharp.RDD.FlexFile
 
 INTERNAL PARTIAL CLASS FlexArea
     // A native FPT can contain ordinary memo data at offset 512.
-    PRIVATE PROPERTY CanRecycle AS LOGIC GET SELF:IsFlex .AND. !SELF:ReadOnly .AND. ;
+    PRIVATE PROPERTY CanTrack AS LOGIC GET SELF:_memoReuse .AND. SELF:IsFlex .AND. !SELF:ReadOnly .AND. ;
         SELF:_flexHeader:MajorVersion == 2 .AND. SELF:_flexHeader:MinorVersion == 8 .AND. ;
         !SELF:_flexHeader:IndexDefect .AND. (INT64)_nextFree * _blockSize == _oStream:Length
+
+    INTERNAL PROPERTY CanReuse AS LOGIC GET (!SELF:Shared .OR. SELF:MemoReadLock) .AND. SELF:CanTrack
 
     PRIVATE METHOD EnsureSpace(endPos AS INT64) AS VOID
         IF endPos / _blockSize > Int32.MaxValue
@@ -38,7 +40,7 @@ INTERNAL PARTIAL CLASS FlexArea
         RETURN index
 
     PRIVATE METHOD AllocateBlock(bytes AS BYTE[], needed AS INT) AS INT
-        IF SELF:CanRecycle .AND. (SELF:LenIndexRoot != 0 .OR. SELF:LocIndexRoot != 0)
+        IF SELF:CanReuse .AND. (SELF:LenIndexRoot != 0 .OR. SELF:LocIndexRoot != 0)
             VAR index := SELF:OpenIndex()
             IF index:Take((DWORD)needed, OUT VAR offset) .AND. SELF:Publish(index)
                 // No index entry may advertise these bytes once we start writing.
@@ -69,7 +71,7 @@ INTERNAL PARTIAL CLASS FlexArea
         TRY
             VAR pos := (INT64)blockNbr * _blockSize
             VAR size := SELF:RoundToBlockSize(SELF:GetBlockLen(blockNbr, TRUE))
-            IF SELF:CanRecycle
+            IF SELF:CanTrack
                 SELF:ReleaseSpace(pos, size)
             ELSE
                 SELF:WriteDeleted(pos, size)
@@ -225,7 +227,8 @@ INTERNAL SEALED PARTIAL CLASS FlexFreeIndex
             ENDIF
             finish += rightSize
         ENDIF
-        IF finish == SELF:EndPosition
+        // Truncation would let the next append reuse the same address.
+        IF finish == SELF:EndPosition .AND. SELF:_area:CanReuse
             SELF:EndPosition := pos
             RETURN SELF:Valid
         ENDIF

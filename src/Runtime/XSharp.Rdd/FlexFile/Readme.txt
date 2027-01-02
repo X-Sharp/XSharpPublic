@@ -1,9 +1,20 @@
 ﻿Recycling deleted blocks in FlexFile
 
-X# reuses free space in writable FlexFile3 version 2.8 FPT and DBV files.
+X# tracks free space in writable FlexFile3 version 2.8 FPT and DBV files.
 A native FPT can store data at byte 512 and never receives a Flex header.
-Opening an existing file does not scan for historical holes. The first
-interior release creates two index pages. ZAP clears both roots.
+The first tracked range creates two index pages. ZAP clears both roots.
+
+Each memo handle captures the opening thread's RuntimeState options at
+open or creation. Changes take effect when the memo is reopened.
+
+RuntimeState.MemoReuse defaults to TRUE. Exclusive handles reuse free
+blocks and can truncate a free tail. Shared handles track released space
+for later reuse but append new allocations unless MemoReadLock is also
+enabled. A file lock on a shared table does not make the handle exclusive.
+
+With MemoReuse disabled, new allocations append and existing free-space
+indexes stay intact. Blocks released in this mode remain untracked.
+Reopening a file does not scan for historical holes.
 
 Ownership and sharing
 

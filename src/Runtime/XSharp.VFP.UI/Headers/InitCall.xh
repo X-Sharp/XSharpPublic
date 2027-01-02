@@ -5,6 +5,8 @@
 // See License.txt in the project root for license information.
 
 
+#include "DefineClass.xh"
+
 PRIVATE _initParamsList := USUAL[]{0} AS USUAL[]
 
 CONSTRUCTOR( args PARAMS USUAL[] )

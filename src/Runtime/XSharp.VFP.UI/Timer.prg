@@ -22,7 +22,9 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// <see cref="Top"/>, <see cref="Parent"/>) allow generated VFP position code to compile
 	/// without errors.
 	/// </summary>
-	PARTIAL CLASS Timer INHERIT System.Windows.Forms.Timer
+	PARTIAL CLASS Timer INHERIT System.Windows.Forms.Timer IMPLEMENTS IDynamicProperties
+		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
 
 		#include "Headers/VFPObject.xh"
 
@@ -100,6 +102,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
 			IF SELF:_VFPTimer != NULL
 				SELF:_VFPTimer:Call()
 			ENDIF
+
+#include "Headers/DefineClass.xh"
 
 		PROTECTED firstSet AS LOGIC
 

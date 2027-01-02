@@ -25,6 +25,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 		#include "Headers/VFPObject.xh"
 
 		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
 
 		#include "ControlProperties.xh"
 

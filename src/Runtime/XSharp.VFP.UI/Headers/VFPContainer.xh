@@ -25,7 +25,7 @@ METHOD AddObject( cName, cClass , cOLEClass , aInit1, aInit2  ) AS USUAL CLIPPER
         IF IsString( cName ) .AND. IsString( cClass )
             // Case-insensitive lookup: tries XSharp.VFP.UI.<cClass> first, then bare name
             TRY
-                oObject := __VFPCreateInstance( (STRING)cClass )
+                oObject := XSharp.VFP.FoxObjectCreator.Create( (STRING)cClass, {=> __VFPCreateInstance( (STRING)cClass ) } )
             CATCH
                 NOP
             END TRY
@@ -49,11 +49,13 @@ METHOD AddObject( cName, cClass , cOLEClass , aInit1, aInit2  ) AS USUAL CLIPPER
                         oParent:Controls:Add( oCtrl )
                     ENDIF
                 ENDIF
-                TRY
-                    Send( oObject, "Init", uArgs )
-                CATCH
-                    success := FALSE
-                END TRY
+                IF ! XSharp.VFP.FoxObjectCreator.InitAdded( oObject, uArgs )
+                    TRY
+                        Send( oObject, "Init", uArgs )
+                    CATCH
+                        success := FALSE
+                    END TRY
+                ENDIF
             ENDIF
         ENDIF
     ENDIF

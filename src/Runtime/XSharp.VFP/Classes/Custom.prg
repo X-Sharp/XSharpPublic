@@ -33,8 +33,21 @@ begin namespace XSharp.VFP
         RETURN
         constructor() clipper
              super()
-           self:Init(_Args())
+           // The Init of an object that is added to a parent waits until that is done
+           if ! FoxObjectCreator.MustWait(self)
+               self:Init(_Args())
+           endif
             return
+
+        /// <summary>This is called for ADD OBJECT in a DEFINE CLASS. The object is already in a property of the class.</summary>
+        /// <exclude/>
+        protected method __FoxAddObject(cName as string, oMember as object) as void
+            FoxClassInfo.SetName(oMember, cName:ToUpper())   // upper case, like in VFP
+            if oMember is XSharp.VFP.Abstract var oAbstract
+                oAbstract:Parent := self
+            endif
+            self:_Controls:Add(oMember, cName)
+            FoxObjectCreator.InitAdded(oMember, USUAL[]{0})
 
         /// <summary>
         /// VFP calls Destroy() when the last reference to an object is released; .NET can only call it from the

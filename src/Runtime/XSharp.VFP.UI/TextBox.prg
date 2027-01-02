@@ -24,6 +24,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 		#include "Headers/VFPObject.xh"
 
 		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
 
 		PRIVATE _format        AS STRING
 		PRIVATE _blankWhenZero AS LOGIC

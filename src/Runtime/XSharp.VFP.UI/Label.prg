@@ -26,6 +26,7 @@ BEGIN NAMESPACE XSharp.VFP.UI
 		#include "Headers/VFPObject.xh"
 
 	    #include "VFPProperties.xh"
+	    #include "VFPPropertiesDynamic.xh"
 
 		/// <summary>
 		/// Horizontal text alignment: 0=Left, 1=Right, 2=Center. Maps to <see cref="System.Windows.Forms.Label.TextAlign"/>.

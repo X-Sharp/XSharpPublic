@@ -26,7 +26,15 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// Font and colour changes write to <see cref="System.Windows.Forms.DataGridViewCellStyle"/> on
 	/// <c>Style</c>; call <see cref="Refresh"/> to force an immediate repaint.
 	/// </summary>
-	CLASS Header INHERIT System.Windows.Forms.DataGridViewColumnHeaderCell
+	CLASS Header INHERIT System.Windows.Forms.DataGridViewColumnHeaderCell IMPLEMENTS IDynamicProperties
+		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
+#include "Headers/DefineClass.xh"
+
+		/// <summary>The arguments are for the Init of a DEFINE CLASS</summary>
+		CONSTRUCTOR( args PARAMS USUAL[] )
+			SELF()
+			RETURN
 
 		#include "VFPObject.xh"
 

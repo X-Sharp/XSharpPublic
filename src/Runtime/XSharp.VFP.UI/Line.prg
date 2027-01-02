@@ -21,6 +21,8 @@ BEGIN NAMESPACE XSharp.VFP.UI
 	/// The control background is always transparent.
 	/// </summary>
 	PARTIAL CLASS Line INHERIT System.Windows.Forms.UserControl
+		#include "VFPProperties.xh"
+		#include "VFPPropertiesDynamic.xh"
 
 		// Note: VFPObject.xh is included by Line.generated.prg — do not include again here.
 

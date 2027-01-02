@@ -149,6 +149,8 @@ PARTIAL CLASS FormSet IMPLEMENTS IDynamicProperties, IDynamicProperties2, IVFPOw
         SELF:_visible := FALSE
         RETURN
 
+#include "Headers/DefineClass.xh"
+
     PRIVATE _initParamsList := USUAL[]{0} AS USUAL[]
 
     CONSTRUCTOR( args PARAMS USUAL[] )

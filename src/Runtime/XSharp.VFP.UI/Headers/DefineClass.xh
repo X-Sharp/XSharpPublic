@@ -1,0 +1,46 @@
+// DefineClass.xh
+
+// Copyright (c) XSharp B.V.  All Rights Reserved.
+// Licensed under the Apache License, Version 2.0.
+// See License.txt in the project root for license information.
+
+// The compiler allows DEFINE CLASS .. AS for the classes with these methods, and calls them in the generated constructor.
+
+#ifndef DEFINE_CLASS_XH
+#define DEFINE_CLASS_XH
+
+/// <exclude/>
+PROTECTED VIRTUAL METHOD _InitProperties() AS VOID
+	// The compiler generates an override, that sets the inherited properties that have a value in the DEFINE CLASS
+	RETURN
+
+PRIVATE _foxPropertiesSet AS LOGIC
+
+/// <exclude/>
+PROTECTED METHOD __FoxBeginCreate() AS VOID
+	// Called by the constructor of every DEFINE CLASS in the hierarchy. The first call sets the properties of all of them
+	IF ! SELF:_foxPropertiesSet
+		SELF:_foxPropertiesSet := TRUE
+		SELF:_InitProperties()
+		XSharp.VFP.FoxObjectCreator.PropertiesSet( SELF )
+	ENDIF
+
+/// <exclude/>
+PROTECTED METHOD __FoxAddObject( cName AS STRING, oMember AS OBJECT ) AS VOID
+	// ADD OBJECT: the object is already in a property of the class. Like in VFP its name is in upper case
+	XSharp.VFP.FoxClassInfo.SetName( oMember, cName:ToUpper() )
+	IF oMember IS System.Windows.Forms.Control VAR oChild .AND. (OBJECT) SELF IS System.Windows.Forms.Control VAR oContainer
+		oContainer:Controls:Add( oChild )
+	ELSEIF oMember IS XSharp.VFP.Abstract VAR oAbstract
+		oAbstract:Parent := SELF
+	ENDIF
+	XSharp.VFP.FoxObjectCreator.InitAdded( oMember, USUAL[]{0} )
+
+/// <exclude/>
+PROTECTED METHOD __FoxEndCreate( oType AS System.Type, args PARAMS USUAL[] ) AS VOID
+	// Only for the class of the object, not for its parent classes
+	IF SELF:GetType() == oType
+		XSharp.VFP.FoxObjectCreator.Created( SELF, args )
+	ENDIF
+
+#endif

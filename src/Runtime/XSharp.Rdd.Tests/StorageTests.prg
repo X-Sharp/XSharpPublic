@@ -1929,9 +1929,15 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             }, driver)
             RETURN
 
-        [Theory, InlineData(4), InlineData(10)];
-        PUBLIC METHOD StoredMemoExpressionWidth(width AS INT) AS VOID
-            WithCdxFields(<RddFieldInfo>{RddFieldInfo{"Payload", "M", 4, 0}}, {table, name, indexName =>
+        [Theory, InlineData(4, FALSE), InlineData(10, FALSE), InlineData(4, TRUE)];
+        PUBLIC METHOD StoredMemoExpressionWidth(width AS INT, nullable AS LOGIC) AS VOID
+            VAR field := RddFieldInfo{"Payload", IIF(nullable, "M:N", "M"), 4, 0}
+            VAR fields := IIF(nullable, <RddFieldInfo>{field, RddFieldInfo{"_NullFlags", "0", 1, 0}}, <RddFieldInfo>{field})
+            WithCdxFields(fields, {table, name, indexName =>
+                IF nullable
+                    Assert.True(table:Append(TRUE))
+                    Assert.True(table:PutValue(1, DBNull.Value))
+                ENDIF
                 FOREACH VAR text IN <STRING>{"same-BBBBB-tail", "same-AAAAA-tail"}
                     Assert.True(table:Append(TRUE))
                     Assert.True(table:PutValue(1, text))
@@ -1945,7 +1951,8 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 VAR bytes := File.ReadAllBytes(indexName)
                 VAR offset := System.Text.Encoding.ASCII:GetString(bytes):IndexOf(seed, StringComparison.Ordinal)
                 Assert.True(offset >= 512)
-                Assert.Equal(width, (INT)BitConverter.ToUInt16(bytes, offset - 512 + 12))
+                VAR storedWidth := width + IIF(nullable, 1, 0)
+                Assert.Equal(storedWidth, (INT)BitConverter.ToUInt16(bytes, offset - 512 + 12))
                 Assert.Equal(expression:Length + 1, (INT)BitConverter.ToUInt16(bytes, offset - 2))
                 System.Text.Encoding.ASCII:GetBytes(expression):CopyTo(bytes, offset)
                 File.WriteAllBytes(indexName, bytes)
@@ -1955,14 +1962,53 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                     VAR reader := RuntimeState.Workareas:CurrentWorkarea
                     Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "bymemo"}))
                     Assert.Equal(expression, (STRING)reader:OrderInfo(DBOI_EXPRESSION, DbOrderInfo{}))
-                    Assert.Equal(width, Convert.ToInt32(reader:OrderInfo(DBOI_KEYSIZE, DbOrderInfo{})))
-                    AssertCdxSeek(reader, IIF(width == 4, "same", "same-AAAAA"), (DWORD)IIF(width == 4, 1, 2))
+                    Assert.Equal(storedWidth, Convert.ToInt32(reader:OrderInfo(DBOI_KEYSIZE, DbOrderInfo{})))
+                    LOCAL first := IIF(nullable, 2u, 1u) AS DWORD
+                    AssertCdxSeek(reader, IIF(width == 4, "same", "same-AAAAA"), (DWORD)IIF(width == 4, first, 2u))
                     IF rebuild
-                        Assert.True(reader:OrderListRebuild())
+                        IF width == 4
+                            // Preflight must refresh the null flags before checking each row.
+                            IF nullable
+                                Assert.True(reader:GoTo(1))
+                                Assert.Same(DBNull.Value, reader:GetValue(1))
+                            ENDIF
+                            Assert.Equal(2199u, Assert.Throws<RddError>({ => reader:OrderListRebuild() }):SubCode)
+                            RuntimeState.LastRddError := NULL
+                            AssertCdxSeek(reader, "same", first)
+                        ELSE
+                            Assert.True(reader:OrderListRebuild())
+                        ENDIF
                     ENDIF
                     Assert.True(RuntimeState.Workareas:CloseArea(reader))
+                    IF width == 4
+                        Assert.Equal(bytes, File.ReadAllBytes(indexName))
+                    ENDIF
                 NEXT
             })
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoOverflowPreservesEarlierTag() AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "byid", Expression := "ID"}))
+                Assert.True(table:OrderCreate(DbOrderCreateInfo{}{Order := "bymemo", ;
+                    Expression := "IIF(ID == 9, LEFT(CITY,10), LEFT(CITY,4))"}))
+                Assert.True(table:GoTo(1))
+                Assert.True(table:PutValue(1, 9))
+                Assert.True(table:PutValue(2, "Paris"))
+                Assert.False(table:GoCold())
+                Assert.Equal(2199u, Assert.IsType<RddError>(RuntimeState.LastRddError):SubCode)
+                RuntimeState.LastRddError := NULL
+                Assert.False(table:IsHot)
+                VAR reader := OpenCdxReader(table)
+                AssertCdxSeek(reader, 9, 0)
+                AssertCdxSeek(reader, 7, 1)
+                Assert.Equal(7, Convert.ToInt32(reader:GetValue(1)))
+                Assert.Equal("Rome", (STRING)reader:GetValue(2))
+                Assert.True(reader:OrderListFocus(DbOrderInfo{}{Order := "bymemo"}))
+                AssertCdxSeek(reader, "Pari", 0)
+                AssertCdxSeek(reader, "Rome", 1)
+            }, "DBFVFP", TRUE)
             RETURN
 
         [Fact];

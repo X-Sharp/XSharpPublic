@@ -855,7 +855,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ENDIF
                     SELF:_bag:TrackTransactionMutation()
                 ENDIF
-                SELF:_saveCurrentKey(recordNo, SELF:_newvalue)
+                SELF:_saveCurrentKey(recordNo, SELF:_newvalue, !SELF:Custom)
                 IF lNewRecord .AND. ! _newvalue:ForCond
                     // New record and it does not meet the for condition, so no need to update or delete anything
                     SELF:_newvalue:CopyTo(SELF:_currentvalue)

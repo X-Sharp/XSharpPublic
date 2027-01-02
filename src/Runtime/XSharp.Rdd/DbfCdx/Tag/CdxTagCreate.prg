@@ -71,10 +71,6 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:ThrowException(  Subcodes.EDB_CREATEINDEX, Gencode.EG_ARG,"OrdCreate", "Missing Order Name")
                 RETURN FALSE
             ENDIF
-            IF previous != NULL .AND. !SELF:_bag:RemoveForReplacement(previous)
-                RETURN FALSE
-            ENDIF
-
             IF SELF:_keySize > 0
                 SELF:AllocateBuffers()
             ENDIF
@@ -90,7 +86,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     SELF:_Conditional := TRUE
                 ENDIF
             ENDIF
-            isOk := SELF:_Build()
+            isOk := SELF:_Build(previous)
             SELF:_bag:SavePages()
             GC.Collect()
             SELF:IsOpen := isOk
@@ -114,12 +110,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             SELF:Stack:Clear()
             RETURN SELF:_Build()
 
-        PRIVATE METHOD _Build() AS LOGIC
+        PRIVATE METHOD _Build(previous := NULL AS CdxTag) AS LOGIC
             LOCAL isOk AS LOGIC
             LOCAL ic AS CdxSortCompare
-            IF ! SELF:_HeaderCreate()
-                SELF:Close()
-                SELF:ThrowException(Subcodes.ERDD_WRITE,Gencode.EG_CREATE,  "OrdCreate", "Could not write Header ")
+            IF !SELF:MemoKey .AND. !SELF:PrepareHeader(previous)
                 RETURN FALSE
             ENDIF
             #ifdef SHOWTIMES
@@ -140,6 +134,10 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                     ic := CdxSortCompareDefault{SELF:_oRdd, _sorter}
                 ENDIF
                 isOk := _sorter:Sort(ic)
+                // Keep the old tag intact until all included memo keys fit.
+                IF isOk .AND. SELF:MemoKey
+                    isOk := SELF:PrepareHeader(previous)
+                ENDIF
             ENDIF
             #ifdef SHOWTIMES
             ? DateTime.Now, "Write"
@@ -173,11 +171,23 @@ BEGIN NAMESPACE XSharp.RDD.CDX
         PRIVATE METHOD _sortGetRecord() AS LOGIC
             // Get Key Values
             SELF:_oRdd:ReadRecord()
-            VAR result := IIF(SELF:Candidate, SELF:EncodeCandidate(_newvalue:Key), SELF:getKeyValue(_sorter:SourceIndex, _newvalue:Key))
+            VAR result := IIF(SELF:MemoKey, SELF:EncodeMemoKey(_newvalue:Key), ;
+                IIF(SELF:Candidate, SELF:EncodeCandidate(_newvalue:Key), SELF:getKeyValue(_sorter:SourceIndex, _newvalue:Key)))
             IF result
                 _sorter:Add(SortRecord{_newvalue:Key, SELF:_RecNo})
             ENDIF
             RETURN result
+
+        PRIVATE METHOD PrepareHeader(previous AS CdxTag) AS LOGIC
+            IF previous != NULL .AND. !SELF:_bag:RemoveForReplacement(previous)
+                RETURN FALSE
+            ENDIF
+            IF !SELF:_HeaderCreate()
+                SELF:Close()
+                SELF:ThrowException(Subcodes.ERDD_WRITE, Gencode.EG_CREATE, "OrdCreate", "Could not write Header ")
+                RETURN FALSE
+            ENDIF
+            RETURN TRUE
 
         PRIVATE METHOD _HeaderCreate() AS LOGIC
             SELF:_Header            := CdxTagHeader{_bag, MISSING_PAGE ,_orderName, SELF}

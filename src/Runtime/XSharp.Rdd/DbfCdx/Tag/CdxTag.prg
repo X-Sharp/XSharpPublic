@@ -242,7 +242,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN
 
         INTERNAL METHOD ValidateCandidate(recordNumber AS DWORD, pending AS Predicate<DWORD>) AS RddKeyData
-            VAR key := SELF:BufferedKey(recordNumber)
+            VAR key := SELF:BufferedKey(recordNumber, TRUE)
             IF !key:ForCond
                 RETURN NULL
             ENDIF
@@ -288,16 +288,24 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 RETURN IIF(position < 0 .OR. position >= keys:Count, 0, (INT)keys[position]:Recno)
             }
 
-        INTERNAL METHOD ValidateCandidateRecords() AS VOID
-            VAR comparer := Comparer<BYTE[]>.Create({left, right => SELF:__Compare(left, right, SELF:_keySize, 0, 0)})
-            VAR keys := SortedSet<BYTE[]>{comparer}
+        INTERNAL METHOD ValidateRebuild() AS VOID
+            LOCAL keys := NULL AS SortedSet<BYTE[]>
+            IF SELF:Candidate
+                VAR comparer := Comparer<BYTE[]>.Create({left, right => SELF:__Compare(left, right, SELF:_keySize, 0, 0)})
+                keys := SortedSet<BYTE[]>{comparer}
+            ENDIF
             FOR LOCAL recordNumber := 1u AS DWORD TO SELF:_oRdd:RecCount
-                IF !SELF:_oRdd:GoTo(recordNumber)
-                    THROW Error{"Could not read record for candidate tag " + SELF:OrderName}
+                IF !SELF:_oRdd:GoTo(recordNumber) .OR. ;
+                        (SELF:MemoKey .AND. SELF:_NullableKey .AND. !SELF:_oRdd:ReadRecord())
+                    THROW Error{"Could not read record for tag " + SELF:OrderName}
                 ENDIF
-                VAR key := SELF:BufferedKey(recordNumber)
-                IF key:ForCond .AND. !keys:Add(key:Key)
-                    SELF:RejectDuplicate()
+                IF SELF:Candidate
+                    VAR key := SELF:BufferedKey(recordNumber, TRUE)
+                    IF key:ForCond .AND. !keys:Add(key:Key)
+                        SELF:RejectDuplicate()
+                    ENDIF
+                ELSE
+                    SELF:ValidateMemoWidth()
                 ENDIF
             NEXT
             RETURN
@@ -373,6 +381,32 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 SELF:RejectDuplicate()
             ENDIF
             RETURN
+
+        // VFP rejects values wider than the stored key, even if the excess is padding.
+        // Check before truncating or comparing a candidate against existing keys.
+        PRIVATE METHOD CheckedMemoValue() AS OBJECT
+            VAR value := SELF:RiValue()
+            IF value IS STRING VAR text
+                VAR length := IIF(SELF:_Encoding:IsSingleByte, text:Length, SELF:_Encoding:GetByteCount(text))
+                IF length > SELF:RiWidth
+                    SELF:_oRdd:_dbfError(2199u, Gencode.EG_WRITE, "DBFVFP.Index", "Error building key for tag " + SELF:OrderName)
+                ENDIF
+            ENDIF
+            RETURN value
+
+        INTERNAL METHOD ValidateMemoWidth() AS VOID
+            IF (!SELF:_Conditional .OR. SELF:_EvalBlock(SELF:_ForCodeBlock, TRUE)) .AND. ;
+                    (!SELF:_NullableKey .OR. !SELF:_getNullKey(SELF:_keyBuffer))
+                SELF:CheckedMemoValue()
+            ENDIF
+            RETURN
+
+        PRIVATE METHOD EncodeMemoKey(buffer AS BYTE[]) AS LOGIC
+            IF SELF:_NullableKey .AND. SELF:_getNullKey(buffer)
+                RETURN TRUE
+            ENDIF
+            VAR value := SELF:CheckedMemoValue()
+            RETURN IIF(SELF:Candidate, SELF:EncodeCandidateValue(value, buffer), SELF:_ToString(value, SELF:_keySize, buffer))
 
         PRIVATE METHOD EncodeCandidate(buffer AS BYTE[]) AS LOGIC
             RETURN SELF:EncodeCandidateValue(SELF:RiValue(), buffer)
@@ -872,6 +906,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             CASE TypeCode.Boolean
                 text := IIF ((LOGIC) toConvert, "T", "F")
             END SWITCH
+            IF SELF:_NullableKey
+                sLen := Math.Min(sLen, buffer:Length - 1)
+            ENDIF
             IF sLen > text:Length
                 sLen := text:Length
             ENDIF

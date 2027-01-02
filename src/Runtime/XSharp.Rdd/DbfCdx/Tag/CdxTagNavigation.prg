@@ -160,9 +160,9 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN item:ForCond .AND. (!SELF:_Scopes[TOPSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, TOPSCOPE) >= 0) .AND. ;
                 (!SELF:_Scopes[BOTTOMSCOPE]:IsSet .OR. SELF:__ScopeCompare(item:Key, BOTTOMSCOPE) <= 0)
 
-        INTERNAL METHOD BufferedKey(record AS DWORD) AS RddKeyData
+        INTERNAL METHOD BufferedKey(record AS DWORD, validating := FALSE AS LOGIC) AS RddKeyData
             VAR item := RddKeyData{SELF:_keySize}
-            SELF:EvaluateKey(record, item)
+            SELF:EvaluateKey(record, item, validating)
             RETURN item
 
         INTERNAL METHOD SameBufferedKey(left AS RddKeyData, right AS RddKeyData) AS LOGIC
@@ -694,30 +694,30 @@ BEGIN NAMESPACE XSharp.RDD.CDX
             RETURN first - last + 1
 
 
-        INTERNAL METHOD _saveCurrentKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
+        INTERNAL METHOD _saveCurrentKey(rcno AS DWORD, oData AS RddKeyData, validating := FALSE AS LOGIC) AS LOGIC
             IF SELF:_bag:IsAttachedReader .AND. SELF:_oRdd:HasPendingWriterRecord()
                 // SEEK and SKIP must evaluate the saved key even though field reads are live.
                 SELF:_oRdd:_readingStoredRow := TRUE
                 TRY
-                    RETURN SELF:EvaluateKey(rcno, oData)
+                    RETURN SELF:EvaluateKey(rcno, oData, validating)
                 FINALLY
                     SELF:_oRdd:_readingStoredRow := FALSE
                 END TRY
             ENDIF
-            RETURN SELF:EvaluateKey(rcno, oData)
+            RETURN SELF:EvaluateKey(rcno, oData, validating)
 
-        PRIVATE METHOD EvaluateKey(rcno AS DWORD, oData AS RddKeyData) AS LOGIC
+        PRIVATE METHOD EvaluateKey(rcno AS DWORD, oData AS RddKeyData, validating := FALSE AS LOGIC) AS LOGIC
             LOCAL isOk AS LOGIC
 
-            isOk := TRUE
             oData:Recno := rcno
-            IF SELF:Candidate
-                isOk := SELF:EncodeCandidate(oData:Key)
+            IF SELF:MemoKey .AND. validating
+                oData:ForCond := !SELF:_Conditional .OR. SELF:_EvalBlock(SELF:_ForCodeBlock, TRUE)
+                isOk := !oData:ForCond .OR. SELF:EncodeMemoKey(oData:Key)
             ELSE
-                isOk := SELF:getKeyValue(SELF:_SourceIndex, oData:Key)
-            ENDIF
-            IF SELF:_Conditional
-                oData:ForCond := SELF:_EvalBlock(SELF:_ForCodeBlock, TRUE)
+                isOk := IIF(SELF:Candidate, SELF:EncodeCandidate(oData:Key), SELF:getKeyValue(SELF:_SourceIndex, oData:Key))
+                IF SELF:_Conditional
+                    oData:ForCond := SELF:_EvalBlock(SELF:_ForCodeBlock, TRUE)
+                ENDIF
             ENDIF
             IF !isOk
                 SELF:ThrowException(Subcodes.ERDD_KEY_EVAL, Gencode.EG_DATATYPE, SELF:FileName)

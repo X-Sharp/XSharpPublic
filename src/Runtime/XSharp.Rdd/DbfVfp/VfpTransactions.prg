@@ -1258,7 +1258,9 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
             END TRY
         ENDIF
         IF !SELF:IsParticipatingInTransaction
-            RETURN SELF:_AppendRecord(releaseLock, supplied, SELF:_submittingAppend?:Image)
+            // Finish indexing the accepted append before a subsequent edit can fail validation.
+            RETURN SELF:_AppendRecord(releaseLock, supplied, SELF:_submittingAppend?:Image) .AND. ;
+                (!SELF:_NewRecord .OR. !SELF:HasMemoKey .OR. SELF:GoCold())
         ENDIF
         IF !SELF:GoCold()
             RETURN FALSE

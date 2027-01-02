@@ -642,8 +642,23 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         ENDIF
         RETURN SELF:AppendWithTransactionCheckpoint(lReleaseLock, supplied)
 
+    PRIVATE PROPERTY HasMemoKey AS LOGIC GET SELF:_HasMemo .AND. ;
+        SELF:_indexList:Bags:Any({ bag => bag:Tags:Any({ tag => tag:MemoKey .AND. !tag:Custom }) })
+
+    PRIVATE METHOD ValidateMemoKeys() AS VOID
+        IF SELF:HasMemoKey
+            FOREACH VAR bag IN SELF:_indexList:Bags
+                FOREACH VAR tag IN bag:Tags
+                    IF tag:MemoKey .AND. !tag:Custom
+                        tag:ValidateMemoWidth()
+                    ENDIF
+                NEXT
+            NEXT
+        ENDIF
+        RETURN
+
     PROTECTED OVERRIDE METHOD _ApplyAppendDefaults(buffer AS BYTE[], supplied AS System.Predicate<INT>) AS BYTE[]
-        IF SELF:_submittingAppend != NULL .OR. SELF:_appendValueAt != NULL .OR. SELF:_appendValues != NULL .OR. SELF:HasWriteRules
+        IF SELF:_submittingAppend != NULL .OR. SELF:_appendValueAt != NULL .OR. SELF:_appendValues != NULL .OR. SELF:HasWriteRules .OR. SELF:HasMemoKey
             RETURN SELF:PrepareCheckedAppend(buffer, supplied)
         ENDIF
         IF !SELF:_hasDefaults:HasValue
@@ -779,11 +794,13 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
                 ENDIF
             NEXT
             SELF:CheckRecordRule()
-            SELF:ValidateCandidateKeys(0)
-            SELF:ValidateRestrictInsert(FALSE)
+            // Append writes the DBF before GoCold. Reject overflows while the row is still staged.
             IF SELF:_NullColumn != NULL
                 SELF:_NullColumn:GetValue(SELF:_ruleBuffer)
             ENDIF
+            SELF:ValidateMemoKeys()
+            SELF:ValidateCandidateKeys(0)
+            SELF:ValidateRestrictInsert(FALSE)
             IF SELF:_submittingAppend != NULL .AND. SELF:_newMemoBlocks != NULL .AND. SELF:IsParticipatingInTransaction
                 DbCommitJournal.Probe("stage.memo", SELF:FullPath)
             ENDIF
@@ -1387,11 +1404,27 @@ PARTIAL CLASS DBFVFP INHERIT DBFCDX IMPLEMENTS IVfpSchemaIndex, IVfpOrderRead, I
         IF !SELF:_Hot
             RETURN SELF:DrainRetiredMemos() .AND. SUPER:GoCold()
         ENDIF
+        TRY
+            SELF:ValidateMemoKeys()
+        CATCH failure AS RddError WHEN failure:SubCode == 2199u
+            SELF:DiscardPendingTransactionRecord()
+            SELF:_InvalidateInputBuffer()
+            RuntimeState.LastRddError := failure
+            RETURN FALSE
+        END TRY
         IF !SELF:IsParticipatingInTransaction
-            IF SELF:_riWriteScope == NULL .AND. SELF:HasRiRules
-                RETURN SELF:GoColdWithRi()
-            ENDIF
-            RETURN SELF:GoColdPublication()
+            TRY
+                IF SELF:_riWriteScope == NULL .AND. SELF:HasRiRules
+                    RETURN SELF:GoColdWithRi()
+                ENDIF
+                RETURN SELF:GoColdPublication()
+            CATCH failure AS RddError WHEN failure:SubCode == 2199u
+                // The old record and its memo are still live. Do not retry this edit on unlock.
+                SELF:DiscardPendingTransactionRecord()
+                SELF:_InvalidateInputBuffer()
+                RuntimeState.LastRddError := failure
+                RETURN FALSE
+            END TRY
         ENDIF
         VAR transaction := SELF:GetActiveTxnTable(TRUE)
         VAR ownsScope := transaction:BeginOperation()

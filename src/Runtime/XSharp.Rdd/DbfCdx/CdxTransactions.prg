@@ -343,7 +343,7 @@ BEGIN NAMESPACE XSharp.RDD.CDX
                 ENDIF
                 FOREACH VAR tag IN SELF:Tags
                     IF tag:Candidate
-                        tag:ValidateCandidateRecords()
+                        tag:ValidateRebuild()
                     ENDIF
                     VAR rebuilt := tag:CopyForTransactionRebuild(scratch)
                     IF !rebuilt:Rebuild() .OR. !scratch:AddTag(rebuilt)

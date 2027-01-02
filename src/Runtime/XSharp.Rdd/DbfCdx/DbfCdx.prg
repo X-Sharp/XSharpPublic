@@ -276,8 +276,8 @@ BEGIN NAMESPACE XSharp.RDD
                     TRY
                         FOREACH VAR bag IN SELF:_indexList:Bags
                             FOREACH VAR tag IN bag:Tags
-                                IF tag:Candidate
-                                    tag:ValidateCandidateRecords()
+                                IF tag:Candidate .OR. (tag:MemoKey .AND. !tag:Custom)
+                                    tag:ValidateRebuild()
                                 ENDIF
                             NEXT
                         NEXT

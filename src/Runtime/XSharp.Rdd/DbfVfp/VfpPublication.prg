@@ -22,7 +22,7 @@ PARTIAL CLASS DBFVFP
     PRIVATE _retiringMemos AS HashSet<INT>
     PRIVATE _memoPublicationHandled AS LOGIC
 
-    INTERNAL OVERRIDE PROPERTY StageMemoWrites AS LOGIC GET SUPER:StageMemoWrites .OR. ;
+    INTERNAL OVERRIDE PROPERTY StageMemoWrites AS LOGIC GET SUPER:StageMemoWrites .OR. SELF:HasMemoKey .OR. ;
         (SELF:SharesLocks .AND. (SELF:_memoRetirements != NULL .OR. SELF:HasOtherOpenAreaForSamePath()))
 
     PRIVATE METHOD ForgetPublicationArea() AS VOID

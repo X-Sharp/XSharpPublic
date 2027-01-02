@@ -43,17 +43,17 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
 
     INTERNAL METHOD EncodeField(column AS DbfColumn, value AS OBJECT, raw AS LOGIC) AS BYTE[]
         IF !column:IsBinary
-            RETURN _area:EncodeValue(value)
+            RETURN _area:Codec:EncodeValue(value)
         ENDIF
         IF raw .OR. !SELF:IsBinaryMemo(column)
             RETURN (BYTE[])value
         ENDIF
-        // VFP stores both W and M NOCPTRANS AS type 1, without translating the payload.
+        // VFP stores both W and M NOCPTRANS as type 1, without translating the payload.
         IF value IS STRING VAR text
             value := RuntimeState.WinEncoding:GetBytes(text)
         ENDIF
         IF value IS BYTE[] VAR bytes
-            RETURN _area:EncodeBytes(bytes, FlexFieldType.String)
+            RETURN FlexValueCodec.EncodeBytes(bytes, FlexFieldType.String)
         ENDIF
         SELF:Error(NULL, ERDD.VAR_TYPE, Gencode.EG_ARG, "FPTMemo.EncodeField")
         RETURN NULL
@@ -63,9 +63,9 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
             RETURN block ?? <BYTE>{}
         ENDIF
         IF SELF:IsBinaryMemo(column)
-            RETURN Payload(block) ?? <BYTE>{}
+            RETURN FlexValueCodec.Payload(block) ?? <BYTE>{}
         ENDIF
-        RETURN IIF(block == NULL, column:BlankValue(), _area:DecodeValue(block))
+        RETURN IIF(block == NULL, column:BlankValue(), _area:Codec:DecodeValue(block))
 
     INTERNAL METHOD DeleteBlock(blockNbr AS LONG) AS LOGIC
         RETURN _area:DeleteBlock(blockNbr)
@@ -85,15 +85,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValue/*" />
     OVERRIDE METHOD GetValue(nFldPos AS INT) AS OBJECT
-        RETURN Payload(SELF:GetRawValueWithHeader(nFldPos))
-
-    PRIVATE STATIC METHOD Payload(block AS BYTE[]) AS BYTE[]
-        IF block == NULL
-            RETURN NULL
-        ENDIF
-        VAR bytes := BYTE[]{block:Length - FlexMemoToken.TokenLength}
-        System.Array.Copy(block, FlexMemoToken.TokenLength, bytes, 0, bytes:Length)
-        RETURN bytes
+        RETURN FlexValueCodec.Payload(SELF:GetRawValueWithHeader(nFldPos))
 
     /// <include file="XSharp.RDD.Docs.xml" path="doc/Flex.GetValueFile/*" />
     OVERRIDE METHOD GetValueFile(nFldPos AS LONG, fileName AS STRING) AS LOGIC
@@ -181,7 +173,7 @@ INTERNAL ABSTRACT CLASS FlexMemo INHERIT AbstractMemo
             VAR nFldPos := Convert.ToInt32(oBlobInfo:Data)
             IF SELF:_oRdd:_isMemoField(nFldPos)
                 VAR rawData := SELF:GetRawValueWithHeader(nFldPos)
-                oResult := _area:DecodeValue(rawData)
+                oResult := _area:Codec:DecodeValue(rawData)
                 IF oResult IS String VAR strResult
                     VAR nOffset := oBlobInfo:Start
                     VAR nLen    := oBlobInfo:Length

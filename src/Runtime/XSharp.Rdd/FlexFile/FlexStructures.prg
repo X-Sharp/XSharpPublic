@@ -18,6 +18,9 @@ BEGIN NAMESPACE XSharp.RDD.FlexFile
         INTERNAL _Stream as XSharp.IO.DbStream
         INTERNAL CONST TokenLength := 8 AS LONG
 
+        INTERNAL CONSTRUCTOR(buffer AS BYTE[])
+            SELF(buffer, NULL)
+
         INTERNAL CONSTRUCTOR(buffer as BYTE[], oStream as XSharp.IO.DbStream)
             _Stream := oStream
             if (buffer == NULL)

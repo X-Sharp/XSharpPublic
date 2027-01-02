@@ -5,12 +5,9 @@
 //
 
 USING System
-USING System.Collections.Generic
-USING System.Text
 USING XSharp.RDD.Enums
 USING XSharp.RDD.Support
 USING System.IO
-USING STATIC XSharp.Conversions
 
 #ifdef DEBUG
 #define BLANK_DELETED
@@ -70,26 +67,8 @@ INTERNAL PARTIAL CLASS FlexArea
         SELF:_flexHeader  := FlexHeader{oRdd}
         SELF:_lockCount   := 0
         SELF:ExportMode   := BLOB_EXPORT_APPEND
-#region String Encoding
-   PROTECTED METHOD _GetBytes(sValue as STRING) AS BYTE[]
-        local bytes as byte[]
-        IF SELF:_oRdd IS DBF var oDBF
-            bytes := byte[]{sValue:Length*2}
-            var nLen := oDBF:_GetBytes(sValue, bytes, 0, bytes:Length)
-            if nLen != bytes:Length
-                Array.Resize(REF bytes, nLen)
-            endif
-        else
-            bytes := RuntimeState.WinEncoding:GetBytes(sValue)
-        endif
-        return bytes
 
-    protected method _GetString(buffer as byte[], nOffSet as LONG, nLength as LONG) as string
-        IF SELF:_oRdd IS DBF var DBF
-            return DBF:_GetString(buffer,nOffSet, nLength)
-        endif
-        RETURN RuntimeState.WinEncoding:GetString(buffer,nOffSet, nLength)
-#endregion
+    INTERNAL PROPERTY Codec AS FlexValueCodec GET FlexValueCodec{SELF:_oRdd}
 
     INTERNAL METHOD Error(ex AS Exception, iSubCode AS DWORD, iGenCode AS DWORD, strFunction AS STRING) AS VOID
         SELF:_oRdd:_dbfError(ex, iSubCode, iGenCode,strFunction)
@@ -365,7 +344,7 @@ INTERNAL PARTIAL CLASS FlexArea
                 IF bytes == NULL .OR. bytes:Length < FlexMemoToken.TokenLength
                     SELF:Error(NULL, Subcodes.ERDD_WRITE, Gencode.EG_CORRUPTION, "FlexArea.PutBlock")
                 ENDIF
-                VAR token := FlexMemoToken{bytes, _oStream}
+                VAR token := FlexMemoToken{bytes}
                 IF token:Length < 0 .OR. token:Length > bytes:Length - FlexMemoToken.TokenLength .OR. ;
                         token:DataType == FlexFieldType.IndexBlock .OR. token:DataType == FlexFieldType.Delete
                     SELF:Error(NULL, Subcodes.ERDD_WRITE, Gencode.EG_CORRUPTION, "FlexArea.PutBlock")
@@ -407,17 +386,8 @@ INTERNAL PARTIAL CLASS FlexArea
             TRY
                 cFileName := FPathName()
                 bFile := System.IO.File.ReadAllBytes(cFileName)
-                VAR bData := BYTE[] { bFile:Length+8}
-                VAR token := FlexMemoToken{bData, _oStream}
-                IF bFile:Length > UInt16.MaxValue
-                    token:DataType := FlexFieldType.StringLong
-                ELSE
-                    token:DataType := FlexFieldType.String
-                ENDIF
-                token:Length   := bFile:Length
-                System.Array.Copy(bFile,0, bData,8, bFile:Length)
-                nBlock     := SELF:PutBlock(nBlock, bData, direct)
-                RETURN nBlock
+                VAR kind := IIF(bFile:Length > UInt16.MaxValue, FlexFieldType.StringLong, FlexFieldType.String)
+                RETURN SELF:PutBlock(nBlock, FlexValueCodec.EncodeBytes(bFile, kind), direct)
             CATCH e as Exception
                 SELF:Error(e, Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.ReadBlockFromFile")
             END TRY
@@ -534,62 +504,15 @@ INTERNAL PARTIAL CLASS FlexArea
         RETURN
 
 
-    INTERNAL METHOD GetBlockType(blockNbr as LONG) AS STRING
-        LOCAL cDataType := "?" as STRING
+    INTERNAL METHOD GetBlockType(blockNbr AS INT) AS STRING
         IF SELF:SetBlockPos(blockNbr)
             VAR token := FlexMemoToken{NULL, _oStream}
             IF token:Read()
-                cDataType := "N"
-                SWITCH token:DataType
-
-                case FlexFieldType.String
-                case FlexFieldType.StringEmpty
-                case FlexFieldType.Compressed
-
-                    cDataType := "C"
-
-                CASE FlexFieldType.Array16
-                CASE FlexFieldType.Array32
-
-                    cDataType := "A"
-
-                case FlexFieldType.Object16
-                case FlexFieldType.Object32
-                case FlexFieldType.Picture
-
-                    cDataType := "O"
-
-                case FlexFieldType.Nil
-
-                    cDataType := "U"
-
-                case FlexFieldType.LogicTrue
-                case FlexFieldType.LogicFalse
-
-                    cDataType := "L"
-                case FlexFieldType.JDate
-
-                    cDataType := "D"
-                case FlexFieldType.SByte
-                case FlexFieldType.Byte
-                case FlexFieldType.Short
-                case FlexFieldType.Word
-                case FlexFieldType.Long
-                case FlexFieldType.Dword
-                case FlexFieldType.Double
-                case FlexFieldType.Double10
-                    cDataType := "N"
-
-                case FlexFieldType.Delete
-                case FlexFieldType.OleObject
-                case FlexFieldType.IndexBlock
-                case FlexFieldType.Illegal
-                    cDataType := "?"
-
-                END SWITCH
+                RETURN FlexValueCodec.BlockType(token:DataType)
             ENDIF
         ENDIF
-        RETURN cDataType
+        RETURN "?"
+
     METHOD BlobInfo(nOrdinal AS INT, oBlobInfo as XSharp.RDD.IBlobData) AS OBJECT
         LOCAL blockNr as LONG
         LOCAL oResult := TRUE AS OBJECT
@@ -617,7 +540,7 @@ INTERNAL PARTIAL CLASS FlexArea
         CASE DbInfo.BLOB_DIRECT_GET
             blockNr := oBlobInfo:Pointer
             bData   := SELF:GetBlock(blockNr)
-            oResult := SELF:DecodeValue(bData)
+            oResult := SELF:Codec:DecodeValue(bData)
             if oBlobInfo:Start != 0 .or. oBlobInfo:Length != Int32.MaxValue
                 LOCAL nStart as LONG
                 LOCAL nLen   as LONG
@@ -644,7 +567,7 @@ INTERNAL PARTIAL CLASS FlexArea
 
         CASE DbInfo.BLOB_DIRECT_PUT
             blockNr := oBlobInfo:Pointer
-            bData   := SELF:EncodeValue(oBlobInfo:Data)
+            bData   := SELF:Codec:EncodeValue(oBlobInfo:Data)
             oResult := SELF:PutBlock(blockNr, bData, TRUE)
         CASE DbInfo.BLOB_ROOT_GET
             oResult := NULL
@@ -655,7 +578,7 @@ INTERNAL PARTIAL CLASS FlexArea
                     SELF:UnLockHeader(TRUE)
                 END TRY
                 IF bData != NULL
-                    oResult := SELF:DecodeValue(bData)
+                    oResult := SELF:Codec:DecodeValue(bData)
                 ENDIF
             ENDIF
         CASE DbInfo.BLOB_ROOT_PUT
@@ -663,7 +586,7 @@ INTERNAL PARTIAL CLASS FlexArea
                 RETURN FALSE
             ENDIF
             TRY
-                bData := SELF:EncodeValue(oBlobInfo:Data)
+                bData := SELF:Codec:EncodeValue(oBlobInfo:Data)
                 VAR previous := SELF:_flexHeader:Root
                 blockNr := SELF:PutBlock(previous, bData)
                 IF blockNr <= 0
@@ -689,265 +612,7 @@ INTERNAL PARTIAL CLASS FlexArea
             NOP
         END SWITCH
         RETURN oResult
-    /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.DecodeValue/*" />
-    INTERNAL METHOD DecodeValue(bData AS BYTE[]) AS OBJECT
-        IF bData == NULL
-            RETURN NULL_OBJECT
-        ENDIF
-        // bData includes the header
-        LOCAL offset AS LONG
-        VAR token := FlexMemoToken{bData, _oStream}
-        SWITCH token:DataType
-        CASE FlexFieldType.Array16
-        CASE FlexFieldType.Array32
-            offset := 8
-            RETURN SELF:DecodeFlexArray(token:DataType, bData, REF offset)
-        CASE FlexFieldType.Picture
-        CASE FlexFieldType.OleObject
-            VAR buffer := BYTE[]{ bData:Length - 8}
-            Array.Copy(bData,8, buffer, 0, buffer:Length)
-            RETURN buffer
-        CASE FlexFieldType.String
-        CASE FlexFieldType.StringLong
-            // Some drivers are stupid enough to allocate blocks in the FPT with a zero length..
-            IF token:Length > 0
-                IF bData[bData:Length-1] == 0
-                    return SELF:_GetString(bData,8, bData:Length-9)
-                ELSE
-                    return SELF:_GetString(bData,8, bData:Length-8)
-                ENDIF
-            ENDIF
-            RETURN ""
-        CASE FlexFieldType.IndexBlock
-        CASE FlexFieldType.Delete
-        CASE FlexFieldType.Object16
-        CASE FlexFieldType.Object32
-        CASE FlexFieldType.Nil
-            RETURN NULL_OBJECT
-        CASE FlexFieldType.LogicTrue
-            RETURN TRUE
-        CASE FlexFieldType.LogicFalse
-            RETURN FALSE
-        CASE FlexFieldType.JDate
-            return JulianToDate(BuffToLongFox(bData, 8))
-        CASE FlexFieldType.SByte
-            RETURN (SByte) bData[8]
-        CASE FlexFieldType.Byte
-            RETURN (BYTE) bData[8]
-        CASE FlexFieldType.Short
-            RETURN BuffToShortFox(bData, 8)
-        CASE FlexFieldType.Word
-            RETURN BuffToWordFox(bData, 8)
-        CASE FlexFieldType.Long
-            RETURN BuffToLongFox(bData, 8)
-        CASE FlexFieldType.Dword
-            RETURN BuffToDwordFox(bData, 8)
-        CASE FlexFieldType.Double
-            RETURN BitConverter.ToDouble(bData, 8)
-        CASE FlexFieldType.Double10
-            RETURN 0.0
-        CASE FlexFieldType.Compressed
-            RETURN ""
-        CASE FlexFieldType.CompressedLong
-            RETURN ""
-        CASE FlexFieldType.ItemClipper
-            RETURN NULL
-        CASE FlexFieldType.LogicLong
-            RETURN BuffToLongFox(bData, 8) != 0
-        CASE FlexFieldType.StringEmpty
-            RETURN ""
-        CASE FlexFieldType.Illegal
-            RETURN NULL
-        END SWITCH
-        RETURN bData
 
-    INTERNAL METHOD DecodeFlexArray(nType AS FlexFieldType, bData AS BYTE[], nOffset REF LONG) AS OBJECT
-        LOCAL iLen AS Int32
-        LOCAL aValues AS OBJECT[]
-        IF nType == FlexFieldType.Array16 // 16 bits
-            iLen := BitConverter.ToInt16(bData, nOffset)
-            nOffset += 2
-        ELSEIF nType == FlexFieldType.Array32
-            iLen := BitConverter.ToInt32(bData, nOffset)
-            nOffset += 4
-        ELSE
-            RETURN NULL
-        ENDIF
-        aValues := OBJECT[]{iLen}
-        FOR VAR i := 0 TO iLen-1
-            VAR nFldType := bData[nOffset]
-            LOCAL element AS OBJECT
-            LOCAL Length AS LONG
-            nOffset += 1
-            VAR nArrType := (FlexArrayTypes) nFldType
-            SWITCH nArrType
-            CASE FlexArrayTypes.NIL
-                element := DBNull.Value
-            CASE FlexArrayTypes.Char
-                element := (SByte) bData[ nOffset]
-                nOffset += 1
-            CASE FlexArrayTypes.UChar
-                element := (BYTE) bData[ nOffset]
-                nOffset += 1
-            CASE FlexArrayTypes.Short
-                element := BitConverter.ToInt16(bData,nOffset)
-                nOffset += 2
-            CASE FlexArrayTypes.UShort
-                element := BitConverter.ToUInt16(bData,nOffset)
-                nOffset += 2
-            CASE FlexArrayTypes.Long
-                element := BitConverter.ToInt32(bData,nOffset)
-                nOffset += 4
-            CASE FlexArrayTypes.String32
-                Length := BitConverter.ToInt32(bData,nOffset)
-                nOffset += 4
-                element := SELF:_GetString(bData,nOffset, Length)
-                nOffset += Length
-            CASE FlexArrayTypes.String16
-                Length := BitConverter.ToInt16(bData,nOffset)
-                nOffset += 2
-                element := SELF:_GetString(bData,nOffset, Length)
-                nOffset += Length
-            CASE FlexArrayTypes.Float
-                element := 0.0
-                nOffset += 10
-            CASE FlexArrayTypes.Double
-                element := BitConverter.ToDouble(bData, nOffset)
-                nOffset += 8
-            CASE FlexArrayTypes.Date
-            CASE FlexArrayTypes.DateJ
-                element := JulianToDate(BitConverter.ToInt32(bData, nOffset))
-                nOffset += 4
-            CASE FlexArrayTypes.Logic
-                element := bData[nOffset] != 0
-                nOffset += 1
-            CASE FlexArrayTypes.Array
-                element := SELF:DecodeFlexArray(FlexFieldType.Array16, bData, REF nOffset)
-
-            CASE FlexArrayTypes.CodeBlock
-                element := NULL
-                SELF:_oRdd:_dbfError(NULL, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, __FUNCTION__)
-
-            CASE FlexArrayTypes.Double2
-                element := BitConverter.ToDouble(bData, nOffset)
-                nOffset += 6
-
-            CASE FlexArrayTypes.Cyclic
-                element := NULL
-                SELF:_oRdd:_dbfError(NULL, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, __FUNCTION__)
-
-            CASE FlexArrayTypes.UChar1
-                element := (SByte) bData[ nOffset]
-                nOffset += 2
-
-            CASE FlexArrayTypes.Char1
-                element := (BYTE) bData[ nOffset]
-                nOffset += 2
-
-            CASE FlexArrayTypes.Short1
-                element := BitConverter.ToInt16(bData, nOffset)
-                nOffset += 3
-            CASE FlexArrayTypes.UShort1
-                element := BitConverter.ToUInt16(bData, nOffset)
-                nOffset += 3
-            CASE FlexArrayTypes.Long1
-                element := BitConverter.ToInt32(bData, nOffset)
-                nOffset += 5
-            CASE FlexArrayTypes.Unused
-                element := NULL
-                SELF:_oRdd:_dbfError(NULL, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, __FUNCTION__)
-
-            CASE FlexArrayTypes.Object
-                element := NULL
-                SELF:_oRdd:_dbfError(NULL, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, __FUNCTION__)
-
-            CASE FlexArrayTypes.Null
-                element := String.Empty
-
-            CASE FlexArrayTypes.True
-                element := TRUE
-
-            CASE FlexArrayTypes.False
-                element := FALSE
-
-            CASE FlexArrayTypes.LDouble
-                element := NULL
-                SELF:_oRdd:_dbfError(NULL, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, __FUNCTION__)
-            CASE FlexArrayTypes.UChar2
-                element := (SByte) bData[ nOffset]
-                nOffset += 3
-            CASE FlexArrayTypes.Char2
-                element := (BYTE) bData[ nOffset]
-                nOffset += 3
-            CASE FlexArrayTypes.Short2
-                element := BitConverter.ToInt16(bData, nOffset)
-                nOffset += 4
-            CASE FlexArrayTypes.UShort2
-                element := BitConverter.ToUInt16(bData, nOffset)
-                nOffset += 4
-            CASE FlexArrayTypes.Long2
-                element := BitConverter.ToInt32(bData, nOffset)
-                nOffset += 6
-            CASE FlexArrayTypes.ULong2
-                element := BitConverter.ToUInt32(bData, nOffset)
-                nOffset += 6
-            OTHERWISE
-                element := NULL
-                SELF:_oRdd:_dbfError(NULL, Subcodes.ERDD_DATATYPE, Gencode.EG_DATATYPE, __FUNCTION__)
-            END SWITCH
-            aValues[i] := element
-        NEXT
-        RETURN aValues
-
-    INTERNAL METHOD EncodeBytes(bytes AS BYTE[], kind AS FlexFieldType) AS BYTE[]
-        VAR data := BYTE[]{bytes:Length + FlexMemoToken.TokenLength}
-        VAR token := FlexMemoToken{data, _oStream}
-        token:DataType := kind
-        token:Length := bytes:Length
-        System.Array.Copy(bytes, 0, data, FlexMemoToken.TokenLength, bytes:Length)
-        RETURN data
-
-    /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea.EncodeValue/*" />
-    INTERNAL METHOD EncodeValue(oValue AS OBJECT) AS BYTE[]
-        LOCAL token AS FlexMemoToken
-        LOCAL otc AS TypeCode
-        LOCAL oType AS System.Type
-        LOCAL bData AS BYTE[]
-        IF oValue == NULL
-            RETURN NULL
-        ENDIF
-        oType := oValue:GetType()
-        otc   := System.Type.GetTypeCode(oType)
-        SWITCH otc
-        CASE TypeCode.String
-            RETURN SELF:EncodeBytes(SELF:_GetBytes((STRING)oValue), FlexFieldType.String)
-        CASE TypeCode.Object
-            IF oValue IS BYTE[] VAR bytes
-                RETURN SELF:EncodeBytes(bytes, FlexFieldType.Picture)
-            ELSE
-                SELF:Error(NULL, ERDD.VAR_TYPE, Gencode.EG_ARG,"FlexArea.EncodeValue")
-            ENDIF
-
-        CASE TypeCode.Boolean
-            VAR lValue := (LOGIC) oValue
-            bData := BYTE[] {FlexMemoToken.TokenLength}
-            token := FlexMemoToken{bData, _oStream}
-            token:Length := 0
-            token:DataType := IIF(lValue, FlexFieldType.LogicTrue, FlexFieldType.LogicFalse)
-            RETURN bData
-        CASE TypeCode.Int32
-        CASE TypeCode.Int16
-            VAR lValue := Convert.ToInt32(oValue)
-            bData := BYTE[] {FlexMemoToken.TokenLength + 4}
-            token := FlexMemoToken{bData, _oStream}
-            token:Length := 4
-            token:DataType := FlexFieldType.Long
-            LongToBuffFox(lValue, bData, FlexMemoToken.TokenLength)
-            RETURN bData
-        OTHERWISE
-            SELF:Error(NULL, ERDD.VAR_TYPE, Gencode.EG_ARG,"FlexArea.EncodeValue")
-        END SWITCH
-        RETURN NULL
 #region constants
     INTERNAL CONST MIN_FOXPRO_BLOCKSIZE     := 32 AS LONG
 #ifdef BLANK_DELETED

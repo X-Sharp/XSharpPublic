@@ -2726,6 +2726,59 @@ BEGIN NAMESPACE XSharp.RDD.Tests
             })
             RETURN
 
+        [Theory, InlineData(TRUE), InlineData(FALSE)];
+        PUBLIC METHOD CancelMemoBeforeCommit(refresh AS LOGIC) AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:GoCold())
+                VAR first := table:_getMemoBlockNumber(2)
+                Assert.True(DbTransactionManager.MakeRddTransactable(table))
+                BEGIN USING VAR scope := DbTransactionManager.BeginScope()
+                    Assert.True(table:PutValue(2, "discard"))
+                    IF refresh
+                        Assert.True(table:Refresh())
+                    ELSE
+                        table:Info(DbInfo.DBI_ROLLBACK, NULL)
+                    ENDIF
+                    scope:Commit()
+                END USING
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(2, "next"))
+                Assert.NotEqual(first, table:_getMemoBlockNumber(2))
+                Assert.True(table:GoTop())
+                Assert.Equal("Rome", (STRING)table:GetValue(2))
+            }, "DBFVFP", TRUE)
+            RETURN
+
+        [Fact];
+        PUBLIC METHOD MemoCleanupRetry() AS VOID
+            WithCdxTable({table, name, indexName =>
+                Assert.True(table:GoCold())
+                VAR first := table:_getMemoBlockNumber(2)
+                Assert.True(table:Append(TRUE))
+                Assert.True(table:PutValue(2, "Lima"))
+                Assert.True(table:GoCold())
+                VAR second := table:_getMemoBlockNumber(2)
+                Assert.True(DbTransactionManager.MakeRddTransactable(table))
+                DbTransactionManager.BeginTransaction()
+                Assert.True(table:PutValue(2, "Oslo"))
+                Assert.True(table:GoTop())
+                Assert.True(table:PutValue(2, "Bern"))
+                BEGIN USING VAR fault := TransactionFault{"memo.delete", "", 1, 1}
+                    Assert.Throws<AggregateException>({ => DbTransactionManager.EndTransaction() })
+                END USING
+                Assert.True(DbTransactionManager.CleanupPending)
+                VAR data := BlobData{}{Data := "live", Length := Int32.MaxValue}
+                data:Pointer := Convert.ToInt32(table:Info(DbInfo.BLOB_DIRECT_PUT, data))
+                Assert.True(data:Pointer == first .OR. data:Pointer == second)
+                DbTransactionManager.RetryCleanup()
+                Assert.Equal("live", table:Info(DbInfo.BLOB_DIRECT_GET, data))
+                Assert.True(table:GoTop())
+                Assert.Equal("Bern", (STRING)table:GetValue(2))
+                Assert.True(table:GoBottom())
+                Assert.Equal("Oslo", (STRING)table:GetValue(2))
+            }, "DBFVFP", TRUE)
+            RETURN
+
         [Theory, InlineData("temporary", TRUE, TRUE), InlineData("temporary", FALSE, FALSE), ;
             InlineData("DBFVFP", TRUE, FALSE), InlineData("DBFVFP", FALSE, TRUE)];
         PUBLIC METHOD TransactionReaders(driver AS STRING, merge AS LOGIC, commit AS LOGIC) AS VOID

@@ -648,7 +648,7 @@ PARTIAL CLASS DBFVFP IMPLEMENTS ISchemaStorage
         RETURN SELF:GoCold()
 
     PUBLIC METHOD DiscardPendingTransactionRecord() AS VOID
-        IF SELF:_storageContext != NULL .AND. SELF:_storageContext:HoldWriter .AND. !SELF:IsAttachedReader
+        IF SELF:_pendingMemoChanges != NULL
             SELF:ReleasePendingMemoBlocks(FALSE)
         ENDIF
         SELF:_Hot := FALSE

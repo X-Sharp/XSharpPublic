@@ -190,12 +190,10 @@ PARTIAL CLASS DBFVFP
                 RETURN TRUE
             ENDIF
         NEXT
-        IF !SUPER:RetireMemoBlock(block)
-            RETURN FALSE
-        ENDIF
+        // A failed unlock can follow a successful release. Do not retry by address.
         state:Pending:Remove(block)
         state:Records:Remove(block)
-        RETURN TRUE
+        RETURN SUPER:RetireMemoBlock(block)
 
     PRIVATE METHOD DrainRetiredMemos() AS LOGIC
         IF SELF:_memoRetirements != NULL .AND. !SELF:IsParticipatingInTransaction

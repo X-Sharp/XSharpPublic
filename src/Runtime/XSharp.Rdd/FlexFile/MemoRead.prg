@@ -17,17 +17,23 @@ INTERNAL STRUCTURE FlexMemoRead IMPLEMENTS IDisposable
         SELF:_area := area
 
     PUBLIC METHOD Dispose() AS VOID
-        SELF:_area?:UnLockHeader(FALSE, TRUE)
+        SELF:_area?:UnLockHeader(TRUE)
         RETURN
 END STRUCTURE
 
 PARTIAL CLASS DBF
+    PRIVATE _sortRecNo AS DWORD
+
     // Resolve relations and staged images before taking the memo lock. No
     // navigation, index lookups or DBF locks are allowed inside this scope.
     INTERNAL METHOD OpenMemoRead(area AS FlexArea, position AS INT, block OUT INT) AS FlexMemoRead
         block := SELF:_getMemoBlockNumber(position)
-        IF !area:Shared .OR. !area:IsFlex .OR. SELF:_Hot .OR. SELF:_NewRecord .OR. SELF:_EoF .OR. ;
-                !SELF:_BufferValid .OR. SELF:_RecNo == 0 .OR. (SELF IS DBFVFP VAR fox .AND. fox:UsesMemoImage())
+        IF !area:Shared .OR. !area:IsFlex .OR. SELF:_Hot .OR. SELF:_NewRecord .OR. ;
+                (SELF:_sortRecNo == 0 .AND. (SELF:_EoF .OR. !SELF:_BufferValid .OR. SELF:_RecNo == 0))
+            RETURN FlexMemoRead{}
+        ENDIF
+        VAR row := IIF(SELF:_sortRecNo != 0, SELF:_sortRecNo, SELF:_RecNo)
+        IF SELF IS DBFVFP VAR fox .AND. fox:UsesMemoImage(row)
             RETURN FlexMemoRead{}
         ENDIF
         IF !area:LockHeader(FALSE)
@@ -37,7 +43,7 @@ PARTIAL CLASS DBF
         TRY
             // A different writer may have moved this field and already reused
             // its old block. Bypass read-ahead until the payload has been copied.
-            IF !SELF:_oStream:SafeReadAt(SELF:_getRecordPos(SELF:_RecNo), SELF:_RecordBuffer, SELF:_RecordLength)
+            IF !SELF:_oStream:SafeReadAt(SELF:_getRecordPos(row), SELF:_RecordBuffer, SELF:_RecordLength)
                 SELF:_BufferValid := FALSE
                 SELF:_dbfError(FException(), Subcodes.ERDD_READ, Gencode.EG_READ, "DBF.OpenMemoRead")
             ENDIF
@@ -47,12 +53,14 @@ PARTIAL CLASS DBF
             block := IIF(value IS INT VAR current, current, 0)
             RETURN FlexMemoRead{area}
         CATCH
-            area:UnLockHeader(FALSE, TRUE)
+            area:UnLockHeader(TRUE)
             THROW
         END TRY
 
     PRIVATE METHOD InvalidateLockedRecord() AS VOID
-        SELF:_BufferValid := FALSE
+        IF SELF:_pendingMemoChanges == NULL
+            SELF:_BufferValid := FALSE
+        ENDIF
         IF SELF:_HasMemo .AND. ((SELF:_Memo IS FPTMemo VAR fpt .AND. fpt:_area:IsFlex) .OR. ;
                 (SELF:_Memo IS DBVMemo VAR dbv .AND. dbv:_area:IsFlex))
             SELF:_InvalidateInputBuffer()
@@ -61,12 +69,12 @@ PARTIAL CLASS DBF
 END CLASS
 
 PARTIAL CLASS DBFVFP
-    INTERNAL METHOD UsesMemoImage() AS LOGIC
+    INTERNAL METHOD UsesMemoImage(row AS DWORD) AS LOGIC
         IF SELF:_ruleBuffer != NULL .OR. SELF:_imageMemos != NULL .OR. (SELF:_edits != NULL .AND. SELF:ReadBufferRow(OUT NULL))
             RETURN TRUE
         ENDIF
         VAR txn := SELF:GetActiveTxnTable(FALSE)
-        RETURN txn != NULL .AND. txn:TryGetRecord(SELF:_RecNo, OUT NULL)
+        RETURN txn != NULL .AND. txn:TryGetRecord(row, OUT NULL)
 END CLASS
 
 END NAMESPACE

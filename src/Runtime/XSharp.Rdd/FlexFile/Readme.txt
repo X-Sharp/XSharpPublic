@@ -1,64 +1,54 @@
-﻿Recycling deleted records in FlexFile
+﻿Recycling deleted blocks in FlexFile
 
-Flexfile introduced a mechanism to recycle deleted blocks in FPT files.
-The FPT file can store tables of deleted blocks in the file. This is used to reuse the space of deleted records
-The blocks are listed in tables:
-1. This is the so called Length Index. This table contains entries sorted by the length of the block, and then the location
-2. This is the so called Location Index. This table contains entries sorted by the location of the block, and then the length
-The tables are stored in the FPT file and are used to find the best block to reuse when a new record is added
-The FlexHeader contains the location of the tables in the FPT file
+X# reuses free space in writable FlexFile3 version 2.8 FPT and DBV files.
+A native FPT can store data at byte 512 and never receives a Flex header.
+Opening an existing file does not scan for historical holes. The first
+interior release creates two index pages. ZAP clears both roots.
 
-The tables are stored as normal blocks in the file, with a special type that indicates that this is an index block (numeric value 1000)
-Deleted blocks are in the FPT file on the location that they were previously, and thei type is set to the value 1001
+Ownership and sharing
 
-Index node is a page in the FPT file that has the following contents:
-FPTDataToken:        8 Bytes (Type 4, Length 4), Type = 1000
-bIsLeafNode:         1 bit       |
-bIsHot:              1 bit       |   NodeInfo 2 bytes
-usKeyCount:          14 bits     |   Number of keys in the node
-filler:              16 bits     |
-After that the node contains the keys
+A field edit can overwrite a block that still fits. A shorter value can
+return whole trailing blocks. When the pointer changes, the old block
+stays allocated until the record is saved. Cancelling a pending move
+frees the replacement. Transactions defer the decision until completion.
+Deleting a DBF row leaves its memos available for RECALL.
 
-There are 2 types of index pages possible:
-- Pages with 'leaf' nodes. Each leaf node contains 2 32 bit numbers
-- Pages with 'branch' nodes. Each branch node contains 2 32 but numbers and a location of a next page in the tree, 
-which can be another branch page or a leaf page
-The table starts with an leaf node. When during the insertion of a new key in the leaf node the RDD discovers that the page is full, 
-then the page is split into 2 pages, and a new parent page is created that points to the 2 new pages. 
+Shared handles refresh free-space metadata under the memo header lock.
+An ordinary shared reader rereads the stored pointer under the same lock
+before copying the memo. Upgrade all sharing clients together. Older
+readers can hold stale pointers to space that has since been reused.
+Direct BLOB callers must keep the returned pointer and synchronize access
+to it. Do not copy raw memo pointers between records or modify the file
+through a separate stream.
 
+Allocation
 
-Deleting a FPT block, Inseting blocks in the index
-When a block in the FPT is no longer needed, then the RDD will do the following (assuming that the indexes are correct)
-1. It calculates the size as multiple of the block sizes
-2. It looks in the location index for the first block that follows the deleted block
-3. When that block is immediately behind the deleted block, then it will merge that block with the deleted block and 
-   update the indexes and delete that block from the index
-4. Then the RDD checks the block then it will look at the block preceding the deleted block,
-   and when that is adjacent then it will merge the deleted block before the block. 
-   It will then update the indexes and then delete that block from the index
-5. So if 3 or 4 were both successful, then the RDD will have merged 3 blocks into 1
-6. If 3 or 4 were succesfull then the RDD will have merged 2 blocls into 1
-7. If the deleted block is at the end of the file, then the file will be truncated.
-8. Otherwise the RDD will set the type of the deleted block to 1001 and its length to the (merged) length of the block
-   and will write that block to the FPT
-9. Finally the RDD will insert the block in the location index and the length index
-10. During this process it is possible that the last key from an index page was deleted. 
-    In that case the page number of that index page is stored on a stack, and after the deleted blocks were 
-    written then the RDD will start the same process for the index pages that are no more needed. So these will
-    also be added to the Lenth and Location index with the same possible merging of blocks
+Each extent has two keys. The length tree orders (size, offset) for best
+fit with ties broken by offset. The location tree orders (offset, size)
+to find both neighbors. Offsets and sizes are in bytes, aligned to the
+memo block size. The allocator checks both trees and the on-disk deleted
+token before reuse. A split must leave at least eight bytes for a token.
+Adjacent extents merge and free space at the end can be truncated.
 
+The two roots are byte offsets in the Flex header at file positions 524
+and 528. A page occupies 1,018 bytes rounded up to a memo block boundary.
 
-Creating a new FPT block, looking up blocks in the index
-When a new block is needed, then the RDD will do the following
-1. It will look in the length index for the first block that is at least as large as the requested block
-2. When it does not find a block, then the RDD will append the block to the end of the file
-3. When it finds a block, then (since the index is sorted by length and then by location) it will take the first block
-   that has a size >= the requested size. However it is possible that that block is too big.
-   Assume we have found block of 1000 bytes and we need a block of 500 bytes. 
-   Then the RDD will round the size the the nearest multiple of the block size, and will only use the first part of the block.
-   The remaining part of the block will be added to the index as a new deleted block
-4. The area in the FPT file for the remaining area will also be rewritten, to make sure that it starts with the deleted type
-   and to make sure that the length is set correctly.
+    Bytes 0..7    Big-endian FPT type 1000 and payload length 1010
+    Bytes 8..9    Little-endian flags and count. Bit 0 marks a leaf.
+                  The upper 14 bits contain the key count.
+    Bytes 10..    Little-endian 32-bit key pairs. Branch entries add
+                  a 32-bit child offset after the child's highest key.
 
-   
+A page holds 126 leaf keys or 84 branch keys. Full pages split and a
+split root gains a parent. Empty children are detached, single-child
+roots collapse, and unused pages return to the allocator. Deleted blocks
+carry type 1001 and the extent size minus the eight-byte token.
 
+Recovery
+
+Before writing changed pages, the allocator sets the defect flag at byte
+523. It clears the flag after the changes have been written. Invalid index
+paths or an interrupted index write disable reuse. Subsequent allocations
+append. This can leave unused space. Never clear the flag manually.
+Recreate the file from its live values to recover that space. The flag
+is not a transaction journal or a guarantee against power loss.

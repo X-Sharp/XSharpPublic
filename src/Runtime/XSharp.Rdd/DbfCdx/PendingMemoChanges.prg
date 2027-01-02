@@ -58,7 +58,7 @@ PARTIAL CLASS DBFCDX
         IF !SELF:_Hot .AND. !SELF:GoHot()
             RETURN FALSE
         ENDIF
-        VAR txn := SELF:GetActiveTxnTable(TRUE)
+        SELF:GetActiveTxnTable(TRUE)
         VAR isNull := value == NULL .OR. value == DBNull.Value
         LOCAL newBlock := 0 AS INT
         IF fromFile .OR. (!isNull .AND. !(value IS STRING VAR text .AND. text:Length == 0))
@@ -67,7 +67,7 @@ PARTIAL CLASS DBFCDX
                 RETURN FALSE
             ENDIF
         ENDIF
-        RETURN SELF:StoreMemoPointer(column, newBlock, isNull, txn)
+        RETURN SELF:StoreMemoPointer(column, newBlock, isNull)
 END CLASS
 
 PARTIAL CLASS DBF
@@ -80,8 +80,7 @@ PARTIAL CLASS DBF
         ENDIF
         RETURN ((DBVMemo)SELF:_Memo):_area:DeleteBlock(block)
 
-    INTERNAL METHOD StoreMemoPointer(column AS DbfColumn, replacement AS INT, isNull := FALSE AS LOGIC, ;
-            txn := NULL AS DbfTransactionTable) AS LOGIC
+    INTERNAL METHOD StoreMemoPointer(column AS DbfColumn, replacement AS INT, isNull := FALSE AS LOGIC) AS LOGIC
         VAR prior := column:GetValue(SELF:_RecordBuffer)
         VAR previous := IIF(prior IS INT VAR block, block, 0)
         IF !column:PutValue(IIF(isNull .AND. column:IsNullable, NULL, (OBJECT)replacement), SELF:_RecordBuffer)
@@ -93,17 +92,22 @@ PARTIAL CLASS DBF
         IF SELF:_storageContext != NULL
             // The final reader can close before the writer saves or cancels.
             SELF:_storageContext:HoldWriter := TRUE
-        ELSEIF txn != NULL
-            VAR level := DbTransactionManager.CurrentLevel
-            txn:TrackAllocatedMemo(replacement, level)
-            txn:TrackReplacedMemo(previous, level)
-            RETURN TRUE
         ELSEIF previous == replacement
             RETURN TRUE
         ENDIF
         SELF:_pendingMemoChanges ??= List<ValueTuple<INT, INT>>{}
         SELF:_pendingMemoChanges:Add(ValueTuple.Create(previous, replacement))
         RETURN TRUE
+
+    // PutRec can restore an earlier pointer or copy it to a second field.
+    PRIVATE METHOD ReferencesMemo(block AS INT) AS LOGIC
+        FOR VAR i := 0 TO SELF:FieldCount - 1
+            VAR column := (DbfColumn)SELF:_Fields[i]
+            IF column:IsMemo .AND. column:GetValue(SELF:_RecordBuffer) IS INT VAR current .AND. current == block
+                RETURN TRUE
+            ENDIF
+        NEXT
+        RETURN FALSE
 
     PRIVATE METHOD WriteMemoRecord() AS LOGIC
         SELF:_recordWritten := FALSE
@@ -129,15 +133,19 @@ PARTIAL CLASS DBF
             ENDIF
         ENDIF
         VAR txn := IIF(committed .AND. SELF IS DBFCDX VAR cdx, cdx:GetActiveTxnTable(FALSE), NULL)
+        VAR retired := IIF(changes:Count > 1, HashSet<INT>{}, NULL)
         FOREACH VAR change IN changes
+            // A -> B -> C retires A and B on save, or B and C on cancellation.
+            VAR block := IIF(committed, change:Item1, change:Item2)
+            IF block > 0 .AND. ((retired != NULL .AND. !retired:Add(block)) .OR. (committed .AND. SELF:ReferencesMemo(block)))
+                block := 0
+            ENDIF
             IF txn != NULL
                 VAR level := DbTransactionManager.CurrentLevel
                 txn:TrackAllocatedMemo(change:Item2, level)
-                txn:TrackReplacedMemo(change:Item1, level)
+                txn:TrackReplacedMemo(block, level)
                 LOOP
             ENDIF
-            // For A -> B -> C, discard A and B on save, or B and C on cancellation.
-            VAR block := IIF(committed, change:Item1, change:Item2)
             IF block > 0
                 IF !SELF:RetireMemoBlock(block)
                     SELF:_dbfError(Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "DBF.ReleasePendingMemoBlocks", FALSE)

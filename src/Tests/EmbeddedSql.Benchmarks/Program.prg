@@ -88,6 +88,7 @@ FUNCTION RunBenchmarks(args AS List<STRING>) AS VOID
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesSmall", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 64) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoAliasesLarge", { warmup, runs => TemporaryCursorAliasesBenchmark(256, warmup, runs, 16384) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"TemporaryCursorMemoReplacements", { warmup, runs => TemporaryMemoReplacementsBenchmark(warmup, runs) }})
+    benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"FlexMemoReuse", { warmup, runs => FlexMemoReuseBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"SparseOptimization", { warmup, runs => SparseOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"CorrelatedInOptimization", { warmup, runs => CorrelatedInOptimizationBenchmark(warmup, runs) }})
     benchmarks:Add(KeyValuePair<STRING, Action<INT, INT>>{"MembershipBitmap", { warmup, runs => MembershipBitmapBenchmark(warmup, runs) }})
@@ -736,6 +737,43 @@ STATIC FUNCTION TemporaryMemoReplacementsBenchmark(warmups AS INT, iterations AS
             Console.WriteLine(i"  Median {SampleMedian(allocations):F0} allocated bytes")
         ENDIF
     NEXT
+    RETURN
+
+STATIC FUNCTION FlexMemoReuseBenchmark(warmups AS INT, iterations AS INT) AS VOID
+    CREATE TABLE flexbench FREE (Notes M, Marker M)
+    VAR small := STRING{c'x', 4088}
+    VAR large := STRING{c'y', 8184}
+    VAR writer := RuntimeState.Workareas:CurrentWorkarea
+    FOR VAR row := 1 TO 256
+        VAR initial := IIF(row % 2 == 0, small, large)
+        VAR marker := "keep-" + row:ToString()
+        INSERT INTO flexbench VALUES (initial, marker)
+    NEXT
+    VAR stream := (System.IO.FileStream)writer:Info(DBI_MEMOSTREAM, NULL)
+    VAR length := stream:Length
+    VAR pass := 0
+    // Alternate sizes so half the rows outgrow their old block on every pass.
+    VAR elapsed := MeasureStatement({ =>
+        pass++
+        FOR VAR row := 1 TO 256
+            VAR value := IIF((row + pass) % 2 == 0, small, large)
+            IF !writer:GoTo((DWORD)row) .OR. !writer:PutValue(1, value) .OR. !writer:GoCold()
+                THROW InvalidOperationException{"Memo replacement failed"}
+            ENDIF
+        NEXT
+    }, NULL, warmups, iterations, FALSE, { =>
+        IF pass == warmups
+            length := stream:Length
+        ENDIF
+        FOR VAR row := 1 TO 256
+            VAR expected := IIF((row + pass) % 2 == 0, small, large)
+            IF !writer:GoTo((DWORD)row) .OR. !(expected == (STRING)writer:GetValue(1)) .OR. ;
+                    !("keep-" + row:ToString() == (STRING)writer:GetValue(2))
+                THROW InvalidOperationException{"Unexpected memo after replacement"}
+            ENDIF
+        NEXT
+    }, NULL)
+    Console.WriteLine(i"  256 replacements, median {elapsed:F3} ms, FPT growth over {iterations} passes {stream.Length - length} bytes")
     RETURN
 
 FUNCTION DmlFailureBenchmark(warmups AS INT, iterations AS INT) AS VOID

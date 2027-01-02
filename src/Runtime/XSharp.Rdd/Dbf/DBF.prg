@@ -2148,17 +2148,20 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         //	METHOD UnLock(oRecId AS OBJECT) AS LOGIC
 
         // Memo File Access
+    PRIVATE METHOD FinishMemoChanges() AS LOGIC
+        RETURN SELF:_pendingMemoChanges == NULL .OR. (!SELF:RejectStorageChange(__FUNCTION__) .AND. SELF:GoCold())
+
     /// <inheritdoc />
     OVERRIDE METHOD CloseMemFile() 	AS LOGIC
         IF SELF:HasMemo
-            RETURN _Memo:CloseMemFile()
+            RETURN SELF:FinishMemoChanges() .AND. _Memo:CloseMemFile()
         ELSE
             RETURN SUPER:CloseMemFile()
         ENDIF
     /// <inheritdoc />
     OVERRIDE METHOD CreateMemFile(info AS DbOpenInfo) 	AS LOGIC
         IF SELF:HasMemo
-            RETURN _Memo:CreateMemFile(info)
+            RETURN SELF:FinishMemoChanges() .AND. _Memo:CreateMemFile(info)
         ELSE
             RETURN SUPER:CreateMemFile(info)
         ENDIF
@@ -2166,7 +2169,7 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
     /// <inheritdoc />
     OVERRIDE METHOD OpenMemFile(info AS DbOpenInfo) 	AS LOGIC
         IF SELF:HasMemo
-            RETURN _Memo:OpenMemFile(info)
+            RETURN SELF:FinishMemoChanges() .AND. _Memo:OpenMemFile(info)
         ELSE
             RETURN SUPER:OpenMemFile(info)
         ENDIF
@@ -2708,7 +2711,16 @@ PARTIAL CLASS DBF INHERIT Workarea IMPLEMENTS IRddSortWriter
         // IRddSortWriter Interface, used by RddSortHelper
     METHOD IRddSortWriter.WriteSorted( sortInfo AS DbSortInfo , record AS SortRecord ) AS LOGIC
         Array.Copy(record:Data, SELF:_RecordBuffer, SELF:_RecordLength)
-        RETURN SELF:TransRec(sortInfo:TransInfo)
+        IF !SELF:Shared .OR. !SELF:_HasMemo
+            RETURN SELF:TransRec(sortInfo:TransInfo)
+        ENDIF
+        // The scan's current record need not be the row being copied.
+        SELF:_sortRecNo := record:Recno
+        TRY
+            RETURN SELF:TransRec(sortInfo:TransInfo)
+        FINALLY
+            SELF:_sortRecNo := 0
+        END TRY
 
 
     /// <inheritdoc />

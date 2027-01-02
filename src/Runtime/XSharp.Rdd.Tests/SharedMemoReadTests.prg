@@ -36,6 +36,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(reader:Open(DbOpenInfo{name, "reader", 2, TRUE, TRUE}))
                 Assert.True(reader:GoTop())
                 Assert.Equal("original", (STRING)reader:GetValue(1))
+                VAR original := reader:_getMemoBlockNumber(1)
                 Assert.True(writer:GoTop())
                 VAR recordLock := DbLockInfo{}
                 recordLock:@@Method := DbLockInfo.LockMethod.Exclusive
@@ -47,6 +48,7 @@ BEGIN NAMESPACE XSharp.RDD.Tests
                 Assert.True(writer:Flush())
                 Assert.True(writer:Append(TRUE))
                 Assert.True(writer:PutValue(1, "other"))
+                Assert.Equal(original, writer:_getMemoBlockNumber(1))
                 Assert.True(writer:Flush())
 
                 // The reader has not moved since the original block was retired.

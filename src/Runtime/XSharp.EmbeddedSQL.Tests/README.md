@@ -596,7 +596,7 @@ In a VFP 9 check, a successful SELECT into a cursor left the automatically opene
 
 SQL intermediates and `SELECT` results, including read-only cursors, start in memory on DBFVFP. This includes the FPT for text and binary Memo, General and Picture fields. Cursors with Blob fields start on disk. `CREATE CURSOR` reopens a physical DBF and any associated memo file.
 
-The DBF and FPT each have an independent 1 MiB limit. The DBF limit includes the header and end-of-file marker. The FPT limit includes headers, block padding and any replacement blocks allocated during edits. Crossing either limit moves only that file to disk. A failed spill leaves the previous memo value available.
+The DBF and FPT each have an independent 1 MiB limit. The DBF limit includes the header and end-of-file marker. The FPT limit includes headers, block padding, free-space index pages and any replacement blocks allocated during edits. Crossing either limit moves only that file to disk. A failed spill leaves the previous memo value available.
 
 A new structural CDX on an exclusive, nontransactional temporary DBFVFP cursor starts in memory, even when the DBF or FPT is on disk. All tags in that CDX share an independent 1 MiB limit. Each file moves to disk when it exceeds its own limit. Ordinary flushes and `REINDEX` can keep a small index in memory. Existing and independent index files stay on disk.
 
@@ -630,7 +630,11 @@ Readers see pending field edits immediately, even when already positioned on the
 
 For DBFVFP, `ISTRANSACTABLE()` reflects the table's status on every alias. You can call `MAKETRANSACTABLE()` through either alias after saving or cancelling pending memo edits. Enabling transactions with readers attached saves other pending edits first. Database members participate automatically. Readers see the session's staged records, memo values and index keys, including changes made before attachment. Commit and rollback refresh all readers. Closing the writer keeps its transaction pending. Closing the last alias of a temporary cursor discards its changes and removes its files.
 
-While readers are attached, memo edits use replacement blocks. Readers see pending edits, and cancelling an unsaved edit with `DBI_ROLLBACK` or `Refresh()` restores the previous memo. This protection lasts until the edit is saved or cancelled, even if the last reader closes first. Repeated edits can grow the FPT, including replacements of the same size.
+While readers are attached, memo edits use replacement blocks. Readers see pending edits, and cancelling an unsaved edit with `DBI_ROLLBACK` or `Refresh()` restores the previous memo. This protection lasts until the edit is saved or cancelled, even if the last reader closes first. Once released, those blocks can serve later edits.
+
+Writable FlexFile3 version 2.8 FPT and DBV files reuse freed memo space automatically. Native VFP memo files retain their existing layout. The first interior release adds two index pages. The indexes grow as needed and track new releases without scanning for old holes. An invalid or interrupted index update can disable reuse, so the file can still grow.
+
+Upgrade all clients that share a FlexFile before allowing concurrent writes. Older clients may read a cached pointer after its block has been reassigned. Keep the pointer returned by each direct BLOB write and synchronize access to it. Avoid copying raw memo pointers between records.
 
 Close the additional work areas and finish pending memo edits before using `PACK` or `ZAP`, changing the schema or database link, or clearing `DBI_ISTEMPORARY`. The same restriction applies to creating, detaching or rebuilding indexes and changing tag definitions or keys manually. Attached tables with memos reject raw record replacement (`PutRec`), direct block writes and independent memo file changes. Direct writes through raw streams or handles bypass read-only protection and cache updates.
 

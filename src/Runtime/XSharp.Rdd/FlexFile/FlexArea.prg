@@ -12,16 +12,14 @@ USING XSharp.RDD.Support
 USING System.IO
 USING STATIC XSharp.Conversions
 
-#undef DELETEDBLOCKS
 #ifdef DEBUG
 #define BLANK_DELETED
-#else
 #endif
 
 BEGIN NAMESPACE XSharp.RDD.FlexFile
 
 /// <include file="XSharp.RDD.Docs.xml" path="doc/FlexArea/*" />
-INTERNAL CLASS FlexArea
+INTERNAL PARTIAL CLASS FlexArea
 
     PROTECT _oRdd       AS Workarea
     PROTECT _isFlex     AS LOGIC
@@ -30,12 +28,9 @@ INTERNAL CLASS FlexArea
     PRIVATE _lockCount  AS LONG
     PRIVATE _nextFree   AS DWORD
     PRIVATE _hotHeader AS LOGIC
+    PRIVATE _freeIndex AS FlexFreeIndex
+    PRIVATE _indexGeneration AS INT64
     PRIVATE _oStream   AS XSharp.IO.DbStream
-#ifdef DELETEDBLOCKS
-    PRIVATE _DeadIndexBlocks AS ULStack
-        internal LocIndex as LocationIndex
-        internal LenIndex as LengthIndex
-#endif
     PROTECT _lockScheme AS DbfLocking
     PROTECT _blockSize  AS WORD
 
@@ -58,12 +53,8 @@ INTERNAL CLASS FlexArea
         END SET
     END PROPERTY
 
-
-
+    INTERNAL PROPERTY RootPosition AS INT64 GET (INT64)SELF:_flexHeader:Root * _blockSize
     INTERNAL PROPERTY Stream AS XSharp.IO.DbStream GET _oStream
-#ifdef DELETEDBLOCKS
-    internal property DeadIndexBlocks as ULStack get _DeadIndexBlocks
-#endif
     INTERNAL PROPERTY IsOpen     AS LOGIC GET SELF:_oStream != NULL
     INTERNAL PROPERTY ReadOnly   AS LOGIC GET _oRdd:ReadOnly
     INTERNAL PROPERTY Shared     AS LOGIC GET _oRdd:Shared
@@ -77,11 +68,6 @@ INTERNAL CLASS FlexArea
         SELF:_flexHeader  := FlexHeader{oRdd}
         SELF:_lockCount   := 0
         SELF:ExportMode   := BLOB_EXPORT_APPEND
-#ifdef DELETEDBLOCKS
-        SELF:_DeadIndexBlocks := ULStack{}
-        SELF:LenIndex     := LengthIndex{}
-        SELF:LocIndex     := LocationIndex{}
-#endif
 #region String Encoding
    PROTECTED METHOD _GetBytes(sValue as STRING) AS BYTE[]
         local bytes as byte[]
@@ -107,6 +93,9 @@ INTERNAL CLASS FlexArea
         SELF:_oRdd:_dbfError(ex, iSubCode, iGenCode,strFunction)
 
     INTERNAL METHOD SetStream(oStream AS XSharp.IO.DbStream) AS VOID
+        SELF:_freeIndex := NULL
+        SELF:_hotHeader := FALSE
+        SELF:_isFlex := FALSE
         _oStream := oStream
         SELF:_flexHeader:Stream := oStream
         SELF:_foxHeader:Stream  := oStream
@@ -134,47 +123,22 @@ INTERNAL CLASS FlexArea
         ENDIF
         TRY
             SELF:_initContext()
-#ifdef DELETEDBLOCKS
-            IF SELF:IsFlex
-                SELF:LenIndex:Init(SELF)
-                SELF:LocIndex:Init(SELF)
-            ENDIF
-#endif
 
         FINALLY
-            SELF:UnLockHeader(FALSE)
+            SELF:UnLockHeader()
         END TRY
         RETURN TRUE
 
     INTERNAL METHOD Close() AS LOGIC
         IF SELF:IsOpen
-#ifdef DELETEDBLOCKS
-            IF SELF:IsFlex
-                SELF:LocIndex:Close()
-                SELF:LenIndex:Close()
-            ENDIF
-#endif
             IF SELF:_lockCount > 0
-                SELF:UnLockHeader(FALSE)
+                SELF:UnLockHeader()
             ENDIF
             VAR closed := _oStream:SafeClose()
             SELF:SetStream(NULL)
             RETURN closed
         ENDIF
         RETURN FALSE
-
-    PRIVATE METHOD KillIndexes() AS VOID
-        // This is called when an operation on indexes detects a problem.
-        IF SELF:LockHeader(TRUE)
-#ifdef DELETEDBLOCKS
-            SELF:LocIndex:KillIndex()
-            SELF:LenIndex:KillIndex()
-            SELF:DeadIndexBlocks:Clear()
-#endif
-            SELF:_flexHeader:IndexDefect := TRUE
-            SELF:_hotHeader := TRUE
-            SELF:UnLockHeader(TRUE)
-        ENDIF
 
     INTERNAL METHOD LockHeader(refreshHeaders AS LOGIC) AS LOGIC
         IF SELF:Shared .AND. SELF:_lockCount == 0 .AND. !_oStream:TryMemoLock(0, !SELF:_oRdd:CheckedMemoAccess(), OUT VAR failure)
@@ -185,25 +149,21 @@ INTERNAL CLASS FlexArea
             ENDIF
             RETURN FALSE
         ENDIF
+        IF SELF:_freeIndex != NULL .AND. (SELF:Shared .OR. SELF:_indexGeneration != _oStream:Generation)
+            SELF:_freeIndex := NULL
+        ENDIF
         SELF:_lockCount++
         IF SELF:Shared .AND. refreshHeaders .AND. SELF:_lockCount == 1
             TRY
                 SELF:ReadHeader()
-#ifdef DELETEDBLOCKS
-                IF SELF:IsFlex
-                    LocIndex:DiskCache:Clear()
-                    LenIndex:DiskCache:Clear()
-                ENDIF
-#endif
             CATCH
-                SELF:UnLockHeader(FALSE)
+                SELF:UnLockHeader()
                 THROW
             END TRY
         ENDIF
         RETURN TRUE
 
-    INTERNAL METHOD UnLockHeader(updated AS LOGIC, reading := FALSE AS LOGIC) AS LOGIC
-        SELF:_hotHeader := SELF:_hotHeader .OR. updated
+    INTERNAL METHOD UnLockHeader(reading := FALSE AS LOGIC) AS LOGIC
         SELF:_lockCount--
         IF SELF:_lockCount > 0
             RETURN TRUE
@@ -215,6 +175,9 @@ INTERNAL CLASS FlexArea
             ENDIF
             IF !reading .AND. SELF:Shared
                 _oStream:Flush()
+            ENDIF
+            IF SELF:_freeIndex != NULL
+                SELF:_indexGeneration := _oStream:Generation
             ENDIF
             saved := TRUE
         FINALLY
@@ -305,6 +268,10 @@ INTERNAL CLASS FlexArea
         ENDIF
         // Check the complete block before adding the token size or allocating a buffer.
         VAR length := token:Length
+        IF forWrite .AND. SELF:IsFlex .AND. (offset < FoxHeader.FOXHEADER_LENGTH + FlexHeader.FLEXHEADER_LENGTH .OR. ;
+                token:DataType == FlexFieldType.IndexBlock .OR. token:DataType == FlexFieldType.Delete)
+            SELF:Error(NULL, Subcodes.ERDD_READ, Gencode.EG_CORRUPTION, "FlexArea.GetBlockLen")
+        ENDIF
         // A classic length query reports the declared size even when the payload is short.
         // Reading the value then returns blank without allocating from the untrusted length.
         complete := length <= available - FlexMemoToken.TokenLength
@@ -323,144 +290,22 @@ INTERNAL CLASS FlexArea
 
 
     INTERNAL METHOD WriteFiller(nToWrite AS LONG, fillByte as Byte) AS LOGIC
-        local lOk := TRUE as LOGIC
-        IF nToWrite == 0
-            RETURN TRUE
-        ENDIF
-        nToWrite -= 1
-        if nToWrite > 0
-            var bytes := BYTE[]{nToWrite}
-            lOk := _oStream:SafeWrite(bytes, bytes:Length)
-        endif
-        if lOk
-            lOk := _oStream:SafeWriteByte(fillByte)
-        endif
-        IF ! lOk
-            SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.WriteFiller")
-        ENDIF
-        RETURN lOk
-
-
-    INTERNAL METHOD DeleteBlock(blockNbr AS LONG) AS LOGIC
-        IF !SELF:LockHeader(TRUE)
-            RETURN FALSE
-        ENDIF
-        LOCAL deleted := FALSE AS LOGIC
-        TRY
-            deleted := SELF:MarkDeleted(blockNbr)
-        FINALLY
-            SELF:UnLockHeader(deleted)
-        END TRY
-        RETURN deleted
-
-    PRIVATE METHOD MarkDeleted(blockNbr AS INT) AS LOGIC
-        LOCAL lOk := FALSE AS LOGIC
-        IF SELF:SetBlockPos(blockNbr)
-            VAR token := FlexMemoToken{NULL, _oStream}
-            IF !token:Read()
-                SELF:Error(FException(), Subcodes.ERDD_READ, Gencode.EG_READ, "FlexArea.DeleteBlock")
+        VAR last := IIF(fillByte == 0, 0, 1)
+        DO WHILE nToWrite > last
+            VAR count := Math.Min(nToWrite - last, Zeroes:Length)
+            IF !_oStream:SafeWrite(Zeroes, count)
+                SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.WriteFiller")
                 RETURN FALSE
             ENDIF
-            token:DataType := FlexFieldType.Delete
-            token:Length := SELF:RoundToBlockSize(token:Length + 8) - 8
-            lOk := SELF:SetBlockPos(blockNbr) .AND. token:Write() .AND. SELF:WriteFiller(token:Length, DELETED_DATA)
-            IF !lOk
-                SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.DeleteBlock")
-            ENDIF
-            IF !SELF:IsFlex
-                RETURN lOk
-            ENDIF
-#ifdef DELETEDBLOCKS
-
-
-            LOCAL bDone := FALSE as LOGIC
-            LOCAL uReleasePos := 0 as DWORD
-            LOCAL uReleaseLen := 0 AS DWORD
-            LOCAL bDeletingDeadBlocks := FALSE as LOGIC
-            DO WHILE ! bDone
-                if bDeletingDeadBlocks
-                    uReleasePos := SELF:DeadIndexBlocks:Pop()
-                    uReleaseLen := IndexNode.INDEXNODE_SIZE
-                else
-                    uReleasePos := (DWORD) blockNbr * SELF:BlockSize
-                    if uReleasePos > (DWORD) SELF:Stream:Length
-                        // No error, just exit
-                        bDone := TRUE
-                        LOOP
-                    endif
-                    if token:Length < 0
-                        bDone := TRUE
-                        loop
-                    endif
-                    uReleaseLen := (DWORD) (token:Length + FlexMemoToken.TokenLength)
-                endif
-                // Find Next block
-                if SELF:LocIndex:SeekSoft(uReleasePos)
-                    // when the block after the one deleted is found
-                    if SELF:LocIndex:CurrentPos == uReleasePos + uReleaseLen
-                        if SELF:LenIndex:Seek(SELF:LocIndex:CurrentLen, SELF:LocIndex:CurrentPos)
-                            uReleaseLen += SELF:LocIndex:CurrentLen
-                            IF ! (Self:LenIndex:Delete() .and. SELF:LocIndex:Delete())
-                                SELF:KillIndexes()
-                                bDone := TRUE
-                            ENDIF
-                        else
-                            // the entry should be in both indices
-                            bDone := TRUE
-                            SELF:KillIndexes()
-                        endif
-                    endif
-                endif
-                // seek for deleted space to left
-                IF LocIndex:SeekPrevious(uReleasePos)
-                    IF LocIndex:CurrentPos + LocIndex:CurrentLen == uReleasePos
-                        uReleasePos := LocIndex:CurrentPos
-                        uReleaseLen += LocIndex:CurrentLen
-                        IF LenIndex:Seek(LocIndex:CurrentLen, LocIndex:CurrentPos)
-                            IF ! (LocIndex:Delete() .and. LenIndex:Delete())
-                                SELF:KillIndexes()
-                            ENDIF
-                        ELSE
-                            SELF:KillIndexes()
-                        ENDIF
-                    ENDIF
-                ENDIF
-                IF uReleasePos + uReleaseLen == SELF:NextFree * SELF:BlockSize
-                    // The block is at the end of the file, so shrink the file
-                    SELF:Stream:SetLength(uReleasePos)
-                    SELF:SetNewFileLength(uReleasePos)
-                ELSE
-                    // write the data for the combined deleted block
-                    var bytes := BYTE[]{uReleaseLen}
-                    token := FlexMemoToken{bytes, SELF:Stream}
-                    _oStream:SafeSetPos(uReleasePos)
-                    token:DataType := FlexFieldType.Delete
-                    token:Length   := (LONG) (uReleaseLen - FlexMemoToken.TokenLength)
-                    lOk := token:Write(FlexMemoToken.TokenLength)
-                    if lOk
-                        lOk := SELF:WriteFiller(token:Length, DELETED_DATA)
-                    ENDIF
-                    if ! lOk
-                        SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.DeleteBlock")
-                    endif
-                    var ok1 := LocIndex:Insert(uReleasePos, uReleaseLen)
-                    var ok2 := LenIndex:Insert(uReleaseLen, uReleasePos)
-                    if (! ok1 .and. ok2)
-                        SELF:KillIndexes()
-                    ENDIF
-                ENDIF
-                if SELF:DeadIndexBlocks:Count > 0
-                    bDeletingDeadBlocks := TRUE
-                else
-                    bDone := TRUE
-                endif
-            ENDDO
-        ELSE
-            lOk := FALSE
-#endif
+            nToWrite -= count
+        ENDDO
+        IF nToWrite == 1 .AND. !_oStream:SafeWriteByte(fillByte)
+            SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.WriteFiller")
+            RETURN FALSE
         ENDIF
-        RETURN lOk
+        RETURN TRUE
 
+    PRIVATE STATIC INITONLY Zeroes := BYTE[]{8192} AS BYTE[]
 
     METHOD WriteBlock (bytes AS BYTE[]) AS LOGIC
         local lOk as LOGIC
@@ -490,7 +335,7 @@ INTERNAL CLASS FlexArea
                 SELF:Error(FException(), Subcodes.ERDD_WRITE, Gencode.EG_WRITE, "FlexArea.SetNewFileLength")
                 RETURN
             ENDIF
-            SELF:_nextFree  := (DWORD) nNewLength / _blockSize
+            SELF:_nextFree := (DWORD)(nNewLength / _blockSize)
             SELF:_hotHeader := TRUE
         ENDIF
         RETURN
@@ -503,19 +348,34 @@ INTERNAL CLASS FlexArea
         ENDIF
         LOCAL blockNr := -1 AS INT
         TRY
-            VAR neededLen := (DWORD)SELF:RoundToBlockSize(bytes:Length)
-            IF nOldPtr != 0 .AND. SELF:RoundToBlockSize(SELF:GetBlockLen(nOldPtr, TRUE)) >= neededLen
-                SELF:WriteBlockAt((INT64)nOldPtr * _blockSize, bytes)
+            IF SELF:IsFlex
+                IF bytes == NULL .OR. bytes:Length < FlexMemoToken.TokenLength
+                    SELF:Error(NULL, Subcodes.ERDD_WRITE, Gencode.EG_CORRUPTION, "FlexArea.PutBlock")
+                ENDIF
+                VAR token := FlexMemoToken{bytes, _oStream}
+                IF token:Length < 0 .OR. token:Length > bytes:Length - FlexMemoToken.TokenLength .OR. ;
+                        token:DataType == FlexFieldType.IndexBlock .OR. token:DataType == FlexFieldType.Delete
+                    SELF:Error(NULL, Subcodes.ERDD_WRITE, Gencode.EG_CORRUPTION, "FlexArea.PutBlock")
+                ENDIF
+            ENDIF
+            VAR needed := SELF:RoundToBlockSize(bytes:Length)
+            VAR prior := IIF(nOldPtr == 0, 0, SELF:RoundToBlockSize(SELF:GetBlockLen(nOldPtr, TRUE)))
+            IF prior >= needed
+                VAR pos := (INT64)nOldPtr * _blockSize
+                SELF:WriteBlockAt(pos, bytes)
+                IF prior - needed >= FlexMemoToken.TokenLength .AND. SELF:CanRecycle
+                    SELF:ReleaseSpace(pos + needed, prior - needed)
+                ENDIF
                 blockNr := nOldPtr
             ELSE
-                blockNr := SELF:AllocateBlock(bytes, neededLen)
+                blockNr := SELF:AllocateBlock(bytes, needed)
+                IF direct .AND. nOldPtr > 0 .AND. blockNr > 0
+                    SELF:DeleteBlock(nOldPtr)
+                ENDIF
             ENDIF
         FINALLY
-            SELF:UnLockHeader(blockNr > 0)
+            SELF:UnLockHeader()
         END TRY
-        IF direct .AND. nOldPtr != 0 .AND. blockNr > 0 .AND. nOldPtr != blockNr
-            SELF:DeleteBlock(nOldPtr)
-        ENDIF
         RETURN blockNr
 
     PRIVATE METHOD WriteBlockAt(pos AS INT64, bytes AS BYTE[]) AS VOID
@@ -527,91 +387,6 @@ INTERNAL CLASS FlexArea
             SELF:WriteBlockFiller(bytes:Length, LEFTOVER_DATASPACE_PAD)
         ENDIF
         RETURN
-
-    PRIVATE METHOD AllocateBlock(bytes AS BYTE[], neededLen AS DWORD) AS INT
-        IF !_oStream:IsPersistent .AND. !_oStream:SafeEnsureCapacity((INT64)_nextFree * _blockSize + neededLen)
-            SELF:_oRdd:_dbfError(FException(), ERDD.CREATE_FILE, Gencode.EG_CREATE)
-            RETURN -1
-        ENDIF
-        LOCAL blockNr := -1 AS INT
-#ifdef DELETEDBLOCKS
-        LOCAL liExcessLen := 0 AS DWORD
-#endif
-        LOCAL nPos AS DWORD
-        LOCAL lFoundDeletedBlock as LOGIC
-#ifdef DELETEDBLOCKS
-        LOCAL liDataPos as DWORD
-        LOCAL liFoundLen as DWORD
-        // Try to find block of the right size in the free list
-        IF SELF:IsFlex
-            lFoundDeletedBlock := SELF:LenIndex:SeekSoft(neededLen)
-            liDataPos := SELF:LenIndex:CurrentPos
-            liFoundLen := SELF:LenIndex:CurrentLen
-        ELSE
-#endif
-            lFoundDeletedBlock := FALSE
-#ifdef DELETEDBLOCKS
-            liFoundLen := 0
-            liDataPos := 0
-        ENDIF
-        IF lFoundDeletedBlock
-            liExcessLen := liFoundLen - neededLen
-            if liExcessLen > 0 .and. liExcessLen < FlexMemoToken.TokenLength +1
-                // If excess space was allocated but it isn't enough for
-                // the FPT token, search for another spot that has enough
-                // excess space to contain the token.
-                lFoundDeletedBlock := LenIndex:SeekSoft(neededLen + RoundToBlockSize(FlexMemoToken.TokenLength + 1))
-                liDataPos := LenIndex:CurrentPos
-                liFoundLen := LenIndex:CurrentLen
-            endif
-        ENDIF
-#endif
-        IF ! lFoundDeletedBlock
-            nPos := _nextFree  * _blockSize
-            SELF:WriteBlockAt(nPos, bytes)
-            VAR nFileSize := _oStream:Length
-            SELF:SetNewFileLength(nFileSize)
-            blockNr := (LONG) (nPos / _blockSize )
-#ifdef DELETEDBLOCKS
-        ELSE
-            blockNr := (LONG) (liDataPos / _blockSize )
-            liExcessLen := liFoundLen - neededLen
-            _oStream:SafeSetPos(liDataPos)
-            if SELF:WriteBlock(bytes)
-                SELF:WriteBlockFiller(bytes:Length, LEFTOVER_DATASPACE_PAD)
-            endif
-            liDataPos := liDataPos + neededLen
-            // Now delete the block from the index
-            LOCAL lKill := FALSE as LOGIC
-            IF LocIndex:Seek(LenIndex:CurrentPos, LenIndex:CurrentLen)
-                IF !( LenIndex:Delete() .and. LocIndex:Delete())
-                    lKill := TRUE
-                ENDIF
-            ELSE
-                lKill := TRUE
-            ENDIF
-            IF lKill
-                SELF:KillIndexes()
-            ENDIF
-#endif
-        ENDIF
-#ifdef DELETEDBLOCKS
-        IF liExcessLen > 0
-            // Create a new block with the excess space
-            VAR bData := BYTE[]{liExcessLen}
-            VAR token := FlexMemoToken{bData, _oStream}
-            _oStream:SafeSetPos(liDataPos)
-            token:DataType := FlexFieldType.Delete
-            token:Length   := (LONG) (liExcessLen - FlexMemoToken.TokenLength)
-            IF token:Write(FlexMemoToken.TokenLength)
-                WriteFiller(token:Length, EXCESS_DATASPACE_FILLER)
-            ENDIF
-            IF ! (LenIndex:Insert(liExcessLen, liDataPos) .and. LocIndex:Insert(liDataPos, liExcessLen))
-                SELF:KillIndexes()
-            ENDIF
-        endif
-#endif
-        RETURN blockNr
 
     INTERNAL METHOD ReadBlockFromFile(nBlock as LONG, cFileName as STRING, direct := FALSE AS LOGIC) AS LONG
         LOCAL bFile AS BYTE[]
@@ -640,6 +415,9 @@ INTERNAL CLASS FlexArea
         IF SELF:_blockSize > 1
             VAR nDiff := nSize % _blockSize
             IF nDiff != 0
+                IF nSize > Int32.MaxValue - (_blockSize - nDiff)
+                    SELF:Error(NULL, Subcodes.ERDD_WRITE, Gencode.EG_DATAWIDTH, "FlexArea.RoundToBlockSize")
+                ENDIF
                 nSize += _blockSize - nDiff
             ENDIF
         ENDIF
@@ -655,9 +433,6 @@ INTERNAL CLASS FlexArea
             ENDIF
         ENDIF
         RETURN 0
-
-
-
 
 
     PROPERTY BlockSize 	 AS WORD
@@ -681,25 +456,16 @@ INTERNAL CLASS FlexArea
 
     METHOD Zap() AS LOGIC
         IF SELF:IsOpen
-            _oStream:SetLength(0)
+            SELF:_freeIndex := NULL
+            SELF:SetNewFileLength(0)
             SELF:_foxHeader:Clear()
             var size := FoxHeader.FOXHEADER_LENGTH
             IF SELF:IsFlex
                 SELF:_flexHeader:Clear()
                 size += FlexHeader.FLEXHEADER_LENGTH
-#ifdef DELETEDBLOCKS
-                SELF:LenIndex:Clear()
-                SELF:LenIndex:Clear()
-#endif
             ENDIF
             _nextFree :=  (DWORD) SELF:RoundToBlockSize(size) / _blockSize
             SELF:WriteHeader()
-#ifdef DELETEDBLOCKS
-            IF SELF:IsFlex
-                SELF:LenIndex:Init(SELF)
-                SELF:LocIndex:Init(SELF)
-            ENDIF
-#endif
             RETURN TRUE
         ENDIF
         RETURN FALSE
@@ -873,7 +639,7 @@ INTERNAL CLASS FlexArea
                 TRY
                     bData := SELF:GetBlock(SELF:_flexHeader:Root)
                 FINALLY
-                    SELF:UnLockHeader(FALSE, TRUE)
+                    SELF:UnLockHeader(TRUE)
                 END TRY
                 IF bData != NULL
                     oResult := SELF:DecodeValue(bData)
@@ -896,7 +662,7 @@ INTERNAL CLASS FlexArea
                     SELF:DeleteBlock(previous)
                 ENDIF
             FINALLY
-                SELF:UnLockHeader(FALSE)
+                SELF:UnLockHeader()
             END TRY
         CASE DbInfo.BLOB_ROOT_LOCK
             IF SELF:_isFlex
@@ -1168,14 +934,11 @@ INTERNAL CLASS FlexArea
         RETURN NULL
 #region constants
     INTERNAL CONST MIN_FOXPRO_BLOCKSIZE     := 32 AS LONG
-    INTERNAL CONST INDEX_NODE_PAD := 0xF2 as byte           // '≥'  // index node pad to block boundary
 #ifdef BLANK_DELETED
     INTERNAL CONST LEFTOVER_DATASPACE_PAD   := 0xAF as byte  // '»'  // data pad to block boundary
-    INTERNAL CONST EXCESS_DATASPACE_FILLER  := 0xFE as byte  // 'þ'  // excess data space returned to index
     INTERNAL CONST DELETED_DATA             := 0xF0 as byte  // '≡'  // deleted data
 #else
     INTERNAL CONST LEFTOVER_DATASPACE_PAD   := 0 as byte
-    INTERNAL CONST EXCESS_DATASPACE_FILLER  := 0 as byte
     INTERNAL CONST DELETED_DATA             := 0 as byte
 #endif
 

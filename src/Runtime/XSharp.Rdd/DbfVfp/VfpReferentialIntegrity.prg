@@ -459,6 +459,9 @@ PARTIAL CLASS DBFVFP
             SELF:_Hot := FALSE
             SELF:_BufferValid := FALSE
             SELF:_InvalidateInputBuffer()
+            IF SELF:_pendingMemoChanges != NULL
+                SELF:ReleasePendingMemoBlocks(FALSE)
+            ENDIF
             SELF:_ReportVfpWriteError(ex, "DBFVFP.GoCold")
             RETURN FALSE
         END TRY

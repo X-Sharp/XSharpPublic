@@ -62,8 +62,9 @@ INTERNAL SEALED PARTIAL CLASS FlexFreeIndex
 
     PRIVATE METHOD InBounds(pos AS DWORD, size AS DWORD) AS LOGIC
         VAR block := SELF:_area:BlockSize
+        VAR root := SELF:_area:RootPosition
         RETURN pos >= FoxHeader.FOXHEADER_LENGTH + FlexHeader.FLEXHEADER_LENGTH .AND. pos % block == 0 .AND. ;
-            size >= FlexMemoToken.TokenLength .AND. size % block == 0 .AND. ;
+            (root < pos .OR. root >= (INT64)pos + size) .AND. size >= FlexMemoToken.TokenLength .AND. size % block == 0 .AND. ;
             (INT64)size - FlexMemoToken.TokenLength <= Int32.MaxValue .AND. (INT64)pos + size <= SELF:_end
 
     PRIVATE METHOD OutsidePages(pos AS DWORD, size AS DWORD, index OUT INT) AS LOGIC

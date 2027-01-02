@@ -275,9 +275,8 @@ END CLASS
                         VAR rdd := SELF:FindWritableRdd()
                         IF rdd != NULL .AND. rdd:Memo IS FPTMemo VAR memo .AND. memo:IsOpen
                             FOREACH VAR block IN SELF:_operationAllocatedMemo
-                                IF memo:_area:DeleteBlock(block)
-                                    frame:AllocatedMemoBlocks:Remove(block)
-                                ENDIF
+                                frame:AllocatedMemoBlocks:Remove(block)
+                                memo:_area:DeleteBlock(block)
                             NEXT
                         ENDIF
                     ENDIF
@@ -726,10 +725,12 @@ END CLASS
             ENDIF
             FOREACH VAR block IN blocks:ToArray()
                 DbCommitJournal.Probe("memo.delete", SELF:_canonicalPath)
+                // The range can become reusable before an unlock error reaches
+                // the caller. A cleanup retry must never retire its new owner.
+                blocks:Remove(block)
                 IF !rdd:RetireMemoBlock(block)
                     THROW IOException{"Failed to release memo block for " + SELF:_canonicalPath}
                 ENDIF
-                blocks:Remove(block)
             NEXT
             memo:Flush()
             RETURN

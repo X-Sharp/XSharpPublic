@@ -99,6 +99,31 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             return false;
         }
 
+        /// <summary>
+        /// Is this a Form, Grid or another VFP base class that does not inherit from Custom ? These classes have the methods
+        /// from DefineClass.xh, that are called by the generated constructor of a DEFINE CLASS.
+        /// </summary>
+        internal static bool InheritsFromVfpControl(this TypeSymbol type)
+        {
+            for (; type is { }; type = type.BaseTypeNoUseSiteDiagnostics)
+            {
+                if (type.GetMembers(XSharpSpecialNames.FoxEndCreate).Length > 0)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Is this a member of the Form or control itself, and not of a DEFINE CLASS that inherits from it ?</summary>
+        internal static bool IsVfpControlMember(this Symbol member)
+        {
+            return !member.ContainingType.BaseTypeNoUseSiteDiagnostics.InheritsFromVfpControl();
+        }
+
+        internal static bool InheritsFromVfpBaseClass(this TypeSymbol type)
+        {
+            return type.InheritsFromVfpCustom() || type.InheritsFromVfpControl();
+        }
+
         public static MethodSymbol MethodSymbol(this IMethodSymbol sym)
         {
             if (sym is Symbols.PublicModel.MethodSymbol pms)

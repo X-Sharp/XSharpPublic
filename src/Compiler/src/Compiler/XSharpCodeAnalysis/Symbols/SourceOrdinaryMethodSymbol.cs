@@ -63,9 +63,34 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
 
         protected virtual void UpdateNameAfterCheck(string name) { }
 
+        /// <summary>
+        /// PROCEDURE Click in a DEFINE CLASS AS CommandButton is the handler of the Click event. It does not override the method Click()
+        /// of the control: that one can have another return type and other parameters, and in VFP it does not call the handler twice.
+        /// </summary>
+        private bool XsReplacesControlMethod(MethodSymbol overriddenMethod)
+        {
+            if ((this.ContainingType as SourceMemberContainerTypeSymbol)?.XsIsFoxClass() != true || GetEntity()?.Data.HasExplicitOverride != false)
+                return false;
+            var baseType = this.ContainingType.BaseTypeNoUseSiteDiagnostics;
+            if (!baseType.InheritsFromVfpControl())
+                return false;
+            if (overriddenMethod is { })
+                return overriddenMethod.IsVfpControlMember();
+            for (; baseType is { }; baseType = baseType.BaseTypeNoUseSiteDiagnostics)
+            {
+                foreach (var member in baseType.GetMembers(this.Name))
+                    return member.IsVfpControlMember();
+            }
+            return false;
+        }
+
         internal MethodSymbol validateMethod(MethodSymbol overriddenMethod, BindingDiagnosticBag diagnostics, Location location)
         {
-            if (overriddenMethod is { })
+            if (XsReplacesControlMethod(overriddenMethod))
+            {
+                overriddenMethod = null;
+            }
+            else if (overriddenMethod is { })
             {
                 if (this.HasClipperCallingConvention() != overriddenMethod.HasClipperCallingConvention())
                 {

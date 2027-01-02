@@ -18,7 +18,7 @@ namespace Microsoft.CodeAnalysis.CSharp
             {
                 if (containingType.GetNonNullSyntaxNode()?.XNode?.GetChild(0) is XSharpParser.FoxclassContext)
                 {
-                    if (!containingType.InheritsFromVfpCustom())
+                    if (!containingType.InheritsFromVfpBaseClass())
                     {
                         //ERR_FoxDefineClassMustInheritFromCustom
                         var info = new CSDiagnosticInfo(ErrorCode.ERR_FoxDefineClassMustInheritFromCustom);

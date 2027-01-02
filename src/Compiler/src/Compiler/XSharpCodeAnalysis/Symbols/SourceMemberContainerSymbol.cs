@@ -33,6 +33,23 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             return node.XGenerated && node.Identifier.ValueText == XSharpSpecialNames.FoxInitProperties;
         }
 
+        internal static bool HasFoxInitProperties(this ClassDeclarationSyntax node)
+        {
+            foreach (var member in node.Members)
+            {
+                if (member is MethodDeclarationSyntax method && method.IsFoxInitProperties())
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>Is this the generated call for ADD OBJECT ?</summary>
+        internal static bool IsFoxAddObject(this StatementSyntax node)
+        {
+            return node.XGenerated && node is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax call } } &&
+                call.Name.Identifier.ValueText == XSharpSpecialNames.FoxAddObject;
+        }
+
         /// <summary>Name of the property when this is an assignment in the generated method, otherwise null</summary>
         internal static string GetFoxInitPropertyName(this StatementSyntax node)
         {
@@ -59,7 +76,7 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
                 return false;
             var baseType = type.BaseTypeNoUseSiteDiagnostics;
             // other base classes are not allowed, and do not have the method that sets the initial values
-            if (baseType is null || !baseType.InheritsFromVfpCustom())
+            if (baseType is null || !baseType.InheritsFromVfpBaseClass())
                 return false;
             for (; baseType is { }; baseType = baseType.BaseTypeNoUseSiteDiagnostics)
             {
@@ -91,20 +108,51 @@ namespace Microsoft.CodeAnalysis.CSharp.Symbols
             }
         }
 
+        /// <summary>Is this a DEFINE CLASS ?</summary>
+        internal bool XsIsFoxClass() => (this.GetNonNullSyntaxNode() as ClassDeclarationSyntax)?.GetFoxClass() is { };
+
+        /// <summary>
+        /// Is this a method such as PROCEDURE Click in a DEFINE CLASS AS CommandButton ? It handles the event, and does not override
+        /// or hide a method of the control. See SourceOrdinaryMethodSymbol.XsReplacesControlMethod()
+        /// </summary>
+        private static bool XsHandlesControlEvent(Symbol member, OverriddenOrHiddenMembersResult members)
+        {
+            if (member is not MethodSymbol method || method.ContainingType is not SourceMemberContainerTypeSymbol type || !type.XsIsFoxClass() ||
+                !type.BaseTypeNoUseSiteDiagnostics.InheritsFromVfpControl())
+                return false;
+            // This makes sure that validateMethod() has been called, which can clear IsOverride
+            _ = method.ReturnTypeWithAnnotations;
+            if (method.IsOverride)
+                return false;
+            foreach (var other in members.OverriddenMembers)
+            {
+                if (!other.IsVfpControlMember())
+                    return false;
+            }
+            foreach (var other in members.HiddenMembers)
+            {
+                if (!other.IsVfpControlMember())
+                    return false;
+            }
+            return true;
+        }
+
         /// <summary>
         /// Leave out the properties of a DEFINE CLASS that a base class already has, and the generated method that sets
         /// the inherited properties when there is nothing to set.
         /// </summary>
         private bool XsSkipMember(MemberDeclarationSyntax member)
         {
-            if (member.Parent is not ClassDeclarationSyntax cls || cls.GetFoxClass() is not { InheritableProperties: { Count: > 0 } })
+            if (member.Parent is not ClassDeclarationSyntax cls || cls.GetFoxClass() is not { } foxClass)
                 return false;
-            if (member is PropertyDeclarationSyntax prop)
+            if (member is PropertyDeclarationSyntax prop && foxClass.InheritableProperties.Count > 0)
                 return XsSetsInheritedProperty(this, cls, prop.Identifier.ValueText);
             if (member is MethodDeclarationSyntax method && method.IsFoxInitProperties())
             {
                 foreach (var stmt in method.Body.Statements)
                 {
+                    if (stmt.IsFoxAddObject() && !this.BaseTypeNoUseSiteDiagnostics.InheritsFromVfpControl())
+                        return false;
                     if (stmt.GetFoxInitPropertyName() is { } name && XsSetsInheritedProperty(this, cls, name))
                         return false;
                 }
